@@ -124,3 +124,11 @@ A report type backed by a custom Django view. Use this when none of the built-in
 - **View name** -- the Django URL name for your custom view
 - **Output type** -- the type of output your view produces
 - **Settings** -- a JSON field for arbitrary configuration
+
+## A report type's label and icon
+
+Each report type's class declares a `report_type_label` and a `report_type_icon`, the icon as markup
+(`'<i class="fas fa-table"></i>'`). The Reports list shows both, the icon in a column of its own.
+`Report.get_output_type_icon()` hands the icon over marked safe, so it is drawn as the icon even where the tables
+escape their cells (django-advanced-datatables 2.1.0, `DATATABLES_ESCAPE_CELLS`). A report type of your own declares
+its icon the same way: put only the icon's markup there, never text someone typed.

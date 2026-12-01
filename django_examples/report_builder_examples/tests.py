@@ -2,9 +2,11 @@ import datetime
 import json
 from unittest import mock
 
+from django.apps import apps
 from django.db import models
 from django.db.models import F, Q
 from django.test import SimpleTestCase, TestCase
+from django.utils.safestring import SafeData
 from django_datatables.datatables import DatatableTable
 
 from advanced_report_builder.columns import ReverseForeignKeyStrColumn, prefixed_condition
@@ -21,6 +23,7 @@ from advanced_report_builder.globals import (
     REVERSE_FOREIGN_KEY_ANNOTATION_DATE_MAX,
     REVERSE_FOREIGN_KEY_ANNOTATION_DATE_MIN,
 )
+from advanced_report_builder.models import Report
 from advanced_report_builder.report_builder import ReportBuilderFields
 from advanced_report_builder.utils import encode_attribute
 from advanced_report_builder.views.datatables.modal import TableFieldModal
@@ -344,3 +347,30 @@ class QueryBuilderFieldsTests(SimpleTestCase):
             )
 
         self.assertEqual(['notes', 'start_date'], [field['id'] for field in json.loads(data)])
+
+
+class ReportTypeIconTests(SimpleTestCase):
+    """A report type's icon is the markup its class declares, marked safe.
+
+    The Reports list draws it in its icon column; a table escaping its cells (django-advanced-datatables 2.1.0,
+    ``DATATABLES_ESCAPE_CELLS``) would show an unmarked one as its tags."""
+
+    def test_every_report_types_icon_is_marked(self):
+        report_types = [
+            model
+            for model in apps.get_app_config('advanced_report_builder').get_models()
+            if issubclass(model, Report) and model is not Report
+        ]
+        self.assertTrue(report_types)
+        for model in report_types:
+            with self.subTest(report_type=model.__name__):
+                icon = Report(instance_type=model._meta.model_name).get_output_type_icon()
+
+                self.assertIsInstance(icon, SafeData)
+                self.assertEqual(model.report_type_icon, icon)
+
+    def test_a_report_of_no_known_type_has_the_base_icon_marked(self):
+        icon = Report(instance_type='nosuchreport').get_output_type_icon()
+
+        self.assertIsInstance(icon, SafeData)
+        self.assertEqual(Report.report_type_icon, icon)

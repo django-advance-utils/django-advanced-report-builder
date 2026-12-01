@@ -1,5 +1,7 @@
 """Tests for creating, configuring, and viewing table reports end-to-end."""
 
+import re
+
 from conftest import BASE_URL, click_submit_button, open_dropdown_item, wait_for_modal
 from playwright.sync_api import expect
 
@@ -190,17 +192,42 @@ print('OK')
     assert 'OK' in stdout, f'Failed to set data_attr: {stderr}'
 
 
-def test_table_report_currency_prefix_default_none(authenticated_page):
-    """A new Contract table report with currency field shows no prefix by default."""
+def _cell_text_once_loaded(page):
+    """The first cell's text once it holds a value.
+
+    Read before the table's data arrives, the cell is empty, and a check that it has no prefix passes whatever the
+    column would show."""
+    first_cell = page.locator('table.dataTable tbody tr td').first
+    expect(first_cell).to_contain_text(re.compile(r'\d'), timeout=10000)
+    return first_cell.inner_text()
+
+
+def test_table_report_currency_prefix_default_automatic(authenticated_page):
+    """A currency column just added to a table report shows the site's prefix: its prefix type starts as Automatic."""
     page = authenticated_page
     _create_table_report(page, 'Currency Default Test', report_type='Contract')
     _navigate_to_report(page, 'Currency Default Test')
     _add_fields_to_table(page, ['Currency Amount'])
 
-    # Currency values should NOT have £ prefix by default
     first_cell = page.locator('table.dataTable tbody tr td').first
-    cell_text = first_cell.inner_text()
-    assert '£' not in cell_text, f'Expected no prefix by default, got: {cell_text}'
+    expect(first_cell).to_contain_text('£', timeout=5000)
+
+
+def test_table_report_currency_prefix_none_when_saved_before_prefix_types(authenticated_page):
+    """A currency column saved before prefix types existed, with settings but no prefix type, still shows none."""
+    page = authenticated_page
+    _create_table_report(page, 'Currency Saved Before Test', report_type='Contract')
+    _navigate_to_report(page, 'Currency Saved Before Test')
+    _add_fields_to_table(page, ['Currency Amount'])
+
+    # The settings the field window saved before it had a prefix type: an alignment, and no prefix type.
+    _set_table_field_data_attr('Currency Saved Before Test', 'currency_amount', 'alignment-2')
+
+    page.reload()
+    page.wait_for_load_state('networkidle')
+
+    cell_text = _cell_text_once_loaded(page)
+    assert '£' not in cell_text, f'Expected no prefix, got: {cell_text}'
 
 
 def test_table_report_currency_prefix_automatic(authenticated_page):
@@ -273,8 +300,7 @@ def test_table_report_currency_prefix_none(authenticated_page):
     page.locator('table.dataTable tbody tr').first.wait_for(state='visible', timeout=10000)
 
     # Currency values should NOT have £ prefix
-    first_cell = page.locator('table.dataTable tbody tr td').first
-    cell_text = first_cell.inner_text()
+    cell_text = _cell_text_once_loaded(page)
     assert '£' not in cell_text, f'Expected no £ prefix, got: {cell_text}'
 
 

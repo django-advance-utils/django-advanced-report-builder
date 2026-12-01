@@ -4,6 +4,7 @@ from django.contrib.contenttypes.models import ContentType
 from django.db import models
 from django.forms import ChoiceField
 from django.utils.dates import MONTHS
+from django.utils.safestring import mark_safe
 from django_datatables.columns import DatatableColumn, ManyToManyColumn
 from django_datatables.model_def import DatatableModel
 from django_modals.model_fields.colour import ColourField
@@ -202,11 +203,17 @@ class Report(TimeStampedModel):
             return child_model_class.report_type_label
 
     def get_output_type_icon(self):
+        """This report's type's icon: markup its class declares (``report_type_icon``), marked safe.
+
+        The Reports list draws it in its icon column, and a table that escapes its cells (django-advanced-datatables
+        2.1.0, ``DATATABLES_ESCAPE_CELLS``) shows an unmarked string as its tags. Marked here, where every caller gets
+        it, so a report type an app declares is drawn as its icon too.
+        """
         child_model_class = self.get_child_model_class()
         if child_model_class is None:
-            return self.report_type_icon
+            return mark_safe(self.report_type_icon)
         else:
-            return child_model_class.report_type_icon
+            return mark_safe(child_model_class.report_type_icon)
 
     name = models.CharField(max_length=200)
     slug = models.SlugField(unique=True)
