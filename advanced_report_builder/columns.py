@@ -1,6 +1,8 @@
+import copy
+
 from django.contrib.humanize.templatetags.humanize import intcomma
 from django.contrib.postgres.aggregates import ArrayAgg, BoolAnd, BoolOr, StringAgg
-from django.db.models import BooleanField, Count, Max, Min
+from django.db.models import BooleanField, Count, F, Max, Min, Q
 from django.db.models.functions import Cast
 from django_datatables.columns import (
     ColumnBase,
@@ -130,7 +132,49 @@ class FilterForeignKeyColumn(ColumnBase):
         return {v: v for v in values if v}
 
 
-class ReverseForeignKeyStrColumn(ColumnBase):
+def prefixed_condition(condition, prefix):
+    """``condition`` led to from further back by ``prefix``: each lookup, and each field it compares with.
+
+    A ``Q``'s children are ``(lookup, value)`` pairs or more ``Q``s; a value is left alone unless it names a field
+    (a plain ``F``).
+    """
+    if not prefix or condition is None:
+        return condition
+    prefixed = copy.copy(condition)
+    prefixed.children = []
+    for child in condition.children:
+        if isinstance(child, Q):
+            prefixed.children.append(prefixed_condition(child, prefix))
+        else:
+            lookup, value = child
+            if type(value) is F:
+                value = F(prefix + value.name)
+            prefixed.children.append((prefix + lookup, value))
+    return prefixed
+
+
+class ReverseForeignKeyAnnotationMixin:
+    """A reverse foreign key column's aggregate, written at the column's ``model_path``.
+
+    Reached through an include, the aggregate's field and its own filter are both written against the column's
+    model, so both need the include's path. The column adds it to both here and sets the annotation with
+    ``model_path`` blanked, so the annotations setter -- the datatables library's, or a host app's own -- has
+    nothing left to add: it grows an aggregate's field but not its ``filter``, and a host's that grows both would
+    otherwise grow them twice.
+    """
+
+    def set_path_annotation(self, field_name, aggregate, sub_filter):
+        """``aggregate(field path, filter)`` as the column's annotation, named ``field_name`` at its path."""
+        model_path = self.model_path or ''
+        expression = aggregate(model_path + self.field_name, prefixed_condition(sub_filter, model_path))
+        self.model_path = ''
+        try:
+            self.annotations = {model_path + field_name: expression}
+        finally:
+            self.model_path = model_path
+
+
+class ReverseForeignKeyStrColumn(ReverseForeignKeyAnnotationMixin, ColumnBase):
     def __init__(self, field_name, report_builder_class_name, **kwargs):
         if not self.initialise(locals()):
             return
@@ -143,12 +187,14 @@ class ReverseForeignKeyStrColumn(ColumnBase):
             field_name = self.field_name
         delimiter = REVERSE_FOREIGN_KEY_DELIMITER_VALUES[delimiter_type]
 
-        self.annotations = {
-            field_name: StringAgg(self.field_name, delimiter=delimiter, distinct=True, filter=sub_filter)
-        }
+        self.set_path_annotation(
+            field_name,
+            lambda path, condition: StringAgg(path, delimiter=delimiter, distinct=True, filter=condition),
+            sub_filter,
+        )
 
 
-class ReverseForeignKeyBoolColumn(ColumnBase):
+class ReverseForeignKeyBoolColumn(ReverseForeignKeyAnnotationMixin, ColumnBase):
     def __init__(self, field_name, report_builder_class_name, **kwargs):
         if not self.initialise(locals()):
             return
@@ -161,14 +207,17 @@ class ReverseForeignKeyBoolColumn(ColumnBase):
             field_name = self.field_name
 
         if annotations_type == REVERSE_FOREIGN_KEY_ANNOTATION_BOOLEAN_XOR:
-            self.annotations = {field_name: BoolOr(Cast(self.field_name, BooleanField()), filter=sub_filter)}
+            aggregate = lambda path, condition: BoolOr(Cast(path, BooleanField()), filter=condition)  # noqa: E731
         elif annotations_type == REVERSE_FOREIGN_KEY_ANNOTATION_BOOLEAN_AND:
-            self.annotations = {field_name: BoolAnd(Cast(self.field_name, BooleanField()), filter=sub_filter)}
+            aggregate = lambda path, condition: BoolAnd(Cast(path, BooleanField()), filter=condition)  # noqa: E731
         elif annotations_type == REVERSE_FOREIGN_KEY_ANNOTATION_BOOLEAN_ARRAY:
-            self.annotations = {field_name: ArrayAgg(self.field_name, distinct=True, filter=sub_filter)}
+            aggregate = lambda path, condition: ArrayAgg(path, distinct=True, filter=condition)  # noqa: E731
+        else:
+            return
+        self.set_path_annotation(field_name, aggregate, sub_filter)
 
 
-class ReverseForeignKeyChoiceColumn(ColumnBase):
+class ReverseForeignKeyChoiceColumn(ReverseForeignKeyAnnotationMixin, ColumnBase):
     def __init__(self, field_name, report_builder_class_name, **kwargs):
         if not self.initialise(locals()):
             return
@@ -184,7 +233,8 @@ class ReverseForeignKeyChoiceColumn(ColumnBase):
 
     def row_result(self, data, _page_data):
         results = []
-        for x in data.get(self.field):
+        # A filtered aggregate over no matching rows is NULL, not an empty array.
+        for x in data.get(self.field) or []:
             results.append(self.choices.get(x, ''))
         delimiter = REVERSE_FOREIGN_KEY_DELIMITER_VALUES[self.delimiter_type]
         return delimiter.join(results)
@@ -193,10 +243,12 @@ class ReverseForeignKeyChoiceColumn(ColumnBase):
         if field_name is None:
             field_name = self.field_name
         self.delimiter_type = delimiter_type
-        self.annotations = {field_name: ArrayAgg(self.field_name, distinct=True, filter=sub_filter)}
+        self.set_path_annotation(
+            field_name, lambda path, condition: ArrayAgg(path, distinct=True, filter=condition), sub_filter
+        )
 
 
-class ReverseForeignKeyDateColumn(ColumnBase):
+class ReverseForeignKeyDateColumn(ReverseForeignKeyAnnotationMixin, ColumnBase):
     def __init__(self, field_name, report_builder_class_name, **kwargs):
         if not self.initialise(locals()):
             return
@@ -222,12 +274,14 @@ class ReverseForeignKeyDateColumn(ColumnBase):
         self.annotations_type = annotations_type
 
         if annotations_type == REVERSE_FOREIGN_KEY_ANNOTATION_DATE_ARRAY:
-            self.annotations = {field_name: ArrayAgg(self.field_name, distinct=True, filter=sub_filter)}
+            aggregate = lambda path, condition: ArrayAgg(path, distinct=True, filter=condition)  # noqa: E731
         elif annotations_type == REVERSE_FOREIGN_KEY_ANNOTATION_DATE_MIN:
-            self.annotations = {field_name: Min(self.field_name, sub_filter=sub_filter)}
-
+            aggregate = lambda path, condition: Min(path, filter=condition)  # noqa: E731
         elif annotations_type == REVERSE_FOREIGN_KEY_ANNOTATION_DATE_MAX:
-            self.annotations = {field_name: Max(self.field_name, sub_filter=sub_filter)}
+            aggregate = lambda path, condition: Max(path, filter=condition)  # noqa: E731
+        else:
+            return
+        self.set_path_annotation(field_name, aggregate, sub_filter)
 
     def row_result(self, data, _page_data):
         field = self.field
