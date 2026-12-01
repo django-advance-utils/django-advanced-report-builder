@@ -1,5 +1,7 @@
+from django.apps import apps
 from django.db import models
 from django.test import SimpleTestCase
+from django.utils.safestring import SafeData
 
 from advanced_report_builder.exceptions import ReportError
 from advanced_report_builder.field_access import (
@@ -7,6 +9,7 @@ from advanced_report_builder.field_access import (
     clear_offered_paths,
     offered_field_paths,
 )
+from advanced_report_builder.models import Report
 from advanced_report_builder.report_builder import ReportBuilderFields
 
 
@@ -56,3 +59,30 @@ class InheritedReportBuilderTests(SimpleTestCase):
         paths = offered_field_paths(InheritedParent, InheritedParent.ReportBuilder)
         self.assertIn('name', paths)
         self.assertIn('inheritedchild__extra', paths)
+
+
+class ReportTypeIconTests(SimpleTestCase):
+    """A report type's icon is the markup its class declares, marked safe.
+
+    The Reports list draws it in its icon column; a table escaping its cells (django-advanced-datatables 2.1.0,
+    ``DATATABLES_ESCAPE_CELLS``) would show an unmarked one as its tags."""
+
+    def test_every_report_types_icon_is_marked(self):
+        report_types = [
+            model
+            for model in apps.get_app_config('advanced_report_builder').get_models()
+            if issubclass(model, Report) and model is not Report
+        ]
+        self.assertTrue(report_types)
+        for model in report_types:
+            with self.subTest(report_type=model.__name__):
+                icon = Report(instance_type=model._meta.model_name).get_output_type_icon()
+
+                self.assertIsInstance(icon, SafeData)
+                self.assertEqual(model.report_type_icon, icon)
+
+    def test_a_report_of_no_known_type_has_the_base_icon_marked(self):
+        icon = Report(instance_type='nosuchreport').get_output_type_icon()
+
+        self.assertIsInstance(icon, SafeData)
+        self.assertEqual(Report.report_type_icon, icon)
