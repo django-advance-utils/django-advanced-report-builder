@@ -27,6 +27,7 @@ fields at different times can call :func:`clear_offered_paths` when that changes
 
 import contextvars
 from functools import cache
+from types import MappingProxyType
 
 from django.apps import apps
 from django.conf import settings
@@ -98,11 +99,18 @@ def _offered_filter_paths(model_label, builder_type):
     finally:
         _offering.reset(token)
     fields = {f['field'] for f in filters if f.get('field')}
-    compared = set()
+    # A field vs field rule saves the column id of the field it compares with (the select's values); the
+    # field it names is the one that column's own rules filter on.
+    field_by_id = {}
+    for f in filters:
+        if f.get('field'):
+            field_by_id.setdefault(str(f.get('id', '')), f['field'])
+    compared = {}
     for f in filters:
         if str(f.get('id', '')).endswith('__field_vs_field') and isinstance(f.get('values'), dict):
-            compared.update(f['values'])
-    return frozenset(fields), frozenset(compared)
+            for column_id in f['values']:
+                compared.setdefault(column_id, field_by_id.get(column_id, column_id))
+    return frozenset(fields), MappingProxyType(compared)
 
 
 @cache
@@ -115,14 +123,15 @@ def _model_filter_paths(model_label):
     from advanced_report_builder.report_builder import ReportBuilderFields
 
     model = apps.get_model(model_label)
-    fields, compared = set(), set()
+    fields, compared = set(), {}
     for name in dir(model):
         attr = getattr(model, name, None)
         if isinstance(attr, type) and issubclass(attr, ReportBuilderFields):
             builder_fields, builder_compared = _offered_filter_paths(model_label, attr)
             fields |= builder_fields
-            compared |= builder_compared
-    return frozenset(fields), frozenset(compared)
+            for column_id, path in builder_compared.items():
+                compared.setdefault(column_id, path)
+    return frozenset(fields), MappingProxyType(compared)
 
 
 def clear_offered_paths():
@@ -206,3 +215,17 @@ def check_compared_path(model, compared):
     _, compared_fields = _model_filter_paths(_model_key(model))
     if compared not in compared_fields and not _host_allows(model, compared, 'filter'):
         _refuse(compared)
+
+
+def compared_field_path(model, compared):
+    """The field a field vs field rule compares with, as a path from ``model``, once checked.
+
+    The rule saves the compared column's id, which names its field only when the two happen to match: a
+    currency column ``currency_amount`` on the field ``amount`` is compared as ``amount``. A path the query
+    builder does not offer, but the host lets through, is taken as written.
+    """
+    check_compared_path(model, compared)
+    if checks_suspended():
+        return compared
+    _, compared_fields = _model_filter_paths(_model_key(model))
+    return compared_fields.get(compared, compared)

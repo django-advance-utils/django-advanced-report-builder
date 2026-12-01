@@ -12,7 +12,7 @@ from django.db.models.functions import ExtractWeekDay
 from django.shortcuts import get_object_or_404
 
 from advanced_report_builder.exceptions import ReportError
-from advanced_report_builder.field_access import check_compared_path, check_field_path, check_filter_path
+from advanced_report_builder.field_access import check_field_path, check_filter_path, compared_field_path
 from advanced_report_builder.field_utils import ReportBuilderFieldUtils
 from advanced_report_builder.globals import DATE_FORMAT_TYPE_DD_MM_YYYY_SLASH, PeriodType
 from advanced_report_builder.models import ReportOption, ReportQuery
@@ -329,7 +329,7 @@ class FilterQueryMixin:
             if _id.endswith('__field_vs_field'):
                 # The compared field is offered by the same query builder as the field, so under a prefix it is
                 # on the prefixed model too, and F(value) is resolved from the query's own model through it.
-                check_compared_path(model=rule_model, compared=value)
+                value = compared_field_path(model=rule_model, compared=value)
                 if prefix_field_name is not None:
                     value = prefix_field_name + '__' + value
 

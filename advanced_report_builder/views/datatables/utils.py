@@ -765,9 +765,9 @@ class TableUtilsMixin(ReportUtilsMixin):
 
         Its rules are written against what the column's ``report_builder_class_name`` offers, the model its
         relation leads to from the model the column is on. That is the report's model only when the column is
-        the report's own: reached through an include, it is on the included model, so the rules are checked
-        there, and the filter is then led to it from the report's model by the include's path, as the
-        aggregate's field is.
+        the report's own: reached through an include, it is on the included model, and the rules are checked
+        there. The filter is left at the column's model, as the aggregate's field is: the column leads both from
+        the report's model (``ReverseForeignKeyAnnotationMixin``).
 
         A column saved as having a filter but with none in it (a window saved while its query builder could not
         load) has no filter, rather than failing the report.
@@ -780,25 +780,7 @@ class TableUtilsMixin(ReportUtilsMixin):
             prefix_field_name=col_type_override.field_name.split('__')[0],
             model=self.column_model(base_model=base_model, col_type_override=col_type_override),
         )
-        if not condition:
-            return None
-        return self.prefixed_condition(condition, getattr(col_type_override, 'model_path', None) or '')
-
-    @classmethod
-    def prefixed_condition(cls, condition, prefix):
-        """``condition`` led to from further back by ``prefix``: each lookup and each field it compares with."""
-        if not prefix:
-            return condition
-        if isinstance(condition, Q):
-            prefixed = copy.copy(condition)
-            prefixed.children = [cls.prefixed_condition(child, prefix) for child in condition.children]
-            return prefixed
-        if isinstance(condition, tuple):
-            lookup, value = condition
-            return prefix + lookup, cls.prefixed_condition(value, prefix)
-        if isinstance(condition, F):
-            return F(prefix + condition.name)
-        return condition
+        return condition or None
 
     @staticmethod
     def column_model(base_model, col_type_override):
