@@ -136,8 +136,9 @@
                     }
                     window.removeEventListener('resize', fit);
                 });
+                // Only the html the editor saves: 'raw', 'text' and a selection are left as TinyMCE gives them.
                 editor.on('GetContent', function (e) {
-                    if (e.format !== 'text') {
+                    if (e.format === 'html' && !e.selection) {
                         e.content = unwrap_paragraphs(e.content);
                     }
                 });
