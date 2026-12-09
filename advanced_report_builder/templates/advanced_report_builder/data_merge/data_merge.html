@@ -11,9 +11,11 @@
 
    Its menus come from the view by ajax (get_<field>_data_merge_menu, answered with
    build_data_merge_menu_<id>). TinyMCE 8 draws its toolbar once, at init, so the
-   editor asks for them once its textarea shows and is drawn when they come; a view
-   that never answers gets an editor without them after a short wait, and menus that
-   come later than that draw it again.
+   editor asks for them once its textarea shows, and is drawn once they have come.
+   send_inputs posts synchronously, so the answer has been handled by the time it
+   returns; a view that answers with no menus gets an editor without them.
+   reset_<id>() asks again and draws the editor afresh, for a form whose other fields
+   change which menus apply (the description modals' report type).
 
    The text is stored as lines split by <br>, as TinyMCE 4 wrote it with
    forced_root_block ''. TinyMCE 6 and later always keep text in paragraphs, so the
@@ -22,10 +24,8 @@
 
 (function () {
     var id = '{{ widget.attrs.id }}_textarea';
-    var MENU_WAIT = 2000;
     var menus = null;
     var asked = false;
-    var waiting = null;
 
     function unwrap_paragraphs(html) {
         if (!html || html.indexOf('<p') === -1) {
@@ -86,10 +86,6 @@
     }
 
     function init() {
-        if (waiting) {
-            clearTimeout(waiting);
-            waiting = null;
-        }
         if (!document.getElementById(id) || tinymce.get(id)) {
             return;
         }
@@ -121,11 +117,23 @@
                         container.style.height = ({{ height }} + container.offsetHeight - area.offsetHeight) + 'px';
                     }
                 }
+                // The toolbar is drawn after init and can take more rows as the width changes, so the fit
+                // follows its header's size rather than running once.
+                var observer = null;
                 editor.on('init', function () {
-                    fit();
-                    window.addEventListener('resize', fit);
+                    var header = editor.getContainer().querySelector('.tox-editor-header');
+                    if (header && window.ResizeObserver) {
+                        observer = new ResizeObserver(fit);
+                        observer.observe(header);
+                    } else {
+                        setTimeout(fit, 0);
+                        window.addEventListener('resize', fit);
+                    }
                 });
                 editor.on('remove', function () {
+                    if (observer) {
+                        observer.disconnect();
+                    }
                     window.removeEventListener('resize', fit);
                 });
                 editor.on('GetContent', function (e) {
@@ -167,7 +175,11 @@
                 ajax: 'get_{{ widget.name }}_data_merge_menu',
                 field_auto_id: '{{ widget.attrs.id }}'
             });
-            waiting = setTimeout(init, MENU_WAIT);
+            // Drawn by the answer if the view sent menus; drawn without them if it did not.
+            if (menus === null) {
+                menus = [];
+                init();
+            }
         } else {
             init();
         }
@@ -178,12 +190,24 @@
         menus = jQuery.parseJSON(command.data) || [];
         var editor = tinymce.get(id);
         if (editor) {
-            // Drawn without them while they were slow to come: what was typed goes back into the
-            // textarea, and from there into the editor drawn with them.
+            // Already drawn: what was typed goes back into the textarea, and from there into the
+            // editor drawn with the menus.
             editor.save();
             editor.remove();
         }
         init();
+    };
+
+    window['reset_{{ widget.attrs.id }}'] = function () {
+        var editor = tinymce.get(id);
+        if (editor) {
+            editor.save();
+            // Removed first: while it is drawn its textarea is hidden, which start() waits out.
+            editor.remove();
+        }
+        menus = null;
+        asked = false;
+        start();
     };
 
     setTimeout(function () { start(); }, 0);
