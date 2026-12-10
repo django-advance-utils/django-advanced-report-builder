@@ -6,140 +6,220 @@
 >{{ widget.value }}</textarea>
 
 <script>
-/* -------------------------------
-   TinyMCE initialisation helpers
--------------------------------- */
+/* -------------------------------------------------------------
+   Data merge editor, on TinyMCE 8 (django-advanced-modals 2.0.0 and later).
 
-function setup_tiny_{{ widget.attrs.id }}() {
-    const id = '{{ widget.attrs.id }}_textarea';
+   Its menus come from the view by ajax (get_<field>_data_merge_menu, answered with
+   build_data_merge_menu_<id>). TinyMCE 8 draws its toolbar once, at init, so the
+   editor asks for them once its textarea shows, and is drawn once they have come.
+   send_inputs posts synchronously, but ajax_helpers holds a response's commands while
+   ajax_busy is set, as it is until a modal has finished opening, so the editor waits
+   for that before asking; then the answer has been handled by the time send_inputs
+   returns. A view that answers with no menus gets an editor without them.
+   reset_<id>() asks again and draws the editor afresh, for a form whose other fields
+   change which menus apply (the description modals' report type).
 
-    // already initialised
-    if (tinymce.get(id)) {
-        return;
+   The text is stored as lines split by <br>, as TinyMCE 4 wrote it with
+   forced_root_block ''. TinyMCE 6 and later always keep text in paragraphs, so the
+   editor's top-level paragraphs are read back as lines.
+------------------------------------------------------------- */
+
+(function () {
+    var id = '{{ widget.attrs.id }}_textarea';
+    var menus = null;
+    var asked = false;
+
+    function unwrap_paragraphs(html) {
+        if (!html || html.indexOf('<p') === -1) {
+            return html;
+        }
+        var holder = document.createElement('div');
+        holder.innerHTML = html;
+        var parts = [];
+        var last_was_line = false;
+        Array.prototype.forEach.call(holder.childNodes, function (node) {
+            // TinyMCE puts a newline between blocks; it is not a line of the text.
+            if (node.nodeType === 3 && !node.textContent.trim()) {
+                return;
+            }
+            var is_line = node.nodeType === 1 && node.nodeName === 'P' && node.attributes.length === 0;
+            if (is_line) {
+                var line = node.innerHTML;
+                if (line === '&nbsp;' || line === '<br>' || line === '<br data-mce-bogus="1">') {
+                    line = '';
+                }
+                if (last_was_line) {
+                    parts.push('<br>');
+                }
+                parts.push(line);
+            } else if (node.nodeType === 1) {
+                parts.push(node.outerHTML);
+            } else if (node.nodeType === 3 && node.textContent.trim()) {
+                parts.push(node.textContent.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;'));
+            }
+            last_was_line = is_line;
+        });
+        return parts.join('');
     }
 
-    const el = document.getElementById(id);
-
-    // element not present or not visible yet
-    if (!el || el.offsetParent === null) {
-        return;
+    function insert_tag(editor, leaf) {
+        if (leaf.raw) {
+            editor.insertContent(leaf.code);
+        } else {
+            editor.insertContent('{% templatetag openvariable %} ' + leaf.code + ' {% templatetag closevariable %}');
+        }
     }
 
-    tinymce.init({
-        selector: '#' + id,
-        height: {{ height }},
-        menubar: false,
-        branding: false,
-        content_css: [
-            // self-hosted, no CDN: the editor iframe needs an absolute or root-relative URL
-            '{% static "advanced_report_builder/fonts/lato/lato.css" %}'
-        ],
+    function menu_items(editor, menu_data) {
+        return (menu_data || []).map(function (entry) {
+            if ('menu' in entry) {
+                return {
+                    type: 'nestedmenuitem',
+                    text: entry.text,
+                    getSubmenuItems: function () { return menu_items(editor, entry.menu); }
+                };
+            }
+            return {
+                type: 'menuitem',
+                text: entry.text,
+                onAction: function () { insert_tag(editor, entry); }
+            };
+        });
+    }
 
+    function init() {
+        if (!document.getElementById(id) || tinymce.get(id)) {
+            return;
+        }
+        var names = (menus || []).map(function (menu, index) { return 'datamergemenu' + index; });
+        tinymce.init({
+            selector: '#' + id,
+            height: {{ height }},
+            menubar: false,
+            content_css: [
+                // self-hosted, no CDN: the editor iframe needs an absolute or root-relative URL
+                '{% static "advanced_report_builder/fonts/lato/lato.css" %}'
+            ],
+            // A line typed after Enter sits where a line loaded from a <br> does.
+            content_style: 'p { margin: 0; }',
+            {% if disabled %}
+            readonly: true,
+            toolbar: false,
+            {% else %}
+            plugins: ['searchreplace', 'code'],
+            toolbar: ['bold italic'].concat(names).join(' '),
+            {% endif %}
+            setup: function (editor) {
+                // TinyMCE 5 and later give the height to the whole editor, toolbar included; the text area
+                // keeps the height asked for, as TinyMCE 4 gave it.
+                function fit() {
+                    var container = editor.getContainer();
+                    var area = container && container.querySelector('.tox-edit-area');
+                    if (area) {
+                        // Grown by the toolbar first: while the toolbar is taller than the editor the text
+                        // area is squeezed to nothing, and the difference would under-count the toolbar.
+                        var header = container.querySelector('.tox-editor-header');
+                        container.style.height = (container.offsetHeight + (header ? header.offsetHeight : 0) + {{ height }}) + 'px';
+                        container.style.height = ({{ height }} + container.offsetHeight - area.offsetHeight) + 'px';
+                    }
+                }
+                // The toolbar is drawn after init and can take more rows as the width changes, so the fit
+                // follows its header's size rather than running once.
+                var observer = null;
+                editor.on('init', function () {
+                    var header = editor.getContainer().querySelector('.tox-editor-header');
+                    if (header && window.ResizeObserver) {
+                        observer = new ResizeObserver(fit);
+                        observer.observe(header);
+                    } else {
+                        setTimeout(fit, 0);
+                        window.addEventListener('resize', fit);
+                    }
+                });
+                editor.on('remove', function () {
+                    if (observer) {
+                        observer.disconnect();
+                    }
+                    window.removeEventListener('resize', fit);
+                });
+                // Only the html the editor saves: 'raw', 'text' and a selection are left as TinyMCE gives them.
+                editor.on('GetContent', function (e) {
+                    if (e.format === 'html' && !e.selection) {
+                        e.content = unwrap_paragraphs(e.content);
+                    }
+                });
+                (menus || []).forEach(function (menu, index) {
+                    editor.ui.registry.addMenuButton(names[index], {
+                        text: menu.text,
+                        fetch: function (callback) { callback(menu_items(editor, menu.menu)); }
+                    });
+                });
+            }
+        });
+    }
+
+    /* A modal's form is in the page before the modal has opened, so nothing happens until the
+       textarea shows. */
+    function start(attempts) {
+        attempts = attempts || 0;
+        var element = document.getElementById(id);
+        var visible = element && element.offsetParent !== null;
+        // Busy (a modal still opening) is waited out too, but not past the last try: then it goes ahead,
+        // and menus that come later draw the editor again.
+        if (!visible || (ajax_helpers.ajax_busy && attempts < 20)) {
+            if (attempts < 20) {
+                setTimeout(function () { start(attempts + 1); }, 100);
+            }
+            return;
+        }
+        var editor = tinymce.get(id);
+        if (editor) {
+            editor.remove();
+        }
         {% if disabled %}
-        readonly: 1,
-        toolbar: '',
+        init();
         {% else %}
-        forced_root_block: '',
-        force_br_newlines: true,
-        force_p_newlines: false,
-        convert_newlines_to_brs: true,
-        cleanup: false,
-        plugins: ['searchreplace', 'code'],
-        toolbar: 'bold italic | bullist numlist | standardparagraphbutton',
-        init_instance_callback: function (editor) {
+        if (menus === null && !asked) {
+            asked = true;
             django_modal.send_inputs({
                 ajax: 'get_{{ widget.name }}_data_merge_menu',
                 field_auto_id: '{{ widget.attrs.id }}'
             });
+            // Drawn by the answer if the view sent menus; drawn without them if it did not.
+            if (menus === null) {
+                menus = [];
+                init();
+            }
+        } else {
+            init();
         }
         {% endif %}
-    });
-}
-
-function reset_{{ widget.attrs.id }}() {
-    const id = '{{ widget.attrs.id }}_textarea';
-
-    if (tinymce.get(id)) {
-        tinymce.remove('#' + id);
     }
 
-    setup_tiny_{{ widget.attrs.id }}();
-}
-
-/* ---------------------------------------
-   Retry until visible (modal / HTMX safe)
----------------------------------------- */
-
-function init_tiny_when_visible_{{ widget.attrs.id }}(attempts) {
-    attempts = attempts || 0;
-
-    reset_{{ widget.attrs.id }}();
-
-    if (!tinymce.get('{{ widget.attrs.id }}_textarea') && attempts < 20) {
-        setTimeout(function () {
-            init_tiny_when_visible_{{ widget.attrs.id }}(attempts + 1);
-        }, 100);
-    }
-}
-
-/* ---------------------------------------
-   Menu building helpers
----------------------------------------- */
-
-function build_menu(editor, menu_data) {
-    $.each(menu_data, function (index, menu) {
-        if ('menu' in menu) {
-            build_menu(editor, menu['menu']);
-        } else {
-            menu.onclick = function () {
-                if ('raw' in menu && menu.raw) {
-                    editor.insertContent(menu.code);
-                } else {
-                    editor.insertContent(
-                        '{% templatetag openvariable %} ' +
-                        menu.code +
-                        ' {% templatetag closevariable %}'
-                    );
-                }
-            };
+    ajax_helpers.command_functions.build_data_merge_menu_{{ widget.attrs.id }} = function (command) {
+        menus = jQuery.parseJSON(command.data) || [];
+        var editor = tinymce.get(id);
+        if (editor) {
+            // Already drawn: what was typed goes back into the textarea, and from there into the
+            // editor drawn with the menus.
+            editor.save();
+            editor.remove();
         }
-    });
-    return menu_data;
-}
+        init();
+    };
 
-/* ---------------------------------------
-   Data merge menu callback
----------------------------------------- */
+    window['reset_{{ widget.attrs.id }}'] = function () {
+        var editor = tinymce.get(id);
+        if (editor) {
+            editor.save();
+            // Removed first: while it is drawn its textarea is hidden, which start() waits out.
+            editor.remove();
+        }
+        menus = null;
+        asked = false;
+        start();
+    };
 
-ajax_helpers.command_functions.build_data_merge_menu_{{ widget.attrs.id }} = function (command) {
-    var editor = tinymce.get('{{ widget.attrs.id }}_textarea');
-    if (!editor) return;
-
-    var menus = jQuery.parseJSON(command.data);
-
-    $.each(menus, function (index, menu) {
-        var menu_data = build_menu(editor, menu.menu);
-
-        editor.addButton(menu.code, {
-            type: 'menubutton',
-            text: menu.text,
-            icon: false,
-            menu: menu_data
-        });
-
-        var button = editor.buttons[menu.code];
-        var bg = editor.theme.panel.find('toolbar buttongroup')[0];
-
-        bg._lastRepaintRect = bg._layoutRect;
-        bg.append(button);
-    });
-};
-
-/* ---------------------------------------
-   Kick everything off
----------------------------------------- */
-
-setTimeout(function () {
-    init_tiny_when_visible_{{ widget.attrs.id }}();
-}, 0);
+    setTimeout(function () { start(); }, 0);
+}());
 </script>

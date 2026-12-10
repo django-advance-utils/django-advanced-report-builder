@@ -2,9 +2,9 @@ Django==5.1.3
 psycopg2-binary>=2.8
 django-crispy-forms==1.14.0
 
-ajax-advanced-helpers==1.0.4
+ajax-advanced-helpers==2.1.0
 django-advanced-menus==1.0.0
-django-advanced-modals==1.0.0
+django-advanced-modals==2.0.0
 django-advanced-datatables==1.0.0
 
 time-stamped-model==0.2.12
