@@ -55,6 +55,7 @@ from advanced_report_builder.views.datatables.modal import (
 from advanced_report_builder.views.datatables.utils import TableUtilsMixin
 from advanced_report_builder.views.helpers import BreakdownModalSizeMixin
 from advanced_report_builder.views.modals_base import (
+    DashboardReportFlowMixin,
     QueryBuilderModalBase,
     QueryBuilderModalBaseMixin,
 )
@@ -190,7 +191,7 @@ class BarChartView(ChartBaseView):
         return start_field_name
 
 
-class BarChartModal(MultiQueryModalMixin, QueryBuilderModalBase):
+class BarChartModal(DashboardReportFlowMixin, MultiQueryModalMixin, QueryBuilderModalBase):
     template_name = 'advanced_report_builder/charts/modal.html'
     process = PROCESS_EDIT_DELETE
     permission_delete = PERMISSION_OFF

@@ -274,6 +274,136 @@ class DisplaySizeOption(models.IntegerChoices):
     LARGE = 2, 'Large'
 
 
+class DashboardTheme(models.IntegerChoices):
+    """How a dashboard and the reports on it look. Classic is the look dashboards have always had."""
+
+    CLASSIC = 1, 'Classic'
+    MODERN = 2, 'Modern'
+
+    @classmethod
+    def css_class(cls, value):
+        return DASHBOARD_THEME_CLASSES.get(value, '')
+
+
+# Put on the element around a dashboard's reports: dashboard/css/dashboard.css styles everything inside it.
+DASHBOARD_THEME_CLASSES = {
+    DashboardTheme.CLASSIC.value: 'arb-theme-classic',
+    DashboardTheme.MODERN.value: 'arb-theme-modern',
+}
+
+
+class FontSize(models.IntegerChoices):
+    """How big the text of the reports on a dashboard is. Custom takes a percentage of its own."""
+
+    EXTRA_SMALL = 1, 'Extra small'
+    SMALL = 2, 'Small'
+    STANDARD = 3, 'Standard'
+    LARGE = 4, 'Large'
+    EXTRA_LARGE = 5, 'Extra large'
+    CUSTOM = 6, 'Custom'
+
+    @classmethod
+    def percentage(cls, value, custom=None):
+        """The size as a percentage of the normal size: the choice's own, or for Custom the percentage given."""
+        if value == cls.CUSTOM:
+            return custom or 100
+        return FONT_SIZE_PERCENTAGES.get(value, 100)
+
+
+FONT_SIZE_PERCENTAGES = {
+    FontSize.EXTRA_SMALL.value: 60,
+    FontSize.SMALL.value: 80,
+    FontSize.STANDARD.value: 100,
+    FontSize.LARGE.value: 125,
+    FontSize.EXTRA_LARGE.value: 150,
+}
+
+# The range a Custom font size can be, as a percentage.
+FONT_SIZE_MIN = 25
+FONT_SIZE_MAX = 300
+
+
+class TileFill(models.IntegerChoices):
+    """How a single value's colour fills its tile on a dashboard."""
+
+    THEME = 0, 'Theme default'  # Modern: Pale. Classic: Solid.
+    PALE = 1, 'Pale'  # a pale wash of the colour behind the number, the number in the colour
+    SOLID = 2, 'Solid'  # the colour behind the number, the number in white
+
+
+# The icons a single value can have, by a name of our own: (name, label, Font Awesome classes). Reports save the name,
+# never the classes, so moving to another Font Awesome version means changing the classes here (or in the
+# REPORT_BUILDER_ICONS setting, a dict of name: classes), not every report. Font Awesome 5 free (solid) names.
+SINGLE_VALUE_ICONS = [
+    # money
+    ('money_pound', 'Pound', 'fas fa-pound-sign'),
+    ('money_dollar', 'Dollar', 'fas fa-dollar-sign'),
+    ('money_euro', 'Euro', 'fas fa-euro-sign'),
+    ('coins', 'Coins', 'fas fa-coins'),
+    ('banknotes', 'Banknotes', 'fas fa-money-bill-wave'),
+    ('wallet', 'Wallet', 'fas fa-wallet'),
+    ('card', 'Card', 'fas fa-credit-card'),
+    ('piggy_bank', 'Piggy bank', 'fas fa-piggy-bank'),
+    ('receipt', 'Receipt', 'fas fa-receipt'),
+    ('invoice', 'Invoice', 'fas fa-file-invoice'),
+    ('invoice_money', 'Invoice (money)', 'fas fa-file-invoice-dollar'),
+    # work
+    ('quote', 'Quote / document', 'fas fa-file-alt'),
+    ('contract', 'Contract', 'fas fa-file-contract'),
+    ('signature', 'Signed', 'fas fa-file-signature'),
+    ('handshake', 'Handshake', 'fas fa-handshake'),
+    ('briefcase', 'Briefcase', 'fas fa-briefcase'),
+    ('clipboard', 'Clipboard', 'fas fa-clipboard-list'),
+    ('tasks', 'Tasks', 'fas fa-tasks'),
+    ('calendar', 'Calendar', 'fas fa-calendar-check'),
+    ('clock', 'Clock', 'fas fa-clock'),
+    ('hourglass', 'Hourglass', 'fas fa-hourglass-half'),
+    # people
+    ('person', 'Person', 'fas fa-user'),
+    ('people', 'People', 'fas fa-users'),
+    ('customer', 'Customer', 'fas fa-user-tie'),
+    ('contacts', 'Contacts', 'fas fa-address-book'),
+    ('phone', 'Phone', 'fas fa-phone'),
+    ('email', 'Email', 'fas fa-envelope'),
+    # making and moving things
+    ('box', 'Box', 'fas fa-box'),
+    ('boxes', 'Boxes', 'fas fa-boxes'),
+    ('truck', 'Truck', 'fas fa-truck'),
+    ('delivery', 'Delivery', 'fas fa-shipping-fast'),
+    ('warehouse', 'Warehouse', 'fas fa-warehouse'),
+    ('factory', 'Factory', 'fas fa-industry'),
+    ('tools', 'Tools', 'fas fa-tools'),
+    ('hammer', 'Hammer', 'fas fa-hammer'),
+    ('ruler', 'Ruler', 'fas fa-ruler-combined'),
+    ('door', 'Door', 'fas fa-door-open'),
+    ('house', 'House', 'fas fa-home'),
+    ('building', 'Building', 'fas fa-building'),
+    ('shop', 'Shop', 'fas fa-store'),
+    # how things stand
+    ('done', 'Done', 'fas fa-check-circle'),
+    ('warning', 'Warning', 'fas fa-exclamation-triangle'),
+    ('hot', 'Hot / fire', 'fas fa-fire'),
+    ('star', 'Star', 'fas fa-star'),
+    ('flag', 'Flag', 'fas fa-flag'),
+    ('target', 'Target', 'fas fa-bullseye'),
+    ('trophy', 'Trophy', 'fas fa-trophy'),
+    ('bell', 'Bell', 'fas fa-bell'),
+    # numbers
+    ('number', 'Number', 'fas fa-hashtag'),
+    ('percent', 'Percent', 'fas fa-percent'),
+    ('calculator', 'Calculator', 'fas fa-calculator'),
+    ('trend', 'Line chart', 'fas fa-chart-line'),
+    ('bar_chart', 'Bar chart', 'fas fa-chart-bar'),
+    ('pie_chart', 'Pie chart', 'fas fa-chart-pie'),
+    ('up', 'Up', 'fas fa-arrow-up'),
+    ('down', 'Down', 'fas fa-arrow-down'),
+]
+
+# The largest image a single value can have, in bytes. It's kept in the database, as a data URL.
+SINGLE_VALUE_IMAGE_MAX_BYTES = 256 * 1024
+SINGLE_VALUE_IMAGE_TYPES = {'image/png', 'image/jpeg', 'image/gif', 'image/webp'}
+
+
 DEFAULT_DATE_FORMAT = {
     ANNOTATION_VALUE_YEAR: DATE_FORMAT_TYPE_YYYY,
     ANNOTATION_VALUE_QUARTER: DATE_FORMAT_TYPE_WORDS_MM_YY,
@@ -360,3 +490,30 @@ class FieldType(Enum):
     BOOLEAN = 6
     DATE = 7
     MANY_TO_MANY = 8
+
+
+# The kinds of report that can be made, in the order the Add Report menus list them: (label, modal url name, icon).
+NEW_REPORT_TYPES = [
+    ('Table', 'advanced_report_builder:table_modal', 'fas fa-table'),
+    ('Single Value', 'advanced_report_builder:single_value_modal', 'fas fa-box-open'),
+    ('Bar Chart', 'advanced_report_builder:bar_chart_modal', 'fas fa-chart-bar'),
+    ('Line Chart', 'advanced_report_builder:line_chart_modal', 'fas fa-chart-line'),
+    ('Pie Chart', 'advanced_report_builder:pie_chart_modal', 'fas fa-chart-pie'),
+    ('Funnel Chart', 'advanced_report_builder:funnel_chart_modal', 'fas fa-filter'),
+    ('Kanban', 'advanced_report_builder:kanban_modal', 'fas fa-chart-bar fa-flip-vertical'),
+    ('Calendar', 'advanced_report_builder:calendar_modal', 'fas fa-calendar fa-flip-vertical'),
+    ('Multiple Values', 'advanced_report_builder:multi_value_modal', 'fas fa-grip-horizontal'),
+]
+
+# Each kind of report's own editor (a custom report has none), by Report.instance_type.
+REPORT_EDIT_MODALS = {
+    'tablereport': 'advanced_report_builder:table_modal',
+    'singlevaluereport': 'advanced_report_builder:single_value_modal',
+    'barchartreport': 'advanced_report_builder:bar_chart_modal',
+    'linechartreport': 'advanced_report_builder:line_chart_modal',
+    'piechartreport': 'advanced_report_builder:pie_chart_modal',
+    'funnelchartreport': 'advanced_report_builder:funnel_chart_modal',
+    'kanbanreport': 'advanced_report_builder:kanban_modal',
+    'calendarreport': 'advanced_report_builder:calendar_modal',
+    'multivaluereport': 'advanced_report_builder:multi_value_modal',
+}

@@ -28,10 +28,17 @@
             }
         }
 
+    // The dashboard's font size for this report (--arb-font-scale, see dashboard.css); 1 off a dashboard.
+    const fontScale = parseFloat(
+        getComputedStyle(document.getElementById('{{ datatable.table_id }}')).getPropertyValue('--arb-font-scale')
+    ) || 1;
     const options = {
         block: {
             dynamicHeight: true,
             minHeight: 100,
+        },
+        label: {
+            fontSize: (14 * fontScale) + 'px',
         },
     };
     const chart = new D3Funnel('#{{ datatable.table_id }}');

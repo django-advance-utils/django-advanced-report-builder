@@ -30,6 +30,56 @@ The `display_option` field controls how reports are arranged:
 
 Each dashboard report can also override the dashboard-level display option with its own `display_option` setting.
 
+## Themes
+
+A dashboard's **Theme** is Classic (the look dashboards have always had, and the default) or Modern: white rounded
+cards on a soft grey page, bold titles, and single values as a large number in the tile's colour. The
+`REPORT_BUILDER_THEME` setting can fix one theme for every dashboard and report page (see [Settings](settings.md)).
+
+The dashboard's template puts the theme's class on an element around its reports, and loads the `dashboard` include,
+which brings the themes' CSS:
+
+```django
+{% load ajax_helpers %}
+{% block head %}{% lib_include 'dashboard' module='advanced_report_builder.includes' %}{% endblock %}
+
+<div class="arb-dashboard {{ dashboard_theme_class }}">
+    ... the dashboard's reports ...
+</div>
+```
+
+A report's own page does the same with `report_theme_class`, which is empty unless `REPORT_BUILDER_THEME` is set.
+
+**Font size** scales the text of the dashboard's reports: Extra small, Small, Standard, Large, Extra large, or Custom
+with a percentage. Each report on the dashboard can have its own.
+
+### Single values
+
+A single value can also have, in its own settings:
+
+| Option | Description |
+|---|---|
+| Style | Standard, Gauge, **Icon with badge** (the value as a badge on the icon, a description and the first record by a field), **Progress** (a bar of how many out of how many, with a caption) or **Segments** (a bar split by a field, with a caption of the parts) |
+| Icon | None, Automatic (by what the value is), one from the list, any Font Awesome classes, or an uploaded image, kept in the database |
+| Colour per version | Each query version can have its own tile colour |
+
+and on a dashboard, a **Colour** over its version's and its own, and a **Fill**: Pale (a wash of the colour behind the
+number) or Solid (the colour itself), or the theme's: Modern is pale, Classic solid.
+
+## Adding reports from a dashboard
+
+In edit mode, **Add Report** (`advanced_report_builder:add_dashboard_report`, with the dashboard's id) puts an
+existing report on the dashboard. Its **Other…** button swaps to a list of the kinds of report there are
+(`NEW_REPORT_TYPES`), to make a new one for the dashboard.
+
+A report made this way goes onto the dashboard, and saving it stays on the dashboard. Its modal (and the report's
+own editor, from **Edit the report** in a report's dashboard Edit) offers **Shared**: whether it is also in the list of reports (`Report.shared`). It is off
+for a new report, so a report made for a dashboard is only on that dashboard until it is shared. A report on more than
+one dashboard isn't offered it (it stays as it is), though it can be on the same dashboard more than once (with
+different versions, say). **Other…** offers shared reports and this dashboard's own unshared ones. A report made
+anywhere else is shared and isn't offered the option; reports made before it existed are shared. Your list of reports
+shows the shared ones with `table.filter = {'shared': True}`.
+
 ## Dashboard report options
 
 Each report within a dashboard supports:

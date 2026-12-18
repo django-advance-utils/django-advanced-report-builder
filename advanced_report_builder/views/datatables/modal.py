@@ -51,13 +51,14 @@ from advanced_report_builder.utils import (
 )
 from advanced_report_builder.views.charts_base import ChartBaseFieldForm
 from advanced_report_builder.views.modals_base import (
+    DashboardReportFlowMixin,
     QueryBuilderModalBase,
     QueryBuilderModalBaseMixin,
 )
 from advanced_report_builder.views.query_modal.mixin import MultiQueryModalMixin
 
 
-class TableModal(MultiQueryModalMixin, QueryBuilderModalBase):
+class TableModal(DashboardReportFlowMixin, MultiQueryModalMixin, QueryBuilderModalBase):
     template_name = 'advanced_report_builder/datatables/modal.html'
     size = 'xl'
     model = TableReport

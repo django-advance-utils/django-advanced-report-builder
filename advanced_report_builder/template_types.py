@@ -3,6 +3,10 @@ class TemplateTypes:
         'singlevaluereport': {
             '': {'template': 'advanced_report_builder/single_values/middle.html', 'name': 'Standard'},
             'gauge': {'template': 'advanced_report_builder/single_values/gauge_middle.html', 'name': 'Gauge'},
+            # These draw the value as Standard does; the tile adds the rest (single_values/style_extras.html).
+            'icon_badge': {'template': 'advanced_report_builder/single_values/middle.html', 'name': 'Icon with badge'},
+            'progress': {'template': 'advanced_report_builder/single_values/middle.html', 'name': 'Progress'},
+            'segments': {'template': 'advanced_report_builder/single_values/middle.html', 'name': 'Segments'},
         },
         'barchartreport': {'': {'template': 'advanced_report_builder/charts/bar/middle.html', 'name': 'Standard'}},
         'linechartreport': {'': {'template': 'advanced_report_builder/charts/line/middle.html', 'name': 'Standard'}},

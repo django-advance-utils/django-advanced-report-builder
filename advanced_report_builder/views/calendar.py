@@ -36,7 +36,7 @@ from advanced_report_builder.utils import crispy_modal_link_args, get_report_bui
 from advanced_report_builder.views.charts_base import ChartJSTable
 from advanced_report_builder.views.datatables.utils import DescriptionColumn
 from advanced_report_builder.views.helpers import QueryBuilderModelForm
-from advanced_report_builder.views.modals_base import QueryBuilderModalBase
+from advanced_report_builder.views.modals_base import DashboardReportFlowMixin, QueryBuilderModalBase
 from advanced_report_builder.views.report import ReportBase
 
 
@@ -281,7 +281,7 @@ class CalendarView(DataMergeUtils, ReportBase, FilterQueryMixin, TemplateView):
     def edit_report_menu(self, request, chart_report_id, slug_str=None):
         return [
             MenuItem(
-                f'advanced_report_builder:calendar_modal,pk-{chart_report_id}',
+                f'advanced_report_builder:calendar_modal,pk-{chart_report_id}{slug_str or ""}',
                 menu_display='Edit',
                 font_awesome='fas fa-pencil-alt',
                 css_classes=['btn-primary'],
@@ -304,7 +304,7 @@ class CalendarView(DataMergeUtils, ReportBase, FilterQueryMixin, TemplateView):
         return []
 
 
-class CalendarModal(ModelFormModal):
+class CalendarModal(DashboardReportFlowMixin, ModelFormModal):
     size = 'xl'
     process = PROCESS_EDIT_DELETE
     permission_delete = PERMISSION_OFF

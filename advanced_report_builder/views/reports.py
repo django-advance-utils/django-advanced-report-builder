@@ -13,8 +13,14 @@ from django_modals.modals import Modal
 
 from advanced_report_builder.duplicate import DuplicateReport
 from advanced_report_builder.exceptions import ReportError
+from advanced_report_builder.globals import DashboardTheme
 from advanced_report_builder.models import Report
-from advanced_report_builder.utils import get_template_type_class, get_view_type_class, split_slug
+from advanced_report_builder.utils import (
+    get_forced_theme,
+    get_template_type_class,
+    get_view_type_class,
+    split_slug,
+)
 
 
 class ViewReportBase(AjaxHelpers, MenuMixin, TemplateView):
@@ -78,6 +84,10 @@ class ViewReportBase(AjaxHelpers, MenuMixin, TemplateView):
         except (ReportError, ColumnNameError) as e:
             report_data = self.call_error_view(error_message=e.value)
         context['report'] = report_data
+        # With a theme set for every page (REPORT_BUILDER_THEME), the class for the element around the report:
+        # dashboard/css/dashboard.css (the 'dashboard' include) styles it as a dashboard of that theme.
+        theme = get_forced_theme(self.request)
+        context['report_theme_class'] = DashboardTheme.css_class(theme) if theme else ''
         return context
 
     def call_error_view(self, error_message):

@@ -60,18 +60,161 @@
         box-shadow: none;
     }
 
+    /*
+     * A tile's icon (SingleValueReport.icon_type), here rather than in dashboard.css so that it looks the same in a
+     * report of its own and on a dashboard of any theme: a large rounded badge to the left of the value, as tall as
+     * the number and its title. In a solid tile it's white on a lighter patch of the colour; in a pale one it's in the
+     * colour on a deeper wash of it (dashboard.css). It scales with the dashboard's font size.
+     */
+    .arb-tile-content:has(> .arb-tile-icon) {
+        display: flex;
+        align-items: center;
+        gap: 20px;
+    }
 
+    .arb-tile-content > .arb-tile-body {
+        flex: 1 1 auto;
+        min-width: 0;
+    }
+
+    /* The number fits the tile's width, however many tiles there are to a row (not with a badge: that's a fixed
+       size). Modern sets its own, larger, size the same way (dashboard.css). */
+    .dashboard-tile.detail[style]:not(.arb-style-icon_badge) .arb-tile-body {
+        container-type: inline-size;
+    }
+
+    .dashboard-tile.detail[style]:not(.arb-style-icon_badge) .arb-tile-body h1 {
+        font-size: min(calc(2.5rem * var(--arb-font-scale, 1)), 17cqi);
+    }
+
+    .arb-tile-icon {
+        flex: 0 0 auto;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        width: calc(4.75rem * var(--arb-font-scale, 1));
+        height: calc(4.75rem * var(--arb-font-scale, 1));
+        border-radius: 16px;
+        font-size: calc(2.6rem * var(--arb-font-scale, 1));
+        line-height: 1;
+        background-color: rgba(255, 255, 255, 0.18);
+        color: #fff;
+        overflow: hidden;
+    }
+
+    .arb-tile-icon img {
+        width: 100%;
+        height: 100%;
+        object-fit: contain;
+    }
+
+    /*
+     * The styles' extras (style_extras.html), for any theme. On a solid tile the bar is white on a lighter patch; on a
+     * pale one (a dashboard's, see dashboard.css) it's in the tile's colour on a deeper wash of it.
+     */
+    .arb-tile-description {
+        opacity: 0.85;
+        margin-top: 0.15em;
+    }
+
+    .arb-tile-item {
+        margin-top: 0.4em;
+        font-weight: 600;
+    }
+
+    .arb-tile-bar {
+        display: flex;
+        gap: 3px;
+        height: calc(12px * var(--arb-font-scale, 1));
+        margin-top: 18px;
+        border-radius: 999px;
+        overflow: hidden;
+        background-color: rgba(255, 255, 255, 0.3);
+    }
+
+    .arb-tile-bar-fill {
+        border-radius: 999px;
+        background-color: #fff;
+    }
+
+    .arb-tile-segments {
+        background-color: transparent;
+    }
+
+    .arb-tile-segments > div {
+        background-color: color-mix(in srgb, #fff var(--arb-seg, 100%), transparent);
+    }
+
+    .arb-tile-caption {
+        margin-top: 10px;
+        opacity: 0.85;
+    }
+
+    /* Progress: the count it worked out stands in for the percentage the value would show. */
+    .arb-value-override .arb-tile-body > div h1:not(.arb-tile-value) {
+        display: none;
+    }
+
+    .arb-tile-value {
+        margin: 0;
+    }
+
+    /* Its count comes before the title, as the number it stands in for would. */
+    .arb-value-override .arb-tile-body {
+        display: flex;
+        flex-direction: column;
+    }
+
+    .arb-value-override .arb-tile-body > .arb-tile-value {
+        order: -1;
+    }
+
+    /* Icon with badge: the value is a badge on the icon's bottom right corner; the title is bold beside the icon. */
+    .arb-style-icon_badge .arb-tile-content {
+        position: relative;
+        align-items: flex-start !important;
+    }
+
+    .arb-style-icon_badge .arb-tile-content:has(> .arb-tile-icon) .arb-tile-body h1 {
+        position: absolute;
+        font-size: calc(1rem * var(--arb-font-scale, 1)) !important;
+        left: 3.25em;
+        top: 3.2em;
+        min-width: 2.2em;
+        height: 2.2em;
+        padding: 0 0.55em;
+        margin: 0;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        border-radius: 1.1em;
+        border: 3px solid var(--arb-tile-colour);
+        background-color: #fff;
+        color: var(--arb-tile-colour) !important;
+        font-weight: 700;
+        line-height: 1;
+    }
+
+    .arb-style-icon_badge .arb-tile-body > p {
+        margin: 0;
+        font-weight: 700;
+        font-size: 1.25em;
+    }
 </style>
 
 {% lib_include 'ChartJS' module='advanced_report_builder.includes' %}
 {% if tile_edit %}
     <div>
-        <div class="dashboard-tile detail dashboard-tile-editable" style="background-color: {% if single_value_report.tile_colour %}#{{ single_value_report.tile_colour }}{% else %}#23527c{% endif %}; color: white;">
+        <div class="dashboard-tile detail arb-tile-{{ tile_fill }} arb-style-{{ tile_style|default:'standard' }}{% if tile_extras.value %} arb-value-override{% endif %} dashboard-tile-editable" style="--arb-tile-colour: #{{ tile_colour }}; background-color: var(--arb-tile-colour); color: white;">
             <div class="dashboard-tile-buttons">{{ menus.button_menu.render }}</div>
-            <div class="content" style="padding: 2px;">
-                {{ datatable.render }}
+            <div class="content arb-tile-content" style="padding: 2px;">
+                {% if tile_icon %}<div class="arb-tile-icon" aria-hidden="true">{% if tile_icon.image %}<img src="{{ tile_icon.image }}" alt="">{% else %}<i class="{{ tile_icon.classes }}"></i>{% endif %}</div>{% endif %}
+                <div class="arb-tile-body">
+                    {{ datatable.render }}
 
-                <p>{{ title }}</p>
+                    <p>{{ title }}</p>
+                    {% include 'advanced_report_builder/single_values/style_extras.html' %}
+                </div>
             </div>
         </div>
     </div>
@@ -84,20 +227,28 @@
                     {% block button_menu %}{{ menus.button_menu.render }}{% endblock %}
                 </div>
             </div>
-            <div class="dashboard-tile detail" style="background-color: {% if single_value_report.tile_colour %}#{{ single_value_report.tile_colour }}{% else %}#23527c{% endif %}; color: white;">
-                <div class="content" style="padding: 2px;">
-                    {{ datatable.render }}
+            <div class="dashboard-tile detail arb-tile-{{ tile_fill }} arb-style-{{ tile_style|default:'standard' }}{% if tile_extras.value %} arb-value-override{% endif %}" style="--arb-tile-colour: #{{ tile_colour }}; background-color: var(--arb-tile-colour); color: white;">
+                <div class="content arb-tile-content" style="padding: 2px;">
+                    {% if tile_icon %}<div class="arb-tile-icon" aria-hidden="true">{% if tile_icon.image %}<img src="{{ tile_icon.image }}" alt="">{% else %}<i class="{{ tile_icon.classes }}"></i>{% endif %}</div>{% endif %}
+                    <div class="arb-tile-body">
+                        {{ datatable.render }}
+                        {% include 'advanced_report_builder/single_values/style_extras.html' %}
+                    </div>
                 </div>
             </div>
         </div>
 
 {% else %}
     <div>
-        <div class="dashboard-tile detail" style="background-color: {% if single_value_report.tile_colour %}#{{ single_value_report.tile_colour }}{% else %}#23527c{% endif %}; color: white;">
-            <div class="content" style="padding: 2px;">
-                {{ datatable.render }}
+        <div class="dashboard-tile detail arb-tile-{{ tile_fill }} arb-style-{{ tile_style|default:'standard' }}{% if tile_extras.value %} arb-value-override{% endif %}" style="--arb-tile-colour: #{{ tile_colour }}; background-color: var(--arb-tile-colour); color: white;">
+            <div class="content arb-tile-content" style="padding: 2px;">
+                {% if tile_icon %}<div class="arb-tile-icon" aria-hidden="true">{% if tile_icon.image %}<img src="{{ tile_icon.image }}" alt="">{% else %}<i class="{{ tile_icon.classes }}"></i>{% endif %}</div>{% endif %}
+                <div class="arb-tile-body">
+                    {{ datatable.render }}
 
-                <p>{{ title }}</p>
+                    <p>{{ title }}</p>
+                    {% include 'advanced_report_builder/single_values/style_extras.html' %}
+                </div>
             </div>
         </div>
     </div>

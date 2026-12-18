@@ -20,6 +20,48 @@ The Django URL name for the view that renders a dashboard.
 REPORT_BUILDER_DASHBOARD_URL_NAME = 'myapp:view_dashboard'
 ```
 
+### REPORT_BUILDER_THEME
+
+One theme for every dashboard and report page: `'modern'` or `'classic'`. Dashboards then have no Theme of their own
+to choose, and a report's own page is drawn in the theme too. Unset (the default), each dashboard chooses its own.
+
+```python
+REPORT_BUILDER_THEME = 'modern'
+```
+
+To decide it in code instead, give a function, by its dotted path (or the function itself). It's called with the
+request for each page and returns `'modern'`, `'classic'`, or `None` to let each dashboard choose:
+
+```python
+REPORT_BUILDER_THEME = 'myapp.themes.report_builder_theme'
+```
+
+```python
+# myapp/themes.py
+def report_builder_theme(request):
+    company = getattr(request.user, 'company', None) if request else None
+    return company.report_theme if company else None
+```
+
+The example app's function (`report_builder_examples/themes.py`) gives what was picked in its menu's Theme dropdown.
+
+A report page shows the theme when its template puts `report_theme_class` on an element around the report and loads
+the `dashboard` include (see [Dashboards](dashboards.md#themes)).
+
+### REPORT_BUILDER_ICONS
+
+The Font Awesome classes for the icons a single value can choose from the list, by name. Reports save the name, not
+the classes, so moving to another Font Awesome version means changing them here, not every report. A name that isn't
+in the built-in list (`SINGLE_VALUE_ICONS` in `globals.py`) adds an icon.
+
+```python
+REPORT_BUILDER_ICONS = {
+    'money_pound': 'fa-solid fa-sterling-sign',  # Font Awesome 6
+    'tasks': 'fa-solid fa-list-check',
+    'van': 'fa-solid fa-van-shuttle',  # a new one
+}
+```
+
 ### REPORT_BUILDER_UNOFFERED_FIELD_PATHS
 
 A report may use only the field paths its report type's pickers offer: the `ReportBuilder`'s `fields`,

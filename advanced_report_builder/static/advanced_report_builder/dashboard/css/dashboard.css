@@ -1,0 +1,358 @@
+/*
+ * Dashboard themes (Dashboard.theme). The dashboard page puts the theme's class on the element around its
+ * reports: arb-theme-classic or arb-theme-modern. Classic has no rules: it is the look dashboards have always had.
+ *
+ * Modern: white rounded cards on a soft grey page, bold titles with no grey header bar, single values as a large
+ * coloured number on white (the report's tile colour colours the number), and thin rounded target bars.
+ */
+
+/*
+ * Any theme: a report's font size (Dashboard.font_size_type, or the report's own on the dashboard) scales its text.
+ * The dashboard puts each report in .arb-report with the size as --arb-font-scale, and adds .arb-font-scaled when
+ * it isn't Standard: a Standard report is left exactly as the page styles it. Text sized in em follows the report's
+ * own size; these are the things Bootstrap sizes in rem. Charts are drawn on a canvas, so dashboard.js scales their
+ * fonts (arb_scale_chart_fonts).
+ */
+.arb-font-scaled {
+    font-size: calc(1em * var(--arb-font-scale, 1));
+}
+
+.arb-font-scaled .card-header h5 {
+    font-size: calc(1.25rem * var(--arb-font-scale, 1));
+}
+
+.arb-font-scaled .dashboard-tile.detail[style] h1 {
+    font-size: calc(2.5rem * var(--arb-font-scale, 1));
+}
+
+.arb-theme-modern {
+    --arb-page: #efeef4;
+    --arb-card: #ffffff;
+    --arb-border: #e3e1ea;
+    --arb-ink: #26222b;
+    --arb-muted: #5d5866;
+    --arb-accent: #62235f;
+    --arb-track: #ece6ee;
+    --arb-radius: 14px;
+
+    background-color: var(--arb-page);
+    color: var(--arb-ink);
+    font-family: "Source Sans 3", "Source Sans Pro", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto,
+        "Helvetica Neue", Arial, sans-serif;
+    padding: 24px 12px;
+    border-radius: var(--arb-radius);
+    /* Its reports float: hold them inside it. */
+    display: flow-root;
+}
+
+/* The page behind a Modern dashboard is the same grey, not a white frame around a grey box. */
+body:has(.arb-theme-modern) {
+    background-color: #efeef4;
+}
+
+.arb-theme-modern .dashboard_item {
+    margin-bottom: 24px;
+}
+
+/* The tiles along the top are all as tall as the tallest of them, and sit close above the reports below. */
+.arb-theme-modern #top_reports .dashboard_item > div,
+.arb-theme-modern #top_reports .arb-report,
+.arb-theme-modern #top_reports .arb-report > div,
+.arb-theme-modern #top_reports .dashboard-tile {
+    height: 100%;
+}
+
+.arb-theme-modern .float-left:has(> .row > #top_reports) {
+    padding-bottom: 0 !important;
+}
+
+/* The tiles sit one container deeper than the reports below: line their edges up with them. */
+.arb-theme-modern #top_reports {
+    padding-left: 30px;
+    padding-right: 30px;
+}
+
+/* ---- Cards ---- */
+
+.arb-theme-modern .card.report-card {
+    background-color: var(--arb-card);
+    border: 1px solid var(--arb-border);
+    border-radius: var(--arb-radius);
+    box-shadow: 0 1px 2px rgba(38, 34, 43, 0.04);
+    /* Not overflow: hidden, which would cut off the menus in the header (Version, and the like). */
+    height: 100%;
+}
+
+.arb-theme-modern .card.report-card > .card-header {
+    background-color: transparent;
+    border-bottom: 0;
+    padding: 20px 24px 4px;
+}
+
+.arb-theme-modern .card.report-card > .card-header h5 {
+    font-size: calc(1.3rem * var(--arb-font-scale, 1));
+    font-weight: 700;
+    color: var(--arb-ink);
+    margin-bottom: 0;
+}
+
+.arb-theme-modern .dashboard-tile {
+    border-radius: var(--arb-radius);
+    margin-bottom: 0;
+}
+
+.arb-theme-modern .card.report-card > .dashboard-tile {
+    padding: 12px 24px 20px;
+    /* The card's bottom corners, so a tinted tile doesn't poke out of them. */
+    border-radius: 0 0 var(--arb-radius) var(--arb-radius);
+}
+
+/*
+ * ---- Single values: a big number with its title beside it and its target bar underneath. The tile's colour
+ * (--arb-tile-colour, set on the tile) fills it as its fill says (TileFill, chosen per report on a dashboard):
+ * arb-tile-pale or arb-tile-solid, styled below for any theme. ----
+ */
+
+/* A tile standing on its own (a top report) is a card itself. */
+.arb-theme-modern #top_reports .dashboard-tile.detail {
+    border: 1px solid transparent;
+    box-shadow: 0 1px 2px rgba(38, 34, 43, 0.04);
+    padding: 28px 28px 24px;
+    min-height: 100%;
+}
+
+/* The body (beside the icon, if there is one): the number, the title beside it, the target bar underneath. */
+.arb-theme-modern .dashboard-tile.detail[style] .arb-tile-body {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    column-gap: 14px;
+}
+
+/* Let the number, the title and the target bar be laid out together: the number's own wrapper (middle.html's, the
+   one div without a class) gives up its box. The styles' extras keep theirs. */
+.arb-theme-modern .dashboard-tile.detail[style] .arb-tile-body > div:not([class]) {
+    display: contents;
+}
+
+/* The number fits the tile's width, however many tiles there are to a row (not with a badge: that's a fixed size). */
+.arb-theme-modern .dashboard-tile.detail:not(.arb-style-icon_badge)[style] .arb-tile-body {
+    container-type: inline-size;
+}
+
+.arb-theme-modern .dashboard-tile.detail:not(.arb-style-icon_badge)[style] .arb-tile-body h1 {
+    font-size: min(calc(3rem * var(--arb-font-scale, 1)), 17cqi);
+}
+
+.arb-theme-modern .dashboard-tile.detail[style] h1 {
+    order: 1;
+    font-size: calc(3rem * var(--arb-font-scale, 1));
+    font-weight: 700;
+    line-height: 1;
+    margin: 0;
+}
+
+.arb-theme-modern .dashboard-tile.detail[style] .arb-tile-body > p {
+    order: 2;
+    flex: 1 1 auto;
+    font-size: calc(1.35rem * var(--arb-font-scale, 1));
+    font-weight: 700;
+    margin: 0;
+}
+
+.arb-theme-modern .dashboard-tile.detail[style] .arb-tile-body > div > .d-flex {
+    order: 3;
+    width: 100%;
+    margin-top: 22px;
+    flex-direction: column-reverse;
+    align-items: stretch !important;
+    gap: 10px !important;
+}
+
+.arb-theme-modern .dashboard-tile.detail[style] .arb-tile-body > div > .d-flex > div:first-child {
+    min-width: 0 !important;
+    text-align: left !important;
+    font-weight: 400 !important;
+    color: var(--arb-muted);
+    font-size: calc(1.05rem * var(--arb-font-scale, 1));
+}
+
+.arb-theme-modern .single_value_link,
+.arb-theme-modern .single_value_link:hover {
+    color: inherit;
+}
+
+.arb-theme-modern .single_value_separator {
+    color: var(--arb-border);
+    font-weight: 400;
+}
+
+/* ---- Progress and target bars: thin and rounded ---- */
+
+.arb-theme-modern .progress {
+    height: 14px !important;
+    border-radius: 999px;
+    background-color: var(--arb-track);
+}
+
+.arb-theme-modern .progress-bar {
+    border-radius: 999px;
+}
+
+/* ---- Tables ---- */
+
+.arb-theme-modern table.dataTable thead th {
+    background-color: transparent;
+    border-bottom: 1px solid var(--arb-border);
+    color: var(--arb-muted);
+    font-weight: 600;
+}
+
+.arb-theme-modern table.dataTable td {
+    border-top-color: var(--arb-border);
+}
+
+.arb-theme-modern table.dataTable.table-striped tbody tr:nth-of-type(odd) {
+    background-color: #f8f7fa;
+}
+
+/*
+ * ---- Buttons in a card's header: small and quiet, like the buttons in a tile's corner (single_values/report.html),
+ * whatever colour the report gave them. ----
+ */
+
+.arb-theme-modern .card.report-card > .card-header .btn {
+    padding: 0.1rem 0.45rem;
+    font-size: 0.8rem;
+    line-height: 1.4;
+    background-color: rgba(255, 255, 255, 0.85);
+    border-color: transparent;
+    color: #333;
+    box-shadow: none;
+}
+
+.arb-theme-modern .card.report-card > .card-header .btn:hover,
+.arb-theme-modern .card.report-card > .card-header .btn:focus,
+.arb-theme-modern .card.report-card > .card-header .btn:not(:disabled):not(.disabled):active {
+    background-color: #fff;
+    border-color: transparent;
+    color: #000;
+    box-shadow: none;
+}
+
+
+/*
+ * ---- A single value's fill, in any theme ----
+ * Pale: a wash of the tile's colour behind the number, the number in the colour, a border and target bar track in
+ * deeper washes of it. Solid: the colour itself behind the number (the tile's own inline style), the text in white.
+ */
+
+.dashboard-tile.detail.arb-tile-pale[style] {
+    background-color: color-mix(in srgb, var(--arb-tile-colour) 10%, #fff) !important;
+    color: #26222b !important;
+}
+
+.dashboard-tile.detail.arb-tile-pale[style] h1 {
+    color: var(--arb-tile-colour);
+}
+
+.dashboard-tile.detail.arb-tile-pale .single_value_link,
+.dashboard-tile.detail.arb-tile-pale .single_value_link:hover {
+    color: inherit;
+}
+
+.dashboard-tile.detail.arb-tile-pale .progress {
+    background-color: color-mix(in srgb, var(--arb-tile-colour) 18%, #fff);
+}
+
+.arb-theme-modern #top_reports .dashboard-tile.detail.arb-tile-pale {
+    border-color: color-mix(in srgb, var(--arb-tile-colour) 22%, #fff);
+}
+
+.arb-theme-modern .dashboard-tile.detail.arb-tile-solid[style] .arb-tile-body > div > .d-flex > div:first-child {
+    color: rgba(255, 255, 255, 0.85);
+}
+
+.arb-theme-modern .dashboard-tile.detail.arb-tile-solid .single_value_separator {
+    color: rgba(255, 255, 255, 0.5);
+}
+
+.arb-theme-modern .dashboard-tile.detail.arb-tile-solid .progress {
+    background-color: rgba(255, 255, 255, 0.3);
+}
+
+/* A single value's icon in a pale tile: in the tile's colour, on a deeper wash of it (the rest is in the tile's
+   own template, single_values/report.html, so that it looks the same everywhere). */
+.dashboard-tile.arb-tile-pale .arb-tile-icon {
+    background-color: color-mix(in srgb, var(--arb-tile-colour) 16%, #fff);
+    color: var(--arb-tile-colour);
+}
+
+/* ---- The single value styles' extras on a dashboard (the rest is in single_values/report.html) ---- */
+
+/* Pale: the bar in the tile's colour on a deeper wash of it, segments in shades of it, the badge in it. */
+.dashboard-tile.arb-tile-pale .arb-tile-bar {
+    background-color: color-mix(in srgb, var(--arb-tile-colour) 16%, #fff);
+}
+
+.dashboard-tile.arb-tile-pale .arb-tile-bar-fill {
+    background-color: var(--arb-tile-colour);
+}
+
+.dashboard-tile.arb-tile-pale .arb-tile-segments {
+    background-color: transparent;
+}
+
+.dashboard-tile.arb-tile-pale .arb-tile-segments > div {
+    background-color: color-mix(in srgb, var(--arb-tile-colour) var(--arb-seg, 100%), #fff);
+}
+
+.dashboard-tile.arb-tile-pale.arb-style-icon_badge .arb-tile-content:has(> .arb-tile-icon) .arb-tile-body h1 {
+    background-color: var(--arb-tile-colour);
+    border-color: #fff;
+    color: #fff !important;
+}
+
+.arb-theme-modern .dashboard-tile.arb-tile-pale .arb-tile-caption,
+.arb-theme-modern .dashboard-tile.arb-tile-pale .arb-tile-description {
+    color: var(--arb-muted);
+    opacity: 1;
+}
+
+/* Modern lays the number and title out in a row: the extras go underneath, the full width, in this order. */
+.arb-theme-modern .dashboard-tile.detail[style] .arb-tile-body > .arb-tile-value {
+    order: 1;
+    font-size: calc(3rem * var(--arb-font-scale, 1));
+    font-weight: 700;
+    line-height: 1;
+}
+
+.arb-theme-modern .dashboard-tile.detail.arb-tile-pale[style] .arb-tile-value {
+    color: var(--arb-tile-colour);
+}
+
+/* Modern orders the body itself (the count, the title beside it, the extras underneath): it stays a row. */
+.arb-theme-modern .dashboard-tile.detail.arb-value-override[style] .arb-tile-body {
+    flex-direction: row;
+}
+
+.arb-theme-modern .dashboard-tile.detail[style] .arb-tile-body > .arb-tile-description,
+.arb-theme-modern .dashboard-tile.detail[style] .arb-tile-body > .arb-tile-item,
+.arb-theme-modern .dashboard-tile.detail[style] .arb-tile-body > .arb-tile-bar,
+.arb-theme-modern .dashboard-tile.detail[style] .arb-tile-body > .arb-tile-caption {
+    order: 4;
+    flex-basis: 100%;
+}
+
+.arb-theme-modern .dashboard-tile.detail[style] .arb-tile-body > .arb-tile-caption {
+    font-size: calc(1.05rem * var(--arb-font-scale, 1));
+}
+
+/* Icon with badge: the title first, then the description and the first item, one under another. */
+.arb-theme-modern .dashboard-tile.detail.arb-style-icon_badge[style] .arb-tile-body {
+    display: block;
+}
+
+.arb-theme-modern .dashboard-tile.detail.arb-style-icon_badge[style] .arb-tile-body > p {
+    font-size: calc(1.35rem * var(--arb-font-scale, 1));
+}

@@ -22,6 +22,7 @@ from advanced_report_builder.utils import (
 )
 from advanced_report_builder.views.charts_base import ChartBaseFieldForm, ChartBaseView
 from advanced_report_builder.views.modals_base import (
+    DashboardReportFlowMixin,
     QueryBuilderModalBase,
     QueryBuilderModalBaseMixin,
 )
@@ -69,7 +70,7 @@ class FunnelChartView(ChartBaseView):
         return None
 
 
-class FunnelChartModal(MultiQueryModalMixin, QueryBuilderModalBase):
+class FunnelChartModal(DashboardReportFlowMixin, MultiQueryModalMixin, QueryBuilderModalBase):
     template_name = 'advanced_report_builder/charts/modal.html'
     process = PROCESS_EDIT_DELETE
     permission_delete = PERMISSION_OFF

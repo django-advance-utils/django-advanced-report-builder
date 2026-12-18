@@ -2,6 +2,7 @@
 
 <canvas id="{{ datatable.table_id }}" width="400" height="400"></canvas>
 
+{% include 'advanced_report_builder/charts/scale_fonts.html' %}
 <script>
 
 
@@ -114,6 +115,10 @@
                 },
             }
         });
+        // The font size the dashboard gives this report (charts/scale_fonts.html); none off a dashboard.
+        if (window.arb_scale_chart_fonts) {
+            arb_scale_chart_fonts(line{{ datatable.table_id }});
+        }
     })();
 
 </script>

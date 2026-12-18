@@ -25,6 +25,8 @@ class QueryBuilder(SourceBase):
 class DashboardInclude(SourceBase):
     static_path = 'advanced_report_builder/dashboard/'
     js_filename = 'dashboard.js'
+    # The dashboard themes, each under its own class (DashboardTheme): a Classic dashboard looks as it always has.
+    css_filename = 'dashboard.css'
 
 
 class RecordNavInclude(SourceBase):

@@ -1,8 +1,13 @@
 {% extends 'report_builder_examples/base.html' %}
+{% load ajax_helpers %}
 
-
-
-{% block content %}
-    {{ report }}
+{% block head %}
+    {# The dashboard themes' CSS: with REPORT_BUILDER_THEME set, a report's own page has that theme too. #}
+    {% lib_include 'dashboard' module='advanced_report_builder.includes' %}
 {% endblock %}
 
+{% block content %}
+    <div class="arb-report-page {{ report_theme_class }}">
+        {{ report }}
+    </div>
+{% endblock %}

@@ -15,7 +15,7 @@ import os
 import re
 import subprocess
 
-from conftest import BASE_URL, click_submit_button, open_dropdown_item, select2_select, wait_for_modal
+from conftest import BASE_URL, _get_compose_cmd, click_submit_button, open_dropdown_item, select2_select, wait_for_modal
 
 # Repo root (parent of the tests/ dir) — where docker-compose.yaml lives.
 REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -23,8 +23,9 @@ REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
 def _run_django_shell(command):
     """Run a Django shell command inside the Docker container."""
+    # Through conftest's compose command, so it reaches the stack under test (ARB_TEST_COMPOSE_FILE), not the dev one.
     result = subprocess.run(
-        ['docker', 'compose', 'exec', '-T', 'django_report_builder', 'python', 'manage.py', 'shell', '-c', command],
+        [*_get_compose_cmd(), 'exec', '-T', 'django_report_builder', 'python', 'manage.py', 'shell', '-c', command],
         capture_output=True,
         text=True,
         cwd=REPO_ROOT,

@@ -2,6 +2,7 @@
 
 <canvas id="{{ datatable.table_id }}" width="400" height="400"></canvas>
 
+{% include 'advanced_report_builder/charts/scale_fonts.html' %}
 <script>
     (function () {
         var cell_data;
@@ -78,6 +79,30 @@
                 }
             {% endif %}
         };
+        // On a Modern dashboard (Dashboard.theme): rounded bars, soft gridlines and muted labels.
+        if (document.getElementById('{{ datatable.table_id }}').closest('.arb-theme-modern')) {
+            var muted = '#5d5866';
+            var grid = '#ece9f1';
+            var font = {family: getComputedStyle(document.getElementById('{{ datatable.table_id }}')).fontFamily, size: 14};
+            datasets.forEach(function (dataset) {
+                dataset.borderWidth = 0;
+                dataset.borderRadius = 6;
+                dataset.borderSkipped = 'start';
+                dataset.datalabels.color = muted;
+                dataset.datalabels.font = {family: font.family, weight: 600};
+            });
+            [x_axis, y_axis].forEach(function (axis) {
+                axis.grid = {color: grid, drawBorder: false, drawTicks: false};
+                axis.border = {display: false};
+                axis.ticks = Object.assign({color: muted, font: font, padding: 8}, axis.ticks || {});
+                if (axis.title) {
+                    axis.title.color = muted;
+                    axis.title.font = font;
+                }
+            });
+            // x_axis is the dates (the categories) in either orientation: lines only across the values.
+            x_axis.grid.display = false;
+        }
         var ctx{{ datatable.table_id }} = document.getElementById('{{ datatable.table_id }}').getContext('2d');
         var bar{{ datatable.table_id }} = new Chart(ctx{{ datatable.table_id }}, {
             {% if datatable.bar_chart_report.show_totals %}plugins: [ChartDataLabels],{% endif %}
@@ -117,6 +142,10 @@
               {% endif %}
             }
         });
+        // The font size the dashboard gives this report (charts/scale_fonts.html); none off a dashboard.
+        if (window.arb_scale_chart_fonts) {
+            arb_scale_chart_fonts(bar{{ datatable.table_id }});
+        }
 
     })();
 </script>

@@ -1,13 +1,15 @@
 from django.apps import apps
 from django.conf import settings
 from django.contrib.contenttypes.models import ContentType
+from django.core.validators import MaxValueValidator, MinValueValidator
 from django.db import models
-from django.forms import ChoiceField
+from django.forms import CharField, ChoiceField
 from django.utils.dates import MONTHS
 from django.utils.safestring import mark_safe
 from django_datatables.columns import DatatableColumn, ManyToManyColumn
 from django_datatables.model_def import DatatableModel
 from django_modals.model_fields.colour import ColourField
+from django_modals.widgets.colour_picker import ColourPickerWidget
 from django_modals.widgets.select2 import Select2
 from time_stamped_model.models import TimeStampedModel
 
@@ -23,11 +25,16 @@ from advanced_report_builder.globals import (
     CALENDAR_VIEW_TYPE_LIST_WEEK,
     CALENDAR_VIEW_TYPE_MONTH,
     CALENDAR_VIEW_TYPE_YEAR,
+    FONT_SIZE_MAX,
+    FONT_SIZE_MIN,
     PREFIX_TYPE_AUTOMATIC,
     PREFIX_TYPE_CHOICES,
+    DashboardTheme,
     DisplayOption,
     DisplaySizeOption,
+    FontSize,
     PeriodType,
+    TileFill,
 )
 from advanced_report_builder.signals import model_report_save
 
@@ -225,6 +232,9 @@ class Report(TimeStampedModel):
     template_style = models.CharField(blank=True, null=True, max_length=255)
     report_tags = models.ManyToManyField(ReportTag, blank=True)
     notes = models.TextField(null=True, blank=True)
+    # Shown in the list of reports. A report made from a dashboard can be left off it, there only; one made in the
+    # reports area always is (the option is only offered on a dashboard).
+    shared = models.BooleanField(default=True)
     version = models.PositiveSmallIntegerField(default=0)
     user_created = models.ForeignKey(
         settings.AUTH_USER_MODEL,
@@ -373,6 +383,8 @@ class ReportQuery(TimeStampedModel):
     extra_query = models.JSONField(null=True, blank=True)  # used for single value Numerator
     denominator_query = models.JSONField(null=True, blank=True)  # used for single value Denominator
     target = models.ForeignKey(Target, blank=True, null=True, on_delete=models.SET_NULL)
+    # A single value's colour while this version of it is showing. Blank: the report's own tile colour.
+    colour = ColourField(blank=True, null=True)
     order = models.PositiveSmallIntegerField()
 
     def save(self, *args, **kwargs):
@@ -454,8 +466,37 @@ class SingleValueReport(Report):
                 cls.PERCENT_FROM_COUNT,
             }
 
+    class IconType(models.IntegerChoices):
+        NONE = 0, 'None'
+        AUTOMATIC = 1, 'Automatic'  # by what the value is: money, a percentage, an average, a count
+        LIST = 2, 'Icon from the list'  # icon_name, from SINGLE_VALUE_ICONS
+        CUSTOM = 3, 'Font Awesome classes'  # icon
+        IMAGE = 4, 'Image'  # icon_image
+
     tile_colour = ColourField(blank=True, null=True)
     font_colour = ColourField(blank=True, null=True)
+    # An icon on the tile: picked by what the value is, one from the list, any Font Awesome icon, or an image.
+    icon_type = models.PositiveSmallIntegerField(choices=IconType.choices, default=IconType.NONE, verbose_name='Icon')
+    # A name from SINGLE_VALUE_ICONS (not its classes, so a new Font Awesome version only changes the list).
+    icon_name = models.CharField(max_length=64, blank=True, null=True, verbose_name='Icon from the list')
+    icon = models.CharField(
+        max_length=64,
+        blank=True,
+        null=True,
+        verbose_name='Font Awesome classes',
+        help_text='e.g. "fas fa-truck".',
+    )
+    # Kept in the database as a data URL, so it needs no file storage.
+    icon_image = models.TextField(blank=True, null=True)
+    # For the styles from template_types.py beyond Standard and Gauge:
+    # a line under the title (Icon with badge), or the caption under the bar (Progress, Segments).
+    description = models.CharField(max_length=200, blank=True, null=True)
+    # Segments: the field the bar is split by (a field with choices, a foreign key or a yes/no).
+    segment_field = models.CharField(max_length=200, blank=True, null=True)
+    # Icon with badge: the first record's item_field, in item_order_field's order, e.g. "Little Yellow Cottage +30".
+    item_field = models.CharField(max_length=200, blank=True, null=True, verbose_name='First item')
+    item_order_field = models.CharField(max_length=200, blank=True, null=True, verbose_name='First by')
+    item_order_ascending = models.BooleanField(default=True, verbose_name='Ascending')
     field = models.CharField(max_length=200, blank=True, null=True)  # denominator
     numerator = models.CharField(max_length=200, blank=True, null=True)
     single_value_type = models.PositiveSmallIntegerField(choices=SingleValueType.choices, default=SingleValueType.COUNT)
@@ -475,6 +516,33 @@ class SingleValueReport(Report):
 
     def is_percentage(self):
         return self.SingleValueType.is_percentage(self.single_value_type)
+
+    def dashboard_fields(self, form, dashboard_report, layout):
+        """Its colour on this dashboard, over its version's and its own, and how the colour fills the tile."""
+        options = dashboard_report.options or {}
+        form.fields['tile_colour'] = CharField(
+            required=False,
+            widget=ColourPickerWidget,
+            initial=options.get('tile_colour'),
+            label='Colour',
+            help_text="Leave blank to use the version's colour, or the report's.",
+        )
+        form.fields['tile_fill'] = ChoiceField(
+            required=False, choices=TileFill.choices, initial=options.get('tile_fill', TileFill.THEME), label='Fill'
+        )
+        layout += ['tile_colour', 'tile_fill']
+
+    def save_extra_dashboard_fields(self, form, dashboard_report):
+        options = dashboard_report.options or {}
+        colour = (form.cleaned_data.get('tile_colour') or '').lstrip('#')
+        fill = int(form.cleaned_data.get('tile_fill') or TileFill.THEME)
+        options.pop('tile_colour', None)
+        options.pop('tile_fill', None)
+        if colour:
+            options['tile_colour'] = colour
+        if fill != TileFill.THEME:
+            options['tile_fill'] = fill
+        dashboard_report.options = options
 
 
 class BarChartReport(Report):
@@ -754,7 +822,8 @@ class MultiCellStyle(TimeStampedModel):
     def get_td_style(self):
         results = []
         if self.font_size:
-            results.append(f'font-size: {self.font_size}px;')
+            # Scaled by the dashboard's font size for the report (--arb-font-scale, see dashboard.css).
+            results.append(f'font-size: calc({self.font_size}px * var(--arb-font-scale, 1));')
         if self.font_colour:
             results.append(f'color: #{self.font_colour};')
         if self.background_colour:
@@ -1001,6 +1070,18 @@ class Dashboard(TimeStampedModel):
         choices=[(e.value, e.label) for e in DisplayOption if e != DisplayOption.NONE],
         default=DisplayOption.TWO_PER_ROW,
     )
+    theme = models.PositiveSmallIntegerField(choices=DashboardTheme.choices, default=DashboardTheme.CLASSIC)
+    # How big the text of its reports is. A report on the dashboard can have its own (DashboardReport.font_size()).
+    font_size_type = models.PositiveSmallIntegerField(
+        choices=FontSize.choices, default=FontSize.STANDARD, verbose_name='Font size'
+    )
+    # The percentage of the normal size, when font_size_type is Custom.
+    font_size = models.PositiveSmallIntegerField(
+        default=100,
+        validators=[MinValueValidator(FONT_SIZE_MIN), MaxValueValidator(FONT_SIZE_MAX)],
+        verbose_name='Custom font size',
+        help_text='100 is Standard.',
+    )
     # Where the dashboard comes in a list of them. Dashboards made before it existed all have 0, so they keep to
     # their names until someone orders them; a new one goes last.
     order = models.PositiveSmallIntegerField(default=0)
@@ -1010,6 +1091,18 @@ class Dashboard(TimeStampedModel):
 
     def __str__(self):
         return self.name
+
+    def effective_theme(self, request=None):
+        """Its theme: the one REPORT_BUILDER_THEME gives (for this request) if it gives one, else its own."""
+        from advanced_report_builder.utils import get_forced_theme
+
+        return get_forced_theme(request) or self.theme
+
+    def theme_class(self, request=None):
+        return DashboardTheme.css_class(self.effective_theme(request))
+
+    def font_size_percentage(self):
+        return FontSize.percentage(self.font_size_type, custom=self.font_size)
 
     def save(self, *args, **kwargs):
         if self._state.adding and not self.order:
@@ -1034,6 +1127,14 @@ class DashboardReport(TimeStampedModel):
     report_query = models.ForeignKey(ReportQuery, blank=True, null=True, on_delete=models.CASCADE)
     show_options = models.BooleanField(default=True)
     options = models.JSONField(null=True, blank=True)
+
+    def font_size(self):
+        """The size of this report's text, as a percentage: its own if it has one, or the dashboard's."""
+        options = self.options or {}
+        size_type = options.get('font_size_type')
+        if size_type:
+            return FontSize.percentage(size_type, custom=options.get('font_size'))
+        return self.dashboard.font_size_percentage()
 
     def get_class(self, extra_class_name=None):
         if self.display_option != DisplayOption.NONE:

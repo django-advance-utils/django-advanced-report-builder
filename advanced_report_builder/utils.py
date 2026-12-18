@@ -3,6 +3,7 @@ from datetime import date, timedelta
 
 from crispy_forms.layout import HTML, Div
 from django.conf import settings
+from django.core.exceptions import ImproperlyConfigured
 from django.utils.module_loading import import_string
 from django_modals.helper import show_modal
 
@@ -169,3 +170,40 @@ def get_template_type_class():
     )
     cls = import_string(cls_path)
     return cls()
+
+
+def get_single_value_icons():
+    """The icons a single value can choose from: {name: (label, Font Awesome classes)}. REPORT_BUILDER_ICONS, a dict
+    of name: classes, changes the classes (for another Font Awesome version) or adds icons, named as the label."""
+    from advanced_report_builder.globals import SINGLE_VALUE_ICONS
+
+    icons = {name: (label, classes) for name, label, classes in SINGLE_VALUE_ICONS}
+    for name, classes in getattr(settings, 'REPORT_BUILDER_ICONS', {}).items():
+        label = icons[name][0] if name in icons else name.replace('_', ' ').capitalize()
+        icons[name] = (label, classes)
+    return icons
+
+
+def get_forced_theme(request=None):
+    """The theme every dashboard and report page has, or None when each dashboard chooses its own (the default).
+
+    REPORT_BUILDER_THEME gives it: 'modern' or 'classic' (or a DashboardTheme) for everyone, or a function, by its
+    dotted path or itself, that's called with the request each time and returns one of those or None. A project can
+    then decide it in code: per user, per company, from a database option."""
+    from advanced_report_builder.globals import DashboardTheme
+
+    theme = getattr(settings, 'REPORT_BUILDER_THEME', None)
+    if isinstance(theme, str) and '.' in theme:
+        theme = import_string(theme)
+    if callable(theme):
+        theme = theme(request)
+    if theme in (None, ''):
+        return None
+    if isinstance(theme, str):
+        try:
+            return DashboardTheme[theme.upper()]
+        except KeyError:
+            raise ImproperlyConfigured(
+                f'REPORT_BUILDER_THEME gave {theme!r}: use one of {[t.name.lower() for t in DashboardTheme]}, or None.'
+            ) from None
+    return DashboardTheme(theme)

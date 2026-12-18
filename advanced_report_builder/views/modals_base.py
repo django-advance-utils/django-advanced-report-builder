@@ -1,18 +1,21 @@
 import json
 
+from crispy_forms.layout import HTML
 from django.conf import settings
-from django.forms import JSONField
+from django.forms import BooleanField, JSONField
 from django.http import JsonResponse
 from django.shortcuts import get_object_or_404
 from django.urls import reverse
+from django.utils.html import format_html
 from django_modals.modals import ModelFormModal
 from django_modals.widgets.select2 import Select2
+from django_modals.widgets.widgets import Toggle
 
 from advanced_report_builder.column_types import NUMBER_FIELDS
 from advanced_report_builder.field_types import FieldTypes
 from advanced_report_builder.field_utils import ReportBuilderFieldUtils
 from advanced_report_builder.globals import FieldType
-from advanced_report_builder.models import ReportQuery, ReportType
+from advanced_report_builder.models import Dashboard, DashboardReport, ReportQuery, ReportType
 from advanced_report_builder.utils import get_report_builder_class
 
 
@@ -177,6 +180,118 @@ class QueryBuilderModalBaseMixin(ReportBuilderFieldUtils):
 
         form.fields[field_name].widget = Select2(attrs={'ajax': True})
         form.fields[field_name].widget.select_data = _fields
+
+
+class DashboardReportFlowMixin:
+    """A report's modal opened from a dashboard (its slug has dashboard-<id>): Add Report there, or Edit report.
+
+    - It offers Shared, off for a new report: whether it's also in the list of reports. Opened anywhere else it doesn't,
+      and a new report is shared (the model's default).
+    - A new report goes onto the dashboard, and saving it reloads the dashboard rather than going to the report's page.
+    - The dashboard goes along when the modal reopens itself on a new report for its next step.
+
+    The report modals save in their own ways, so it works at the steps they all pass through: the form's clean (before
+    any of them saves) sets Shared, and the command each gives once it has saved (reopen itself, go to the report's
+    page, reload) puts a new report on the dashboard.
+    """
+
+    @property
+    def dashboard_id(self):
+        return self.slug.get('dashboard')
+
+    def get_form_kwargs(self):
+        kwargs = super().get_form_kwargs()
+        if not self.dashboard_id:
+            return kwargs
+        form_setup = kwargs.get('form_setup')
+
+        def setup_with_shared(form, *args, **setup_kwargs):
+            layout = form_setup(form, *args, **setup_kwargs) if form_setup else None
+            warning = self.used_elsewhere_warning(form.instance)
+            if warning and layout is not None:
+                layout = [HTML(warning), *layout]
+            if not self.shared_option_allowed(form.instance):
+                return layout
+            form.fields['shared'] = BooleanField(
+                required=False,
+                initial=bool(form.instance.pk and form.instance.shared),
+                label='Shared',
+                help_text='Also in the list of reports. Not shared, it is only on its dashboards.',
+                widget=Toggle(attrs={'data-onstyle': 'success', 'data-on': 'YES', 'data-off': 'NO'}),
+            )
+            if layout is None:
+                return None  # the form lays out all its fields itself, Shared among them
+            return [*layout, 'shared']
+
+        kwargs['form_setup'] = setup_with_shared
+
+        clean = kwargs.get('clean')
+
+        def clean_with_shared(form, cleaned_data):
+            if clean:
+                clean(form, cleaned_data)
+            if 'shared' in cleaned_data:
+                form.instance.shared = bool(cleaned_data['shared'])
+
+        kwargs['clean'] = clean_with_shared
+        return kwargs
+
+    def used_elsewhere_warning(self, report):
+        """Editing a report from a dashboard changes it wherever else it's used: say where, at the top."""
+        if not report.pk:
+            return None
+        other_dashboards = list(
+            Dashboard.objects.filter(dashboardreport__report_id=report.pk)
+            .exclude(id=self.dashboard_id)
+            .distinct()
+            .values_list('name', flat=True)
+        )
+        places = []
+        if report.shared:
+            places.append('the list of reports')
+        if other_dashboards:
+            shown = ', '.join(f'“{name}”' for name in other_dashboards[:5])
+            more = f' and {len(other_dashboards) - 5} more' if len(other_dashboards) > 5 else ''
+            places.append(f'{"dashboard" if len(other_dashboards) == 1 else "dashboards"} {shown}{more}')
+        if not places:
+            return None
+        return format_html(
+            '<div class="alert alert-warning" role="alert"><i class="fas fa-exclamation-triangle mr-1"></i>'
+            '<strong>This report is also in {}.</strong> Changes here change it there too. To change it only for '
+            'this dashboard, use its settings on the dashboard (Edit) instead.</div>',
+            ' and '.join(places),
+        )
+
+    def shared_option_allowed(self, report):
+        """Shared is offered for a new report, or one only on this dashboard (any number of times, say with different
+        versions). Not for one on another dashboard too: it can't be on two dashboards and in neither's list of
+        reports alone, so it stays as it is."""
+        if not report.pk:
+            return True
+        return not DashboardReport.objects.filter(report_id=report.pk).exclude(dashboard_id=self.dashboard_id).exists()
+
+    def add_to_dashboard(self):
+        """Once the report is saved: on the dashboard it was made from, if it isn't already."""
+        report = getattr(self, 'object', None)
+        if not (self.dashboard_id and report is not None and report.pk):
+            return
+        if not DashboardReport.objects.filter(dashboard_id=self.dashboard_id, report_id=report.pk).exists():
+            DashboardReport.objects.create(dashboard_id=self.dashboard_id, report_id=report.pk)
+
+    def modal_redirect(self, modal_name, slug='-'):
+        self.add_to_dashboard()
+        if self.dashboard_id and f'dashboard-{self.dashboard_id}' not in slug:
+            slug = f'{slug}-dashboard-{self.dashboard_id}' if slug != '-' else f'dashboard-{self.dashboard_id}'
+        return super().modal_redirect(modal_name, slug=slug)
+
+    def add_command(self, function_name, **kwargs):
+        # From a dashboard, finishing a new report goes back to the dashboard, not to the report's page.
+        # (command_response goes through here too.)
+        if self.dashboard_id and function_name in ('redirect', 'reload'):
+            self.add_to_dashboard()
+        if self.dashboard_id and function_name == 'redirect':
+            return super().add_command('reload')
+        return super().add_command(function_name, **kwargs)
 
 
 class QueryBuilderModalBase(QueryBuilderModalBaseMixin, ModelFormModal):

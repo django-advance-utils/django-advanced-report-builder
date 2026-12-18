@@ -6,6 +6,7 @@
 {% endblock %}
 
 {% block content %}
+    <div class="arb-dashboard {{ dashboard_theme_class }}">
     <h1>{{ dashboard.name }}</h1>
 
 
@@ -36,5 +37,6 @@
             {{ report.render }}
         </div>
     {% endfor %}
+    </div>
     </div>
 {% endblock %}

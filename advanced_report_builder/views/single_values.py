@@ -1,3 +1,4 @@
+import base64
 import json
 
 from crispy_forms.layout import HTML, Div
@@ -5,7 +6,8 @@ from django.conf import settings
 from django.contrib.contenttypes.models import ContentType
 from django.contrib.humanize.templatetags.humanize import intcomma
 from django.core.exceptions import FieldDoesNotExist, FieldError, ValidationError
-from django.forms import CharField, ChoiceField, ModelChoiceField
+from django.db.models import BooleanField, Count
+from django.forms import CharField, ChoiceField, FileField, ModelChoiceField
 from django.shortcuts import get_object_or_404
 from django.urls import reverse
 from django.utils.safestring import mark_safe
@@ -27,11 +29,21 @@ from advanced_report_builder.globals import (
     ANNOTATION_CHOICE_AVERAGE_SUM_FROM_COUNT,
     ANNOTATION_CHOICE_SUM,
     PREFIX_TYPE_CUSTOM,
+    SINGLE_VALUE_IMAGE_MAX_BYTES,
+    SINGLE_VALUE_IMAGE_TYPES,
+    DashboardTheme,
+    TileFill,
 )
 from advanced_report_builder.models import ReportOption, ReportQuery, ReportType, SingleValueReport, Target
 from advanced_report_builder.record_nav import RecordNavPlugin
 from advanced_report_builder.restrict import restricted
-from advanced_report_builder.utils import get_query_js, get_report_builder_class, get_template_type_class
+from advanced_report_builder.utils import (
+    get_forced_theme,
+    get_query_js,
+    get_report_builder_class,
+    get_single_value_icons,
+    get_template_type_class,
+)
 from advanced_report_builder.variable_date import VariableDate
 from advanced_report_builder.views.datatables.modal import (
     TableFieldForm,
@@ -40,6 +52,7 @@ from advanced_report_builder.views.datatables.modal import (
 from advanced_report_builder.views.datatables.utils import TableUtilsMixin
 from advanced_report_builder.views.helpers import BreakdownModalSizeMixin, QueryBuilderModelForm
 from advanced_report_builder.views.modals_base import (
+    DashboardReportFlowMixin,
     QueryBuilderModalBase,
     QueryBuilderModalBaseMixin,
 )
@@ -194,7 +207,172 @@ class SingleValueView(ValueBaseView):
         # A top tile on a dashboard being edited is drawn as it is viewed, its buttons in its corner, so that
         # editing does not change what the dashboard looks like.
         context['tile_edit'] = bool(self.enable_edit and self.dashboard_report and self.dashboard_report.top)
+        context['tile_colour'], context['tile_fill'] = self.get_tile_colour_and_fill()
+        context['tile_icon'] = self.get_tile_icon()
+        context['tile_style'] = self.chart_report.template_style or ''
+        context['tile_extras'] = self.get_style_extras(context['tile_style'])
         return context
+
+    # ---- the styles beyond Standard and Gauge (template_types.py), drawn by single_values/style_extras.html ----
+
+    def get_style_records(self):
+        """The records the tile's value is worked out from: its version's query, its options and the user's
+        restrictions, as extra_filters gives the table."""
+        base_model = self.chart_report.get_base_model()
+        return self.extra_filters(base_model.objects.all()) if base_model else None
+
+    def get_style_extras(self, style):
+        try:
+            if style == 'progress':
+                return self.get_progress_extras()
+            if style == 'segments':
+                return self.get_segment_extras()
+            if style == 'icon_badge':
+                return self.get_icon_badge_extras()
+        except (FieldError, FieldDoesNotExist, ValueError) as e:
+            # A field the style was set up with has gone (or never fitted): show the tile without the extras.
+            return {'problem': str(e)}
+        return {}
+
+    def get_progress_extras(self):
+        """How many out of how many: a Percent from Count's numerator out of all its records, shown as the
+        number. Otherwise the tile's own target bar does the job, with the description as its caption."""
+        report = self.chart_report
+        if report.single_value_type != SingleValueReport.SingleValueType.PERCENT_FROM_COUNT:
+            return {'caption': report.description}
+        records = self.get_style_records()
+        total = records.count()
+        report_query = self.get_report_query(report=report)
+        numerator_filter = None
+        if report_query and report_query.extra_query:
+            numerator_filter = self.process_filters(
+                search_filter_data=report_query.extra_query, model=report.get_base_model()
+            )
+        count = records.filter(numerator_filter).count() if numerator_filter else total
+        caption = f'{intcomma(count)} of {intcomma(total)}'
+        if report.description:
+            caption += f' {report.description}'
+        return {
+            'value': intcomma(count),
+            'bar_percentage': round(count * 100 / total, 1) if total else 0,
+            'caption': caption,
+        }
+
+    # How deep each segment's shade of the tile colour is, first to last.
+    SEGMENT_SHADES = (100, 72, 50, 34, 22, 14)
+
+    def get_segment_extras(self):
+        """The records split by segment_field: each part's label and count, as a bar and a caption."""
+        report = self.chart_report
+        if not report.segment_field:
+            return {}
+        model = report.get_base_model()
+        field = model._meta.get_field(report.segment_field)
+        counts = self.get_style_records().order_by().values_list(field.attname).annotate(n=Count('pk'))
+        counts = {value: n for value, n in counts}
+        if field.choices:
+            labels = [(value, label) for value, label in field.flatchoices if value in counts]
+        elif field.is_relation:
+            related = field.related_model.objects.in_bulk([value for value in counts if value is not None])
+            labels = [(value, str(related[value])) for value in counts if value in related]
+        elif isinstance(field, BooleanField):
+            labels = [(value, label) for value, label in ((True, 'Yes'), (False, 'No')) if value in counts]
+        else:
+            labels = [(value, str(value)) for value in sorted(v for v in counts if v is not None)]
+        total = sum(counts[value] for value, _ in labels)
+        segments = [
+            {
+                'label': label,
+                'count': counts[value],
+                'percentage': round(counts[value] * 100 / total, 2) if total else 0,
+                'shade': self.SEGMENT_SHADES[min(index, len(self.SEGMENT_SHADES) - 1)],
+            }
+            for index, (value, label) in enumerate(labels)
+        ]
+        caption = ' · '.join(f'{intcomma(seg["count"])} {seg["label"]}' for seg in segments)
+        return {'segments': segments, 'caption': caption, 'description': report.description}
+
+    def get_icon_badge_extras(self):
+        """The description under the title, and the first record's item_field: "Little Yellow Cottage +30"."""
+        report = self.chart_report
+        extras = {'description': report.description}
+        if report.item_field:
+            model = report.get_base_model()
+            field = model._meta.get_field(report.item_field)
+            records = self.get_style_records()
+            if report.item_order_field:
+                model._meta.get_field(report.item_order_field)
+                order = report.item_order_field if report.item_order_ascending else f'-{report.item_order_field}'
+                records = records.order_by(order, 'pk')
+            first = records.select_related(*([field.name] if field.is_relation else [])).first()
+            if first is not None:
+                # A field with choices shows its label, not its stored value.
+                display = getattr(first, f'get_{field.name}_display', None) if field.choices else None
+                item = display() if display else getattr(first, field.name)
+                others = records.count() - 1
+                extras['item'] = f'{item} +{intcomma(others)}' if others > 0 else str(item)
+        return extras
+
+    # Automatic icons for money, by the currency sign in the value's prefix: names in SINGLE_VALUE_ICONS.
+    CURRENCY_ICONS = {'£': 'money_pound', '$': 'money_dollar', '€': 'money_euro'}
+
+    def get_tile_icon(self):
+        """The tile's icon: {'classes': Font Awesome classes} or {'image': a data URL}, or None."""
+        report = self.chart_report
+        icon_type = SingleValueReport.IconType
+        if report.icon_type == icon_type.IMAGE:
+            return {'image': report.icon_image} if report.icon_image else None
+        if report.icon_type == icon_type.CUSTOM:
+            return {'classes': report.icon} if report.icon else None
+        if report.icon_type == icon_type.LIST:
+            name = report.icon_name
+        elif report.icon_type == icon_type.AUTOMATIC:
+            name = self.automatic_icon_name()
+        else:
+            return None
+        icon = get_single_value_icons().get(name)
+        return {'classes': icon[1]} if icon else None
+
+    def automatic_icon_name(self):
+        """An icon by what the value is: the currency's for money, then percent, average, count, or a calculator."""
+        report = self.chart_report
+        prefix = getattr(self.table, 'prefix', None) or ''
+        for sign, name in self.CURRENCY_ICONS.items():
+            if sign in prefix:
+                return name
+        value_type = SingleValueReport.SingleValueType
+        if report.is_percentage():
+            return 'percent'
+        if report.single_value_type in (
+            value_type.AVERAGE_SUM_FROM_COUNT,
+            value_type.AVERAGE_SUM_OVER_TIME,
+            value_type.AVERAGE_SUM_OVER_TIME_EXCLUDING_WEEKENDS,
+        ):
+            return 'trend'
+        if report.single_value_type == value_type.COUNT:
+            return 'number'
+        return 'calculator'
+
+    def get_tile_colour_and_fill(self):
+        """The tile's colour: the dashboard's for it, else its showing version's, else its own. And its fill: 'pale'
+        (a wash of the colour, the number in it) or 'solid' (the colour, the number in white), as the dashboard says
+        or its theme does: Modern is pale, Classic solid."""
+        options = (self.dashboard_report.options if self.dashboard_report else None) or {}
+        report_query = self.get_report_query(report=self.chart_report)
+        colour = (
+            options.get('tile_colour')
+            or (report_query.colour if report_query is not None else None)
+            or self.chart_report.tile_colour
+            or '23527c'
+        )
+        fill = options.get('tile_fill', TileFill.THEME)
+        if fill == TileFill.THEME:
+            if self.dashboard_report is not None:
+                theme = self.dashboard_report.dashboard.effective_theme(self.request)
+            else:  # on its own page: the theme every page has, if there is one
+                theme = get_forced_theme(self.request)
+            fill = TileFill.PALE if theme == DashboardTheme.MODERN else TileFill.SOLID
+        return colour, 'pale' if fill == TileFill.PALE else 'solid'
 
     def get_target_data(self):
         report_query = self.get_report_query(report=self.chart_report)
@@ -278,7 +456,7 @@ class SingleValueView(ValueBaseView):
         ]
 
 
-class SingleValueModal(MultiQueryModalMixin, QueryBuilderModalBase):
+class SingleValueModal(DashboardReportFlowMixin, MultiQueryModalMixin, QueryBuilderModalBase):
     template_name = 'advanced_report_builder/single_values/modal.html'
     process = PROCESS_EDIT_DELETE
     permission_delete = PERMISSION_OFF
@@ -316,6 +494,17 @@ class SingleValueModal(MultiQueryModalMixin, QueryBuilderModalBase):
             'prefix',
             'tile_colour',
             'font_colour',
+            'icon_type',
+            'icon_name',
+            'icon',
+            'description',
+            'segment_field',
+            'item_field',
+            'item_order_field',
+            (
+                'item_order_ascending',
+                {'widget': Toggle(attrs={'data-onstyle': 'success', 'data-on': 'YES', 'data-off': 'NO'})},
+            ),
             ('decimal_places', {'field_class': 'col-md-5 col-lg-3 input-group-sm'}),
             'show_breakdown',
             'breakdown_fields',
@@ -417,6 +606,9 @@ class SingleValueModal(MultiQueryModalMixin, QueryBuilderModalBase):
             ],
         )
 
+        self.setup_icon_fields(form)
+        self.setup_style_fields(form)
+
         form.add_trigger(
             'show_breakdown',
             'onchange',
@@ -509,6 +701,16 @@ class SingleValueModal(MultiQueryModalMixin, QueryBuilderModalBase):
             'prefix',
             'tile_colour',
             'font_colour',
+            'icon_type',
+            'icon_name',
+            HTML(self.icon_preview_html()),
+            'icon',
+            'icon_upload',
+            'description',
+            'segment_field',
+            'item_field',
+            'item_order_field',
+            'item_order_ascending',
             'decimal_places',
             'show_breakdown',
             FieldEx(
@@ -565,7 +767,143 @@ class SingleValueModal(MultiQueryModalMixin, QueryBuilderModalBase):
         )
 
     # noinspection PyUnusedLocal
+    def setup_icon_fields(self, form):
+        """The icon: a choice from the list (by name), Font Awesome classes, or an image uploaded into the database.
+        Each choice shows only the field it needs."""
+        icons = get_single_value_icons()
+        # Each choice drawn with its icon, in the list and once chosen (Select2 with the icons as its data).
+        icon_list = Select2(attrs={'html_template': self.ICON_OPTION_TEMPLATE})
+        icon_list.select_data = [{'id': '', 'text': '-'}] + [
+            {'id': name, 'text': label, 'icon': classes} for name, (label, classes) in icons.items()
+        ]
+        form.fields['icon_name'] = ChoiceField(
+            required=False,
+            choices=[('', '-'), *[(name, label) for name, (label, _) in icons.items()]],
+            label='Choose icon',
+            widget=icon_list,
+        )
+        image = form.instance.icon_image if form.instance.pk else None
+        form.fields['icon_upload'] = FileField(
+            required=False,
+            label='Image',
+            help_text=(
+                'PNG, JPEG, GIF or WebP, up to 256 KB.' + (' Leave empty to keep the one it has.' if image else '')
+            ),
+        )
+        icon_type = SingleValueReport.IconType
+        form.add_trigger(
+            'icon_type',
+            'onchange',
+            [
+                {'selector': '#div_id_icon_name', 'values': {icon_type.LIST: 'show'}, 'default': 'hide'},
+                {'selector': '#arb_icon_preview', 'values': {icon_type.LIST: 'show'}, 'default': 'hide'},
+                {'selector': '#div_id_icon', 'values': {icon_type.CUSTOM: 'show'}, 'default': 'hide'},
+                {'selector': '#div_id_icon_upload', 'values': {icon_type.IMAGE: 'show'}, 'default': 'hide'},
+            ],
+        )
+
+    def setup_style_fields(self, form):
+        """The fields of the styles beyond Standard and Gauge, each shown only for the style that uses it. The field
+        lists come from the report's model: a new report gets them once it's saved with a report type."""
+        model = form.instance.get_base_model() if form.instance.report_type_id else None
+        fields = [f for f in model._meta.get_fields() if f.concrete and not f.many_to_many] if model else []
+
+        def label(field):
+            return str(field.verbose_name).capitalize()
+
+        split_by = [f for f in fields if f.choices or f.many_to_one or f.get_internal_type() == 'BooleanField']
+        shown = [f for f in fields if not f.primary_key]
+        form.fields['segment_field'] = ChoiceField(
+            required=False, choices=[('', '-'), *[(f.name, label(f)) for f in split_by]], label='Split by'
+        )
+        form.fields['item_field'] = ChoiceField(
+            required=False, choices=[('', '-'), *[(f.name, label(f)) for f in shown]], label='First item'
+        )
+        form.fields['item_order_field'] = ChoiceField(
+            required=False, choices=[('', '-'), *[(f.name, label(f)) for f in shown]], label='First by'
+        )
+        form.fields[
+            'description'
+        ].help_text = 'Icon with badge: a line under the title. Progress and Segments: the caption under the bar.'
+        form.fields['item_field'].help_text = 'Shown with how many more there are, e.g. "Little Yellow Cottage +30".'
+        if 'template_style' in form.fields:
+            form.add_trigger(
+                'template_style',
+                'onchange',
+                [
+                    {
+                        'selector': '#div_id_description',
+                        'values': {'icon_badge': 'show', 'progress': 'show', 'segments': 'show'},
+                        'default': 'hide',
+                    },
+                    {'selector': '#div_id_segment_field', 'values': {'segments': 'show'}, 'default': 'hide'},
+                    {'selector': '#div_id_item_field', 'values': {'icon_badge': 'show'}, 'default': 'hide'},
+                    {'selector': '#div_id_item_order_field', 'values': {'icon_badge': 'show'}, 'default': 'hide'},
+                    {'selector': '#div_id_item_order_ascending', 'values': {'icon_badge': 'show'}, 'default': 'hide'},
+                ],
+            )
+
+    # Select2's template for an icon choice: its icon, then its name (built as elements, so the name isn't markup).
+    ICON_OPTION_TEMPLATE = (
+        "function (item) { return $('<span>').append("
+        "$('<i>').addClass(item.icon || '').css({width: '1.6em', textAlign: 'center', marginRight: '.4em'}), "
+        'document.createTextNode(item.text)); }'
+    )
+
+    @staticmethod
+    def icon_preview_html():
+        """The chosen icon from the list, drawn beside it as it changes; and the image the report has, if any."""
+        classes = {name: icon_classes for name, (_, icon_classes) in get_single_value_icons().items()}
+        return (
+            '<div id="arb_icon_preview" class="form-group row"><div class="col-sm-3"></div>'
+            '<div class="col-sm-9"><i style="font-size: 2.5rem; color: #62235f;"></i></div></div>'
+            '<script>(function () {'
+            f'var icons = {json.dumps(classes)};'
+            'function show() { $("#arb_icon_preview i").attr("class", icons[$("#id_icon_name").val()] || ""); }'
+            '$("#id_icon_name").on("change", show); show();'
+            '})();</script>'
+        )
+
+    # What an image's first bytes say it is: only these are kept, whatever the browser called the file.
+    IMAGE_SIGNATURES = (
+        (b'\x89PNG\r\n\x1a\n', 'image/png'),
+        (b'\xff\xd8\xff', 'image/jpeg'),
+        (b'GIF87a', 'image/gif'),
+        (b'GIF89a', 'image/gif'),
+    )
+
+    @classmethod
+    def image_type(cls, data):
+        for signature, content_type in cls.IMAGE_SIGNATURES:
+            if data.startswith(signature):
+                return content_type
+        if data[:4] == b'RIFF' and data[8:12] == b'WEBP':
+            return 'image/webp'
+        return None
+
+    def clean_icon(self, form, cleaned_data):
+        icon_type = SingleValueReport.IconType
+        chosen = int(cleaned_data.get('icon_type') or icon_type.NONE)
+        upload = cleaned_data.get('icon_upload')
+        if upload:
+            if upload.size > SINGLE_VALUE_IMAGE_MAX_BYTES:
+                form.add_error('icon_upload', 'That image is over 256 KB: please use a smaller one.')
+                return
+            data = upload.read()
+            content_type = self.image_type(data)
+            if content_type not in SINGLE_VALUE_IMAGE_TYPES:
+                form.add_error('icon_upload', 'Please use a PNG, JPEG, GIF or WebP image.')
+                return
+            form.instance.icon_image = f'data:{content_type};base64,{base64.b64encode(data).decode()}'
+        if chosen == icon_type.IMAGE and not (upload or form.instance.icon_image):
+            form.add_error('icon_upload', 'Please choose an image.')
+        elif chosen == icon_type.LIST and not cleaned_data.get('icon_name'):
+            form.add_error('icon_name', 'Please choose an icon.')
+        elif chosen == icon_type.CUSTOM and not cleaned_data.get('icon'):
+            form.add_error('icon', 'Please give the Font Awesome classes, e.g. "fas fa-truck".')
+
     def clean(self, form, cleaned_data):
+        self.clean_icon(form, cleaned_data)
         single_value_type = cleaned_data['single_value_type']
         if (
             single_value_type
