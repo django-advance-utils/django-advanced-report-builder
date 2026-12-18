@@ -206,18 +206,21 @@ class ReportPreviewMixin:
             layout = form_setup(form, *args, **setup_kwargs) if form_setup else None
             if layout is None or not form.instance.pk:
                 return layout
-            return [HTML(render_to_string('advanced_report_builder/report_preview.html')), *layout]
+            versions = list(ReportQuery.objects.filter(report_id=form.instance.pk).order_by('order', 'pk'))
+            html = render_to_string('advanced_report_builder/report_preview.html', {'versions': versions})
+            return [HTML(html), *layout]
 
         kwargs['form_setup'] = setup_with_preview
         return kwargs
 
-    def ajax_preview(self, **_kwargs):
-        """Posted by report_preview.html with the form as it is: the preview, and its state line back to normal."""
-        self.add_command('html', selector='#arb-report-preview-body', html=self.preview_html())
+    def ajax_preview(self, preview_version=None, **_kwargs):
+        """Posted by report_preview.html with the form as it is (and the version chosen beside it): the preview, and its
+        state line back to normal."""
+        self.add_command('html', selector='#arb-report-preview-body', html=self.preview_html(preview_version))
         self.add_command('html', selector='#arb-report-preview-state', html='as it will look, from the form')
         return self.command_response()
 
-    def preview_html(self):
+    def preview_html(self, version_id=None):
         """The report's own view, given the form's unsaved report: nothing is written."""
         form = self.get_form()
         if not form.is_valid():
@@ -243,7 +246,7 @@ class ReportPreviewMixin:
             with transaction.atomic():
                 html = view.as_view()(
                     request,
-                    slug=report.slug,
+                    slug=self.preview_slug(report, version_id),
                     report=report,
                     enable_links=False,
                     output_type_template=template,
@@ -253,6 +256,16 @@ class ReportPreviewMixin:
         except Exception as e:  # a preview never gets in the way of editing
             return format_html('<p class="text-muted">No preview: {}</p>', getattr(e, 'value', None) or e)
         return format_html('<div class="arb-report-page {}">{}</div>', self.preview_theme_class(), mark_safe(html))
+
+    @staticmethod
+    def preview_slug(report, version_id):
+        """The slug its view reads the version from, as its Version menu sets it: query<report>-<version>. Only one of
+        its own versions; any other, or none, leaves the view to its first."""
+        slug = f'pk-{report.slug}'
+        ours = str(version_id or '').isdigit() and ReportQuery.objects.filter(report_id=report.pk, pk=int(version_id))
+        if ours and ours.exists():
+            slug += f'-query{report.pk}-{int(version_id)}'
+        return slug
 
     def preview_theme_class(self):
         """The theme it will be seen in: its dashboard's, opened from one; else the one every page has, if any."""

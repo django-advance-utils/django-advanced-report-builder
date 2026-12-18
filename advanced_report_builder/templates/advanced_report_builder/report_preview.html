@@ -8,6 +8,12 @@
 <div id="arb-report-preview" class="arb-report-preview">
     <div class="arb-report-preview-heading">
         <span>Preview</span>
+        {% if versions|length > 1 %}
+            <select id="arb-report-preview-version" class="custom-select custom-select-sm arb-report-preview-version"
+                    aria-label="The version to preview">
+                {% for version in versions %}<option value="{{ version.pk }}">{{ version.name }}</option>{% endfor %}
+            </select>
+        {% endif %}
         <small class="text-muted" id="arb-report-preview-state">as it will look, from the form</small>
     </div>
     <div id="arb-report-preview-body" class="arb-report-preview-body"><p class="text-muted">Loading…</p></div>
@@ -45,8 +51,15 @@
         display: flex;
         justify-content: space-between;
         align-items: baseline;
+        gap: 8px;
         margin-bottom: 8px;
         font-weight: 600;
+    }
+
+    .arb-report-preview-version {
+        width: auto;
+        max-width: 45%;
+        font-weight: 400;
     }
 
     /* The preview's own toolbar buttons do nothing useful here. */
@@ -92,6 +105,9 @@
             last = contents();
             var data = new FormData(form[0]);
             data.append('ajax', 'preview');
+            // The version to preview is beside the form, not in it.
+            var version = $('#arb-report-preview-version');
+            if (version.length) data.append('preview_version', version.val());
             $('#arb-report-preview-state').text('updating…');
             ajax_helpers.post_data(url, data, 0, {quiet: true});
         }
@@ -102,6 +118,7 @@
         }
 
         form.on('change input', ':input', soon);
+        $('#arb-report-preview-version').on('change', soon);
         setTimeout(refresh, 600);  // after fields filled in by their own requests (a select2's ajax choices)
 
         // Some fields are set by script with no change event: a field moved into a report's selection, a query built
