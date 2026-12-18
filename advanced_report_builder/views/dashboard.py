@@ -11,7 +11,7 @@ from django.urls import reverse
 from django.utils.html import format_html
 from django.views.generic import TemplateView
 from django_datatables.columns import ColumnNameError
-from django_menus.menu import MenuMixin
+from django_menus.menu import DividerItem, MenuItem, MenuMixin
 from django_modals.forms import CrispyForm
 from django_modals.modals import FormModal, ModelFormModal
 from django_modals.processes import (
@@ -24,7 +24,7 @@ from django_modals.widgets.widgets import Toggle
 
 from advanced_report_builder.exceptions import ReportError
 from advanced_report_builder.form_utils import PercentageWidget
-from advanced_report_builder.globals import FONT_SIZE_MAX, FONT_SIZE_MIN, DisplayOption, FontSize
+from advanced_report_builder.globals import FONT_SIZE_MAX, FONT_SIZE_MIN, NEW_REPORT_TYPES, DisplayOption, FontSize
 from advanced_report_builder.models import (
     Dashboard,
     DashboardReport,
@@ -39,6 +39,24 @@ from advanced_report_builder.utils import (
     get_view_type_class,
     split_slug,
 )
+
+
+def add_report_menu_items(dashboard_id):
+    """A dashboard's Add Report dropdown: a new report of each kind, made for the dashboard (it goes onto it, and is
+    shared or not as chosen: DashboardReportFlowMixin), then Other, to put an existing report on it."""
+    return [
+        *[
+            MenuItem(f'{url_name},dashboard-{dashboard_id}', label, font_awesome=icon)
+            for label, url_name, icon in NEW_REPORT_TYPES
+        ],
+        DividerItem(),
+        MenuItem(
+            'advanced_report_builder:add_dashboard_report',
+            'Other…',
+            url_kwargs={'slug': dashboard_id},
+            font_awesome='fas fa-list',
+        ),
+    ]
 
 
 class ViewDashboardBase(AjaxHelpers, MenuMixin, TemplateView):

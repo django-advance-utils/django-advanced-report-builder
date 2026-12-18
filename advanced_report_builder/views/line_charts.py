@@ -37,6 +37,7 @@ from advanced_report_builder.views.charts_base import (
     ChartJSTable,
 )
 from advanced_report_builder.views.modals_base import (
+    DashboardReportFlowMixin,
     QueryBuilderModalBase,
     QueryBuilderModalBaseMixin,
 )
@@ -138,7 +139,7 @@ class LineChartView(ChartBaseView):
         self.table = self.chart_js_table(model=base_model, axis_scale=axis_scale, targets=targets)
 
 
-class LineChartModal(MultiQueryModalMixin, QueryBuilderModalBase):
+class LineChartModal(DashboardReportFlowMixin, MultiQueryModalMixin, QueryBuilderModalBase):
     template_name = 'advanced_report_builder/charts/modal.html'
     process = PROCESS_EDIT_DELETE
     permission_delete = PERMISSION_OFF

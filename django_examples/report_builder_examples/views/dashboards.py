@@ -3,7 +3,7 @@ from django_datatables.columns import ColumnLink
 from django_menus.menu import MenuItem
 
 from advanced_report_builder.models import Dashboard
-from advanced_report_builder.views.dashboard import ViewDashboardBase
+from advanced_report_builder.views.dashboard import ViewDashboardBase, add_report_menu_items
 from report_builder_examples.views.base import MainIndices, MainMenu
 from report_builder_examples.views.custom import Custom1, CustomWithQuery
 
@@ -67,10 +67,10 @@ class ViewDashboard(MainMenu, ViewDashboardBase):
                     url_kwargs={'slug': self.dashboard.id},
                 ),
                 MenuItem(
-                    'advanced_report_builder:add_dashboard_report',
-                    'Add Report',
-                    url_kwargs={'slug': self.dashboard.id},
+                    menu_display='Add Report',
+                    no_hover=True,
                     css_classes='btn-secondary',
+                    dropdown=add_report_menu_items(self.dashboard.id),
                 ),
             ]
 

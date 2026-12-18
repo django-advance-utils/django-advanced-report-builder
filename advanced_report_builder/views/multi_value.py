@@ -60,7 +60,7 @@ from advanced_report_builder.views.charts_base import ChartJSTable
 from advanced_report_builder.views.datatables.modal import TableFieldForm, TableFieldModal
 from advanced_report_builder.views.datatables.utils import TableUtilsMixin
 from advanced_report_builder.views.helpers import BreakdownModalSizeMixin, QueryBuilderModelForm
-from advanced_report_builder.views.modals_base import QueryBuilderModalBase
+from advanced_report_builder.views.modals_base import DashboardReportFlowMixin, QueryBuilderModalBase
 from advanced_report_builder.views.query_modal.mixin import MultiQueryModalMixin
 from advanced_report_builder.views.value_base import ValueBaseView
 from advanced_report_builder.widgets import SmallNumberInputWidget
@@ -134,7 +134,7 @@ def _and_rules(query_data, extra_group):
     return {'condition': 'AND', 'valid': True, 'rules': [deepcopy(query_data), extra_group]}
 
 
-class MultiValueModal(ModelFormModal):
+class MultiValueModal(DashboardReportFlowMixin, ModelFormModal):
     size = 'xl'
     process = PROCESS_EDIT_DELETE
     permission_delete = PERMISSION_OFF
@@ -1126,7 +1126,7 @@ class MultiValueView(ValueBaseView):
     def edit_report_menu(self, request, chart_report_id, slug_str=None):
         return [
             MenuItem(
-                f'advanced_report_builder:multi_value_modal,pk-{chart_report_id}',
+                f'advanced_report_builder:multi_value_modal,pk-{chart_report_id}{slug_str or ""}',
                 menu_display='Edit',
                 font_awesome='fas fa-pencil-alt',
                 css_classes=['btn-primary'],

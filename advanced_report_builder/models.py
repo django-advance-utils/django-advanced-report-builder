@@ -232,6 +232,9 @@ class Report(TimeStampedModel):
     template_style = models.CharField(blank=True, null=True, max_length=255)
     report_tags = models.ManyToManyField(ReportTag, blank=True)
     notes = models.TextField(null=True, blank=True)
+    # Shown in the list of reports. A report made from a dashboard can be left off it, there only; one made in the
+    # reports area always is (the option is only offered on a dashboard).
+    shared = models.BooleanField(default=True)
     version = models.PositiveSmallIntegerField(default=0)
     user_created = models.ForeignKey(
         settings.AUTH_USER_MODEL,

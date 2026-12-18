@@ -66,6 +66,21 @@ A single value can also have, in its own settings:
 and on a dashboard, a **Colour** over its version's and its own, and a **Fill**: Pale (a wash of the colour behind the
 number) or Solid (the colour itself), or the theme's: Modern is pale, Classic solid.
 
+## Adding reports from a dashboard
+
+`add_report_menu_items(dashboard_id)` (in `advanced_report_builder.views.dashboard`) gives a dashboard's **Add
+Report** dropdown: a new report of each kind (`NEW_REPORT_TYPES`), then **Other…** to put an existing report on it.
+
+```python
+MenuItem(menu_display='Add Report', no_hover=True, dropdown=add_report_menu_items(self.dashboard.id))
+```
+
+A report made this way goes onto the dashboard, and saving it stays on the dashboard. Its modal (and the modal from
+**Edit report** in edit mode) offers **Shared**: whether it is also in the list of reports (`Report.shared`). It is off
+for a new report, so a report made for a dashboard is only on that dashboard until it is shared. A report made
+anywhere else is shared and isn't offered the option; reports made before it existed are shared. Your list of reports
+shows the shared ones with `table.filter = {'shared': True}`.
+
 ## Dashboard report options
 
 Each report within a dashboard supports:

@@ -4,6 +4,7 @@ from django_menus.menu import MenuItem
 from django_modals.modals import ModelFormModal
 from django_modals.widgets.widgets import Toggle
 
+from advanced_report_builder.globals import NEW_REPORT_TYPES
 from advanced_report_builder.models import Report
 from advanced_report_builder.views.bar_charts import BarChartView
 from advanced_report_builder.views.datatables.datatables import TableView
@@ -30,58 +31,17 @@ class ViewReports(MainIndices):
                 menu_display='Add Report',
                 no_hover=True,
                 css_classes='btn-secondary',
+                # A report made here is shared: it's in this list (the Shared option is only offered on a dashboard).
                 dropdown=[
-                    MenuItem(
-                        'advanced_report_builder:table_modal,-',
-                        'Table',
-                        font_awesome='fas fa-table',
-                    ),
-                    MenuItem(
-                        'advanced_report_builder:single_value_modal,-',
-                        'Single Value',
-                        font_awesome='fas fa-box-open',
-                    ),
-                    MenuItem(
-                        'advanced_report_builder:bar_chart_modal,-',
-                        'Bar Chart',
-                        font_awesome='fas fa-chart-bar',
-                    ),
-                    MenuItem(
-                        'advanced_report_builder:line_chart_modal,-',
-                        'Line Chart',
-                        font_awesome='fas fa-chart-line',
-                    ),
-                    MenuItem(
-                        'advanced_report_builder:pie_chart_modal,-',
-                        'Pie Chart',
-                        font_awesome='fas fa-chart-pie',
-                    ),
-                    MenuItem(
-                        'advanced_report_builder:funnel_chart_modal,-',
-                        'Funnel Chart',
-                        font_awesome='fas fa-filter',
-                    ),
-                    MenuItem(
-                        'advanced_report_builder:kanban_modal,-',
-                        'Kanban',
-                        font_awesome='fas fa-chart-bar fa-flip-vertical',
-                    ),
-                    MenuItem(
-                        'advanced_report_builder:calendar_modal,-',
-                        'Calendar',
-                        font_awesome='fas fa-calendar fa-flip-vertical',
-                    ),
-                    MenuItem(
-                        'advanced_report_builder:multi_value_modal,-',
-                        'Multiple Values',
-                        font_awesome='fas fa-grip-horizontal',
-                    ),
+                    MenuItem(f'{url_name},-', label, font_awesome=icon) for label, url_name, icon in NEW_REPORT_TYPES
                 ],
             ),
         )
 
     @staticmethod
     def setup_table(table):
+        # Only shared reports: one made on a dashboard and not shared is only there.
+        table.filter = {'shared': True}
         table.add_columns(
             ('id', {'column_defs': {'width': '30px'}}),
             'slug',

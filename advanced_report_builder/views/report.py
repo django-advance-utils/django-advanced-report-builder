@@ -26,7 +26,9 @@ class ReportBase(AjaxHelpers, MenuMixin):
         edit_report_menu = getattr(self, 'edit_report_menu', None)
         if edit_report_menu is None:
             return []
-        items = edit_report_menu(request=self.request, chart_report_id=self.report.id, slug_str='')
+        # The dashboard goes along, so the report's modal offers Shared (DashboardReportFlowMixin).
+        slug_str = f'-dashboard-{self.dashboard_report.dashboard_id}'
+        items = edit_report_menu(request=self.request, chart_report_id=self.report.id, slug_str=slug_str)
         if not items:
             return []
         edit = items[0]

@@ -490,3 +490,17 @@ class FieldType(Enum):
     BOOLEAN = 6
     DATE = 7
     MANY_TO_MANY = 8
+
+
+# The kinds of report that can be made, in the order the Add Report menus list them: (label, modal url name, icon).
+NEW_REPORT_TYPES = [
+    ('Table', 'advanced_report_builder:table_modal', 'fas fa-table'),
+    ('Single Value', 'advanced_report_builder:single_value_modal', 'fas fa-box-open'),
+    ('Bar Chart', 'advanced_report_builder:bar_chart_modal', 'fas fa-chart-bar'),
+    ('Line Chart', 'advanced_report_builder:line_chart_modal', 'fas fa-chart-line'),
+    ('Pie Chart', 'advanced_report_builder:pie_chart_modal', 'fas fa-chart-pie'),
+    ('Funnel Chart', 'advanced_report_builder:funnel_chart_modal', 'fas fa-filter'),
+    ('Kanban', 'advanced_report_builder:kanban_modal', 'fas fa-chart-bar fa-flip-vertical'),
+    ('Calendar', 'advanced_report_builder:calendar_modal', 'fas fa-calendar fa-flip-vertical'),
+    ('Multiple Values', 'advanced_report_builder:multi_value_modal', 'fas fa-grip-horizontal'),
+]

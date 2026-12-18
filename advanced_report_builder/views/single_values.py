@@ -52,6 +52,7 @@ from advanced_report_builder.views.datatables.modal import (
 from advanced_report_builder.views.datatables.utils import TableUtilsMixin
 from advanced_report_builder.views.helpers import BreakdownModalSizeMixin, QueryBuilderModelForm
 from advanced_report_builder.views.modals_base import (
+    DashboardReportFlowMixin,
     QueryBuilderModalBase,
     QueryBuilderModalBaseMixin,
 )
@@ -455,7 +456,7 @@ class SingleValueView(ValueBaseView):
         ]
 
 
-class SingleValueModal(MultiQueryModalMixin, QueryBuilderModalBase):
+class SingleValueModal(DashboardReportFlowMixin, MultiQueryModalMixin, QueryBuilderModalBase):
     template_name = 'advanced_report_builder/single_values/modal.html'
     process = PROCESS_EDIT_DELETE
     permission_delete = PERMISSION_OFF
