@@ -768,9 +768,15 @@ class SingleValueModal(DashboardReportFlowMixin, MultiQueryModalMixin, QueryBuil
 
     # noinspection PyUnusedLocal
     def setup_icon_fields(self, form):
-        """The icon: a choice from the list (by name), Font Awesome classes, or an image uploaded into the database.
-        Each choice shows only the field it needs."""
+        """The icon: a choice from the list (by name), or an image uploaded into the database. Each choice shows only
+        the field it needs."""
         icons = get_single_value_icons()
+        # Typing Font Awesome's own classes isn't offered: few people know them (an icon the list lacks goes in the
+        # REPORT_BUILDER_ICONS setting). A report that already has some keeps the choice, so it still shows its icon.
+        if form.instance.icon_type != SingleValueReport.IconType.CUSTOM:
+            form.fields['icon_type'].choices = [
+                choice for choice in form.fields['icon_type'].choices if choice[0] != SingleValueReport.IconType.CUSTOM
+            ]
         # Each choice drawn with its icon, in the list and once chosen (Select2 with the icons as its data).
         icon_list = Select2(attrs={'html_template': self.ICON_OPTION_TEMPLATE})
         icon_list.select_data = [{'id': '', 'text': '-'}] + [
