@@ -33,7 +33,7 @@ class QueryFormWithTarget(QueryBuilderModelForm):
 
     class Meta:
         model = ReportQuery
-        fields = ['name', 'query', 'target']
+        fields = ['name', 'query', 'target', 'colour']
 
 
 class QueryModal(QueryBuilderModalBaseMixin, ModelFormModal):
@@ -69,6 +69,9 @@ class QueryModal(QueryBuilderModalBaseMixin, ModelFormModal):
         if self.slug.get('show_target') == '1':
             form.fields['target'] = ModelChoiceField(queryset=Target.objects.all(), widget=Select2(), required=False)
             fields.append('target')
+            # Only single values ask for a target, and only they have a colour per version.
+            form.fields['colour'].help_text = "The tile's colour while this version is showing. Blank: the report's."
+            fields.append('colour')
 
         fields.append(FieldEx('query', template='advanced_report_builder/query_builder.html'))
 

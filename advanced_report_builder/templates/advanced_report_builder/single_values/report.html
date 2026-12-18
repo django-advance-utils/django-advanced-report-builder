@@ -66,7 +66,7 @@
 {% lib_include 'ChartJS' module='advanced_report_builder.includes' %}
 {% if tile_edit %}
     <div>
-        <div class="dashboard-tile detail dashboard-tile-editable" style="--arb-tile-colour: {% if single_value_report.tile_colour %}#{{ single_value_report.tile_colour }}{% else %}#23527c{% endif %}; background-color: var(--arb-tile-colour); color: white;">
+        <div class="dashboard-tile detail arb-tile-{{ tile_fill }} dashboard-tile-editable" style="--arb-tile-colour: #{{ tile_colour }}; background-color: var(--arb-tile-colour); color: white;">
             <div class="dashboard-tile-buttons">{{ menus.button_menu.render }}</div>
             <div class="content" style="padding: 2px;">
                 {{ datatable.render }}
@@ -84,7 +84,7 @@
                     {% block button_menu %}{{ menus.button_menu.render }}{% endblock %}
                 </div>
             </div>
-            <div class="dashboard-tile detail" style="--arb-tile-colour: {% if single_value_report.tile_colour %}#{{ single_value_report.tile_colour }}{% else %}#23527c{% endif %}; background-color: var(--arb-tile-colour); color: white;">
+            <div class="dashboard-tile detail arb-tile-{{ tile_fill }}" style="--arb-tile-colour: #{{ tile_colour }}; background-color: var(--arb-tile-colour); color: white;">
                 <div class="content" style="padding: 2px;">
                     {{ datatable.render }}
                 </div>
@@ -93,7 +93,7 @@
 
 {% else %}
     <div>
-        <div class="dashboard-tile detail" style="--arb-tile-colour: {% if single_value_report.tile_colour %}#{{ single_value_report.tile_colour }}{% else %}#23527c{% endif %}; background-color: var(--arb-tile-colour); color: white;">
+        <div class="dashboard-tile detail arb-tile-{{ tile_fill }}" style="--arb-tile-colour: #{{ tile_colour }}; background-color: var(--arb-tile-colour); color: white;">
             <div class="content" style="padding: 2px;">
                 {{ datatable.render }}
 

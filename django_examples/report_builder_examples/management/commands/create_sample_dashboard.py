@@ -18,6 +18,7 @@ from advanced_report_builder.globals import (
     DisplayOption,
     DisplaySizeOption,
     FontSize,
+    TileFill,
 )
 from advanced_report_builder.models import (
     BarChartReport,
@@ -44,8 +45,18 @@ HEATHER = '93608F'
 SLATE = '2D5F8B'
 
 
-def rule(field, value, field_type='string', operator='equal'):
-    return {'id': field, 'field': field, 'type': field_type, 'input': 'text', 'operator': operator, 'value': value}
+def rule(field, value, field_type='string', operator='equal', input_type='text'):
+    """A rule as the query builder saves it, so a query made here opens in it as it would had someone made it there:
+    its field, type, input and operator must be ones the builder offers for that field."""
+    return {'id': field, 'field': field, 'type': field_type, 'input': input_type, 'operator': operator, 'value': value}
+
+
+def is_true(field):
+    return rule(field, '1', input_type='select')
+
+
+def temperature_is(value):
+    return rule('temperature', [value], field_type='integer', operator='in', input_type='select')
 
 
 def query(*rules):
@@ -67,9 +78,14 @@ class Command(BaseCommand):
         return report_type
 
     @staticmethod
-    def add_query(report, rules=None, target=None, name='Standard', order=1):
+    def add_query(report, rules=None, target=None, name='Standard', order=1, colour=None):
         return ReportQuery.objects.create(
-            report=report, name=name, query=query(*rules) if rules else None, target=target, order=order
+            report=report,
+            name=name,
+            query=query(*rules) if rules else None,
+            target=target,
+            order=order,
+            colour=colour,
         )
 
     @transaction.atomic
@@ -99,16 +115,18 @@ class Command(BaseCommand):
             single_value_type=SingleValueReport.SingleValueType.COUNT,
             tile_colour=SLATE,
         )
-        self.add_query(signed, [rule('valid', '1', field_type='boolean')], target=target)
+        self.add_query(signed, [is_true('valid')], target=target)
 
-        hot = SingleValueReport.objects.create(
-            name='hot contracts',
+        # One version per temperature, each with its own colour: the dashboard shows the Hot one.
+        temperature = SingleValueReport.objects.create(
+            name='contracts by temperature',
             notes=NOTE,
             report_type=contract,
             single_value_type=SingleValueReport.SingleValueType.COUNT,
-            tile_colour=PLUM,
         )
-        self.add_query(hot, [rule('temperature', '2', field_type='integer')])
+        hot = self.add_query(temperature, [temperature_is(2)], name='Hot', colour=RUST)
+        self.add_query(temperature, [temperature_is(1)], name='Warm', order=2, colour=OCHRE)
+        self.add_query(temperature, [temperature_is(0)], name='Cold', order=3, colour=SLATE)
 
         value = SingleValueReport.objects.create(
             name='in payments',
@@ -137,13 +155,13 @@ class Command(BaseCommand):
         self.add_query(payments, name='All payments')
         self.add_query(
             payments,
-            [rule('quantity', 10, field_type='integer', operator='greater_or_equal')],
+            [rule('quantity', 10, field_type='integer', operator='greater_or_equal', input_type='number')],
             name='Large orders (10 or more)',
             order=2,
         )
         self.add_query(
             payments,
-            [rule('quantity', 5, field_type='integer', operator='less')],
+            [rule('quantity', 5, field_type='integer', operator='less', input_type='number')],
             name='Small orders (under 5)',
             order=3,
         )
@@ -172,8 +190,17 @@ class Command(BaseCommand):
             theme=DashboardTheme.MODERN,
             font_size_type=FontSize.SMALL,
         )
-        for report in (signed, hot, value):
-            DashboardReport.objects.create(dashboard=dashboard, report=report, top=True)
+        DashboardReport.objects.create(dashboard=dashboard, report=signed, top=True)
+        DashboardReport.objects.create(
+            dashboard=dashboard, report=temperature, top=True, name_override='hot contracts', report_query=hot
+        )
+        # On this dashboard the payments tile is filled with its colour, and in plum rather than its own rust.
+        DashboardReport.objects.create(
+            dashboard=dashboard,
+            report=value,
+            top=True,
+            options={'tile_colour': PLUM, 'tile_fill': TileFill.SOLID.value},
+        )
         DashboardReport.objects.create(dashboard=dashboard, report=payments, size=DisplaySizeOption.LARGE)
         DashboardReport.objects.create(dashboard=dashboard, report=traffic)
 

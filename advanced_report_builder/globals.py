@@ -323,6 +323,14 @@ FONT_SIZE_MIN = 25
 FONT_SIZE_MAX = 300
 
 
+class TileFill(models.IntegerChoices):
+    """How a single value's colour fills its tile on a dashboard."""
+
+    THEME = 0, 'Theme default'  # Modern: Pale. Classic: Solid.
+    PALE = 1, 'Pale'  # a pale wash of the colour behind the number, the number in the colour
+    SOLID = 2, 'Solid'  # the colour behind the number, the number in white
+
+
 DEFAULT_DATE_FORMAT = {
     ANNOTATION_VALUE_YEAR: DATE_FORMAT_TYPE_YYYY,
     ANNOTATION_VALUE_QUARTER: DATE_FORMAT_TYPE_WORDS_MM_YY,

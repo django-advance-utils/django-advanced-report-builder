@@ -108,18 +108,14 @@ body:has(.arb-theme-modern) {
 }
 
 /*
- * ---- Single values: a big number in the tile's colour on a pale wash of it, its title beside it, its target bar
- * underneath. The tile's colour (--arb-tile-colour, set on the tile) still tells the tiles apart. ----
+ * ---- Single values: a big number with its title beside it and its target bar underneath. The tile's colour
+ * (--arb-tile-colour, set on the tile) fills it as its fill says (TileFill, chosen per report on a dashboard):
+ * arb-tile-pale or arb-tile-solid, styled below for any theme. ----
  */
-
-.arb-theme-modern .dashboard-tile.detail[style] {
-    background-color: color-mix(in srgb, var(--arb-tile-colour, var(--arb-accent)) 10%, #fff) !important;
-    color: var(--arb-ink) !important;
-}
 
 /* A tile standing on its own (a top report) is a card itself. */
 .arb-theme-modern #top_reports .dashboard-tile.detail {
-    border: 1px solid color-mix(in srgb, var(--arb-tile-colour, var(--arb-accent)) 22%, #fff);
+    border: 1px solid transparent;
     box-shadow: 0 1px 2px rgba(38, 34, 43, 0.04);
     padding: 28px 28px 24px;
     min-height: 100%;
@@ -143,7 +139,6 @@ body:has(.arb-theme-modern) {
     font-weight: 700;
     line-height: 1;
     margin: 0;
-    color: var(--arb-tile-colour, var(--arb-accent));
 }
 
 .arb-theme-modern .dashboard-tile.detail[style] .content > p {
@@ -234,7 +229,43 @@ body:has(.arb-theme-modern) {
     box-shadow: none;
 }
 
-/* A target bar's track on a tinted tile: a deeper wash of the tile's colour, so the bar shows against it. */
-.arb-theme-modern .dashboard-tile.detail[style] .progress {
-    background-color: color-mix(in srgb, var(--arb-tile-colour, var(--arb-accent)) 18%, #fff);
+
+/*
+ * ---- A single value's fill, in any theme ----
+ * Pale: a wash of the tile's colour behind the number, the number in the colour, a border and target bar track in
+ * deeper washes of it. Solid: the colour itself behind the number (the tile's own inline style), the text in white.
+ */
+
+.dashboard-tile.detail.arb-tile-pale[style] {
+    background-color: color-mix(in srgb, var(--arb-tile-colour) 10%, #fff) !important;
+    color: #26222b !important;
+}
+
+.dashboard-tile.detail.arb-tile-pale[style] h1 {
+    color: var(--arb-tile-colour);
+}
+
+.dashboard-tile.detail.arb-tile-pale .single_value_link,
+.dashboard-tile.detail.arb-tile-pale .single_value_link:hover {
+    color: inherit;
+}
+
+.dashboard-tile.detail.arb-tile-pale .progress {
+    background-color: color-mix(in srgb, var(--arb-tile-colour) 18%, #fff);
+}
+
+.arb-theme-modern #top_reports .dashboard-tile.detail.arb-tile-pale {
+    border-color: color-mix(in srgb, var(--arb-tile-colour) 22%, #fff);
+}
+
+.arb-theme-modern .dashboard-tile.detail.arb-tile-solid[style] .content > div > .d-flex > div:first-child {
+    color: rgba(255, 255, 255, 0.85);
+}
+
+.arb-theme-modern .dashboard-tile.detail.arb-tile-solid .single_value_separator {
+    color: rgba(255, 255, 255, 0.5);
+}
+
+.arb-theme-modern .dashboard-tile.detail.arb-tile-solid .progress {
+    background-color: rgba(255, 255, 255, 0.3);
 }

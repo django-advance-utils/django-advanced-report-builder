@@ -3,12 +3,13 @@ from django.conf import settings
 from django.contrib.contenttypes.models import ContentType
 from django.core.validators import MaxValueValidator, MinValueValidator
 from django.db import models
-from django.forms import ChoiceField
+from django.forms import CharField, ChoiceField
 from django.utils.dates import MONTHS
 from django.utils.safestring import mark_safe
 from django_datatables.columns import DatatableColumn, ManyToManyColumn
 from django_datatables.model_def import DatatableModel
 from django_modals.model_fields.colour import ColourField
+from django_modals.widgets.colour_picker import ColourPickerWidget
 from django_modals.widgets.select2 import Select2
 from time_stamped_model.models import TimeStampedModel
 
@@ -33,6 +34,7 @@ from advanced_report_builder.globals import (
     DisplaySizeOption,
     FontSize,
     PeriodType,
+    TileFill,
 )
 from advanced_report_builder.signals import model_report_save
 
@@ -378,6 +380,8 @@ class ReportQuery(TimeStampedModel):
     extra_query = models.JSONField(null=True, blank=True)  # used for single value Numerator
     denominator_query = models.JSONField(null=True, blank=True)  # used for single value Denominator
     target = models.ForeignKey(Target, blank=True, null=True, on_delete=models.SET_NULL)
+    # A single value's colour while this version of it is showing. Blank: the report's own tile colour.
+    colour = ColourField(blank=True, null=True)
     order = models.PositiveSmallIntegerField()
 
     def save(self, *args, **kwargs):
@@ -480,6 +484,33 @@ class SingleValueReport(Report):
 
     def is_percentage(self):
         return self.SingleValueType.is_percentage(self.single_value_type)
+
+    def dashboard_fields(self, form, dashboard_report, layout):
+        """Its colour on this dashboard, over its version's and its own, and how the colour fills the tile."""
+        options = dashboard_report.options or {}
+        form.fields['tile_colour'] = CharField(
+            required=False,
+            widget=ColourPickerWidget,
+            initial=options.get('tile_colour'),
+            label='Colour',
+            help_text="Leave blank to use the version's colour, or the report's.",
+        )
+        form.fields['tile_fill'] = ChoiceField(
+            required=False, choices=TileFill.choices, initial=options.get('tile_fill', TileFill.THEME), label='Fill'
+        )
+        layout += ['tile_colour', 'tile_fill']
+
+    def save_extra_dashboard_fields(self, form, dashboard_report):
+        options = dashboard_report.options or {}
+        colour = (form.cleaned_data.get('tile_colour') or '').lstrip('#')
+        fill = int(form.cleaned_data.get('tile_fill') or TileFill.THEME)
+        options.pop('tile_colour', None)
+        options.pop('tile_fill', None)
+        if colour:
+            options['tile_colour'] = colour
+        if fill != TileFill.THEME:
+            options['tile_fill'] = fill
+        dashboard_report.options = options
 
 
 class BarChartReport(Report):

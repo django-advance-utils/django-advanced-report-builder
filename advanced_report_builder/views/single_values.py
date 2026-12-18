@@ -27,6 +27,8 @@ from advanced_report_builder.globals import (
     ANNOTATION_CHOICE_AVERAGE_SUM_FROM_COUNT,
     ANNOTATION_CHOICE_SUM,
     PREFIX_TYPE_CUSTOM,
+    DashboardTheme,
+    TileFill,
 )
 from advanced_report_builder.models import ReportOption, ReportQuery, ReportType, SingleValueReport, Target
 from advanced_report_builder.record_nav import RecordNavPlugin
@@ -194,7 +196,28 @@ class SingleValueView(ValueBaseView):
         # A top tile on a dashboard being edited is drawn as it is viewed, its buttons in its corner, so that
         # editing does not change what the dashboard looks like.
         context['tile_edit'] = bool(self.enable_edit and self.dashboard_report and self.dashboard_report.top)
+        context['tile_colour'], context['tile_fill'] = self.get_tile_colour_and_fill()
         return context
+
+    def get_tile_colour_and_fill(self):
+        """The tile's colour: the dashboard's for it, else its showing version's, else its own. And its fill: 'pale'
+        (a wash of the colour, the number in it) or 'solid' (the colour, the number in white), as the dashboard says
+        or its theme does: Modern is pale, Classic solid."""
+        options = (self.dashboard_report.options if self.dashboard_report else None) or {}
+        report_query = self.get_report_query(report=self.chart_report)
+        colour = (
+            options.get('tile_colour')
+            or (report_query.colour if report_query is not None else None)
+            or self.chart_report.tile_colour
+            or '23527c'
+        )
+        fill = options.get('tile_fill', TileFill.THEME)
+        if fill == TileFill.THEME:
+            modern = (
+                self.dashboard_report is not None and self.dashboard_report.dashboard.theme == DashboardTheme.MODERN
+            )
+            fill = TileFill.PALE if modern else TileFill.SOLID
+        return colour, 'pale' if fill == TileFill.PALE else 'solid'
 
     def get_target_data(self):
         report_query = self.get_report_query(report=self.chart_report)
