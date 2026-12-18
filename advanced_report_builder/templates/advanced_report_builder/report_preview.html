@@ -123,9 +123,16 @@
 
         // Some fields are set by script with no change event: a field moved into a report's selection, a query built
         // in the query builder. So also look for any change every moment, until the editor closes.
+        // Lanes, cells, descriptions, versions and fields are edited in modals of their own over the editor, which save
+        // straight away without touching its form: redraw when one closes.
+        $(document).off('hidden.bs.modal.arbpreview').on('hidden.bs.modal.arbpreview', function () {
+            if (document.body.contains(form[0])) soon();
+        });
+
         var watch = setInterval(function () {
             if (!document.body.contains(form[0])) {
                 clearInterval(watch);
+                $(document).off('hidden.bs.modal.arbpreview');
                 return;
             }
             if (last !== null && !timer && contents() !== last) {
