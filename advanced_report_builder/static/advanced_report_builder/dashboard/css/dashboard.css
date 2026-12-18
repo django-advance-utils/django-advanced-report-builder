@@ -86,17 +86,20 @@ body:has(.arb-theme-modern) {
     border-radius: 0;
 }
 
-/* ---- Single values: a big number in the tile's colour, its title beside it, its target bar underneath ---- */
+/*
+ * ---- Single values: a big number in the tile's colour on a pale wash of it, its title beside it, its target bar
+ * underneath. The tile's colour (--arb-tile-colour, set on the tile) still tells the tiles apart. ----
+ */
 
 .arb-theme-modern .dashboard-tile.detail[style] {
-    background-color: var(--arb-card) !important;
+    background-color: color-mix(in srgb, var(--arb-tile-colour, var(--arb-accent)) 10%, #fff) !important;
     color: var(--arb-ink) !important;
 }
 
 /* A tile standing on its own (a top report) is a card itself. */
 .arb-theme-modern .dashboard_item > div > div > .dashboard-tile.detail,
 .arb-theme-modern #top_reports .dashboard-tile.detail {
-    border: 1px solid var(--arb-border);
+    border: 1px solid color-mix(in srgb, var(--arb-tile-colour, var(--arb-accent)) 22%, #fff);
     box-shadow: 0 1px 2px rgba(38, 34, 43, 0.04);
     padding: 28px 28px 24px;
     min-height: 100%;
@@ -187,8 +190,31 @@ body:has(.arb-theme-modern) {
     background-color: #f8f7fa;
 }
 
-/* ---- Buttons in a card's header: quiet until pointed at ---- */
+/*
+ * ---- Buttons in a card's header: small and quiet, like the buttons in a tile's corner (single_values/report.html),
+ * whatever colour the report gave them. ----
+ */
 
 .arb-theme-modern .card.report-card > .card-header .btn {
-    border-radius: 8px;
+    padding: 0.1rem 0.45rem;
+    font-size: 0.8rem;
+    line-height: 1.4;
+    background-color: rgba(255, 255, 255, 0.85);
+    border-color: transparent;
+    color: #333;
+    box-shadow: none;
+}
+
+.arb-theme-modern .card.report-card > .card-header .btn:hover,
+.arb-theme-modern .card.report-card > .card-header .btn:focus,
+.arb-theme-modern .card.report-card > .card-header .btn:not(:disabled):not(.disabled):active {
+    background-color: #fff;
+    border-color: transparent;
+    color: #000;
+    box-shadow: none;
+}
+
+/* A target bar's track on a tinted tile: a deeper wash of the tile's colour, so the bar shows against it. */
+.arb-theme-modern .dashboard-tile.detail[style] .progress {
+    background-color: color-mix(in srgb, var(--arb-tile-colour, var(--arb-accent)) 18%, #fff);
 }
