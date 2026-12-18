@@ -525,3 +525,19 @@ class ReportPreviewTests(DashboardTestData):
     @override_settings(REPORT_BUILDER_THEME='modern')
     def test_it_is_drawn_in_the_theme_it_will_be_seen_in(self):
         self.assertIn('arb-report-page arb-theme-modern', self.post_preview(self.single_value()))
+
+    def test_it_draws_the_version_chosen_beside_it(self):
+        report = self.single_value(query=query(rule('valid', '1')))
+        ReportQuery.objects.filter(report=report).update(name='Signed')
+        unsigned = ReportQuery.objects.create(
+            report=report, name='Unsigned', order=2, query=query({**rule('valid', '1'), 'operator': 'not_equal'})
+        )
+        self.assertIn(
+            'arb-report-preview-version',
+            self.modal_html('advanced_report_builder:single_value_modal', f'pk-{report.pk}'),
+        )
+        self.assertIn('contracts (Signed)', self.post_preview(report))
+        self.assertIn('contracts (Unsigned)', self.post_preview(report, preview_version=str(unsigned.pk)))
+        # A version that isn't the report's own is ignored.
+        other = ReportQuery.objects.create(report=self.single_value('other'), name='Elsewhere', order=1)
+        self.assertIn('contracts (Signed)', self.post_preview(report, preview_version=str(other.pk)))
