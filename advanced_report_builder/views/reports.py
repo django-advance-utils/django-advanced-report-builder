@@ -86,7 +86,7 @@ class ViewReportBase(AjaxHelpers, MenuMixin, TemplateView):
         context['report'] = report_data
         # With a theme set for every page (REPORT_BUILDER_THEME), the class for the element around the report:
         # dashboard/css/dashboard.css (the 'dashboard' include) styles it as a dashboard of that theme.
-        theme = get_forced_theme()
+        theme = get_forced_theme(self.request)
         context['report_theme_class'] = DashboardTheme.css_class(theme) if theme else ''
         return context
 

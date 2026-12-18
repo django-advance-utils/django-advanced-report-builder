@@ -142,8 +142,10 @@ STATIC_URL = '/static/'
 
 REPORT_BUILDER_DETAIL_URL_NAME = 'report_builder_examples:view_report'
 REPORT_BUILDER_DASHBOARD_URL_NAME = 'report_builder_examples:view_dashboard'
-# One theme for every dashboard and report page ('modern' or 'classic'); unset, each dashboard chooses its own.
-REPORT_BUILDER_THEME = os.environ.get('REPORT_BUILDER_THEME') or None
+# One theme for every dashboard and report page: 'modern' or 'classic', or a function decided in code for each request.
+# Here the function (report_builder_examples/themes.py) gives what was picked in the menu's Theme dropdown; the
+# REPORT_BUILDER_THEME environment variable can fix one instead.
+REPORT_BUILDER_THEME = os.environ.get('REPORT_BUILDER_THEME') or 'report_builder_examples.themes.theme_for_request'
 
 
 DEBUG_TOOLBAR_CONFIG = {

@@ -165,7 +165,7 @@ class ViewDashboardBase(AjaxHelpers, MenuMixin, TemplateView):
         context['reports'] = reports
         context['enable_edit'] = self.enable_edit
         # For the element around the dashboard's reports: dashboard/css/dashboard.css styles them by it.
-        context['dashboard_theme_class'] = self.dashboard.theme_class()
+        context['dashboard_theme_class'] = self.dashboard.theme_class(self.request)
         return context
 
     @staticmethod
@@ -268,7 +268,7 @@ class DashboardModal(ModelFormModal):
     @property
     def form_fields(self):
         # With a theme set for all of them (REPORT_BUILDER_THEME) a dashboard has no theme of its own to choose.
-        theme = [] if get_forced_theme() else ['theme']
+        theme = [] if get_forced_theme(self.request) else ['theme']
         return ['name', 'display_option', *theme, 'font_size_type', 'font_size']
 
     widgets = {'font_size': PercentageWidget}

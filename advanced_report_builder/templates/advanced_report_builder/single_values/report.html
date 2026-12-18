@@ -77,6 +77,16 @@
         min-width: 0;
     }
 
+    /* The number fits the tile's width, however many tiles there are to a row (not with a badge: that's a fixed
+       size). Modern sets its own, larger, size the same way (dashboard.css). */
+    .dashboard-tile.detail[style]:not(.arb-style-icon_badge) .arb-tile-body {
+        container-type: inline-size;
+    }
+
+    .dashboard-tile.detail[style]:not(.arb-style-icon_badge) .arb-tile-body h1 {
+        font-size: min(calc(2.5rem * var(--arb-font-scale, 1)), 17cqi);
+    }
+
     .arb-tile-icon {
         flex: 0 0 auto;
         display: flex;

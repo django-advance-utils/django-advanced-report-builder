@@ -1,6 +1,7 @@
 from django.urls import path
 from django.views.generic import TemplateView
 
+from report_builder_examples.themes import set_theme
 from report_builder_examples.views.dashboards import ViewDashboard, ViewDashboards
 from report_builder_examples.views.reports import (
     PermissionModal,
@@ -28,6 +29,8 @@ urlpatterns = [
         name='edit_dashboard',
     ),
     path('targets/', ViewTargets.as_view(), name='targets_index'),
+    path('theme/', set_theme, {'theme': ''}, name='set_theme_default'),
+    path('theme/<str:theme>/', set_theme, name='set_theme'),
     path(
         'report/permission/<str:slug>/',
         PermissionModal.as_view(),

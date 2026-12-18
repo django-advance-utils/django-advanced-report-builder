@@ -184,12 +184,19 @@ def get_single_value_icons():
     return icons
 
 
-def get_forced_theme():
-    """The theme every dashboard and report page has, from the REPORT_BUILDER_THEME setting ('modern' or 'classic',
-    or a DashboardTheme), or None when each dashboard chooses its own (the default)."""
+def get_forced_theme(request=None):
+    """The theme every dashboard and report page has, or None when each dashboard chooses its own (the default).
+
+    REPORT_BUILDER_THEME gives it: 'modern' or 'classic' (or a DashboardTheme) for everyone, or a function, by its
+    dotted path or itself, that's called with the request each time and returns one of those or None. A project can
+    then decide it in code: per user, per company, from a database option."""
     from advanced_report_builder.globals import DashboardTheme
 
     theme = getattr(settings, 'REPORT_BUILDER_THEME', None)
+    if isinstance(theme, str) and '.' in theme:
+        theme = import_string(theme)
+    if callable(theme):
+        theme = theme(request)
     if theme in (None, ''):
         return None
     if isinstance(theme, str):
@@ -197,6 +204,6 @@ def get_forced_theme():
             return DashboardTheme[theme.upper()]
         except KeyError:
             raise ImproperlyConfigured(
-                f'REPORT_BUILDER_THEME is {theme!r}: use one of {[t.name.lower() for t in DashboardTheme]}, or None.'
+                f'REPORT_BUILDER_THEME gave {theme!r}: use one of {[t.name.lower() for t in DashboardTheme]}, or None.'
             ) from None
     return DashboardTheme(theme)

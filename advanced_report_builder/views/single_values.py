@@ -367,9 +367,9 @@ class SingleValueView(ValueBaseView):
         fill = options.get('tile_fill', TileFill.THEME)
         if fill == TileFill.THEME:
             if self.dashboard_report is not None:
-                theme = self.dashboard_report.dashboard.effective_theme()
+                theme = self.dashboard_report.dashboard.effective_theme(self.request)
             else:  # on its own page: the theme every page has, if there is one
-                theme = get_forced_theme()
+                theme = get_forced_theme(self.request)
             fill = TileFill.PALE if theme == DashboardTheme.MODERN else TileFill.SOLID
         return colour, 'pale' if fill == TileFill.PALE else 'solid'
 

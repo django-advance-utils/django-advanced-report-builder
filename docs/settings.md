@@ -29,6 +29,22 @@ to choose, and a report's own page is drawn in the theme too. Unset (the default
 REPORT_BUILDER_THEME = 'modern'
 ```
 
+To decide it in code instead, give a function, by its dotted path (or the function itself). It's called with the
+request for each page and returns `'modern'`, `'classic'`, or `None` to let each dashboard choose:
+
+```python
+REPORT_BUILDER_THEME = 'myapp.themes.report_builder_theme'
+```
+
+```python
+# myapp/themes.py
+def report_builder_theme(request):
+    company = getattr(request.user, 'company', None) if request else None
+    return company.report_theme if company else None
+```
+
+The example app's function (`report_builder_examples/themes.py`) gives what was picked in its menu's Theme dropdown.
+
 A report page shows the theme when its template puts `report_theme_class` on an element around the report and loads
 the `dashboard` include (see [Dashboards](dashboards.md#themes)).
 
