@@ -30,6 +30,7 @@ from advanced_report_builder.globals import (
     FONT_SIZE_MIN,
     PREFIX_TYPE_AUTOMATIC,
     PREFIX_TYPE_CHOICES,
+    DashboardLayout,
     DashboardTheme,
     DisplayOption,
     DisplaySizeOption,
@@ -1085,6 +1086,12 @@ class Dashboard(TimeStampedModel):
         default=DisplayOption.TWO_PER_ROW,
     )
     theme = models.PositiveSmallIntegerField(choices=DashboardTheme.choices, default=DashboardTheme.CLASSIC)
+    # Rows, as dashboards have always been, or a grid its reports are moved and resized on (DashboardReport.grid_*).
+    layout = models.PositiveSmallIntegerField(
+        choices=DashboardLayout.choices,
+        default=DashboardLayout.ROWS,
+        help_text='Grid: drag the reports to move them and drag a corner to resize them, in edit mode.',
+    )
     # How big the text of its reports is. A report on the dashboard can have its own (DashboardReport.font_size()).
     font_size_type = models.PositiveSmallIntegerField(
         choices=FontSize.choices, default=FontSize.STANDARD, verbose_name='Font size'
@@ -1151,6 +1158,12 @@ class DashboardReport(TimeStampedModel):
     show_options = models.BooleanField(default=True)
     options = models.JSONField(null=True, blank=True)
     # A link at the foot of its card, to where its numbers come from (a list, a board...). Only shown with both.
+    # Where its box is on a Grid dashboard, in grid columns and rows. Blank until it's moved or resized: until then it's
+    # placed as it is in Rows. Kept when the dashboard goes back to Rows.
+    grid_x = models.PositiveSmallIntegerField(null=True, blank=True)
+    grid_y = models.PositiveSmallIntegerField(null=True, blank=True)
+    grid_w = models.PositiveSmallIntegerField(null=True, blank=True)
+    grid_h = models.PositiveSmallIntegerField(null=True, blank=True)
     link_text = models.CharField(max_length=100, blank=True, default='', help_text='Such as "Open the lead board".')
     link_url = models.CharField(
         max_length=500,

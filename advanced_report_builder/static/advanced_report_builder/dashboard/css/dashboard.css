@@ -381,3 +381,59 @@ body:has(.arb-theme-modern) {
 .arb-tile-solid .arb-card-link a {
     color: inherit;
 }
+
+/* A Grid dashboard (dashboard/grid.html): each report fills its box, and scrolls in it if it has more to show. */
+.arb-grid {
+    clear: both;
+}
+
+.arb-grid .grid-stack-item-content {
+    overflow: auto;
+}
+
+.arb-grid .grid-stack-item-content > .arb-report,
+.arb-grid .grid-stack-item-content > .arb-report > .card,
+.arb-grid .grid-stack-item-content > .arb-report > .dashboard-tile {
+    height: 100%;
+    margin-bottom: 0;
+}
+
+/* A chart fills its box: its card is a column, and the part with the canvas takes the height left under the header
+   (Chart.js sizes to it, and redraws when the box is resized). Anything else scrolls in its box. */
+.arb-grid .grid-stack-item-content > .arb-report > .card {
+    display: flex;
+    flex-direction: column;
+}
+
+.arb-grid .card > .dashboard-tile.detail:has(canvas) {
+    flex: 1 1 0;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+    margin-bottom: 0;
+}
+
+.arb-grid .card > .dashboard-tile.detail:has(canvas) > .content {
+    flex: 1 1 0;
+    min-height: 0;
+    position: relative;
+}
+
+.arb-grid .card > .dashboard-tile.detail:has(canvas) > .content > *:has(canvas),
+.arb-grid .card > .dashboard-tile.detail:has(canvas) canvas {
+    height: 100% !important;
+}
+
+.arb-grid-edit .grid-stack-item:not(.ui-draggable-disabled) > .grid-stack-item-content {
+    cursor: move;
+}
+
+.arb-grid-edit .grid-stack-item > .grid-stack-item-content {
+    outline: 1px dashed rgba(0, 0, 0, 0.15);
+    outline-offset: -1px;
+}
+
+.arb-grid .grid-stack-placeholder > .placeholder-content {
+    background: rgba(0, 123, 255, 0.08);
+    border: 2px dashed rgba(0, 123, 255, 0.4);
+}

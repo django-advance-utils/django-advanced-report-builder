@@ -158,3 +158,37 @@ def test_a_cards_link_is_at_the_foot_of_its_own_card(authenticated_page):
     tile_link = page.get_by_role('link', name='Open the tile list')
     expect(tile_link).to_be_visible()
     assert tile_link.evaluate("a => !!a.closest('.dashboard-tile')")
+
+
+def test_a_grid_dashboards_boxes_are_resized_in_edit_mode_and_kept(authenticated_page):
+    page = authenticated_page
+    # A Grid copy of "Every report type", so the sample's own stays in Rows.
+    manage_shell(
+        'from advanced_report_builder.models import Dashboard, DashboardReport as D; '
+        "src = Dashboard.objects.get(slug='every_report_type'); "
+        "d = Dashboard.objects.create(name='Grid test', slug='grid_test', layout=2, theme=src.theme); "
+        '[D.objects.create(dashboard=d, report=r.report, order=r.order, size=r.size) '
+        "for r in src.dashboardreport_set.order_by('order')]"
+    )
+    open_page(page, '/dashboards/grid_test/')
+    assert page.evaluate("() => document.querySelector('.arb-grid').gridstack.opts.staticGrid")
+    open_page(page, '/dashboards/edit/grid_test/')
+    item = page.locator('.grid-stack-item').first
+    height = int(item.get_attribute('gs-h'))
+    item.hover()
+    handle = item.locator('.ui-resizable-se').bounding_box()
+    page.mouse.move(handle['x'] + handle['width'] / 2, handle['y'] + handle['height'] / 2)
+    page.mouse.down()
+    page.mouse.move(handle['x'], handle['y'] + 160, steps=15)
+    page.mouse.up()
+    page.wait_for_load_state('networkidle')
+    page.wait_for_timeout(500)
+    resized = int(item.get_attribute('gs-h'))
+    assert resized > height
+    # A chart redraws to fill its box.
+    canvas = item.locator('canvas')
+    if canvas.count():
+        assert canvas.bounding_box()['height'] > 0.6 * item.bounding_box()['height']
+    item_id = item.get_attribute('gs-id')
+    open_page(page, '/dashboards/grid_test/')
+    assert int(page.locator(f'.grid-stack-item[gs-id="{item_id}"]').get_attribute('gs-h')) == resized
