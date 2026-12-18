@@ -1131,8 +1131,10 @@ class Dashboard(TimeStampedModel):
 
 def validate_card_link_url(value):
     """A card's link goes to a page on this site or a web address: nothing else (no javascript: and the like)."""
-    on_site = value.startswith('/') and not value.startswith('//')
-    if value and not (on_site or value.startswith(('https://', 'http://'))):
+    on_site = value.startswith('/') and not value.startswith(('//', '/\\'))
+    if value and (
+        any(c.isspace() or ord(c) < 32 for c in value) or not (on_site or value.startswith(('https://', 'http://')))
+    ):
         raise ValidationError('Start it with / for a page on this site, or with https:// for a web address.')
 
 
@@ -1157,6 +1159,17 @@ class DashboardReport(TimeStampedModel):
         validators=[validate_card_link_url],
         help_text='A page on this site (starting with /) or a web address (starting with https://).',
     )
+
+    def has_card_link(self):
+        """Its card shows its link only with both its text and an address that passes the check again here: a row
+        written without the form (fixtures, an import) never got it."""
+        if not (self.link_text and self.link_url):
+            return False
+        try:
+            validate_card_link_url(self.link_url)
+        except ValidationError:
+            return False
+        return True
 
     def font_size(self):
         """The size of this report's text, as a percentage: its own if it has one, or the dashboard's."""

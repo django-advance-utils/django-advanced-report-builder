@@ -184,13 +184,16 @@ class ViewDashboardBase(AjaxHelpers, MenuMixin, TemplateView):
         --arb-font-scale: dashboard/css/dashboard.css sizes its text by it, and so does the dashboard's chart code."""
         size = dashboard_report.font_size()
         link = ''
-        if dashboard_report.link_text and dashboard_report.link_url:
-            # Every report type draws a .card: the link goes in at its foot (from here, so no template needs it).
+        if dashboard_report.has_card_link():
+            # The link goes in at the foot of the report's own card: the last .report-card (a pivot table's filter
+            # panel is one too, before it), or a top tile, which has no card. Done from here, so no template needs it.
             link_id = f'arb-card-link-{dashboard_report.pk}'
             link = format_html(
                 '<div class="arb-card-link" id="{}"><a href="{}">{} <span aria-hidden="true">&rarr;</span></a></div>'
-                '<script>(function () {{ var l = document.getElementById("{}"), '
-                'c = l && l.parentElement.querySelector(".card"); if (c) c.appendChild(l); }})();</script>',
+                '<script>(function () {{ var l = document.getElementById("{}"); if (!l) return; '
+                'var cards = l.parentElement.querySelectorAll(".card.report-card"), '
+                'c = cards.length ? cards[cards.length - 1] : l.parentElement.querySelector(".dashboard-tile"); '
+                'if (c) c.appendChild(l); }})();</script>',
                 link_id,
                 dashboard_report.link_url,
                 dashboard_report.link_text,
@@ -471,6 +474,14 @@ class DashboardReportModal(ModelFormModal):
         elif size_type and size_type != FontSize.CUSTOM:
             options['font_size_type'] = size_type
         instance.options = options
+
+    def clean(self, form, cleaned_data):
+        # The card's link shows only with both: say so, rather than save half of one that never shows.
+        text, url = cleaned_data.get('link_text'), cleaned_data.get('link_url')
+        if text and not url and 'link_url' not in form.errors:
+            form.add_error('link_url', 'Add the address the link goes to, or clear its text.')
+        elif url and not text:
+            form.add_error('link_text', 'Add the text the link shows, or clear its address.')
 
     def form_valid(self, form):
         instance = form.save(commit=False)
