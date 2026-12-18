@@ -205,6 +205,8 @@ class DashboardReportFlowMixin:
 
         def setup_with_shared(form, *args, **setup_kwargs):
             layout = form_setup(form, *args, **setup_kwargs) if form_setup else None
+            if not self.shared_option_allowed(form.instance):
+                return layout
             form.fields['shared'] = BooleanField(
                 required=False,
                 initial=bool(form.instance.pk and form.instance.shared),
@@ -228,6 +230,14 @@ class DashboardReportFlowMixin:
 
         kwargs['clean'] = clean_with_shared
         return kwargs
+
+    def shared_option_allowed(self, report):
+        """Shared is offered for a new report, or one only on this dashboard (any number of times, say with different
+        versions). Not for one on another dashboard too: it can't be on two dashboards and in neither's list of
+        reports alone, so it stays as it is."""
+        if not report.pk:
+            return True
+        return not DashboardReport.objects.filter(report_id=report.pk).exclude(dashboard_id=self.dashboard_id).exists()
 
     def add_to_dashboard(self):
         """Once the report is saved: on the dashboard it was made from, if it isn't already."""

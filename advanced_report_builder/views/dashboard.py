@@ -4,6 +4,7 @@ from ajax_helpers.mixins import AjaxHelpers
 from crispy_forms.layout import HTML, Div, Fieldset
 from django.conf import settings
 from django.core.exceptions import PermissionDenied
+from django.db.models import Q
 from django.forms import ChoiceField, IntegerField, ModelChoiceField
 from django.http import Http404
 from django.shortcuts import get_object_or_404
@@ -506,8 +507,12 @@ class DashboardAddReportModal(FormModal):
     modal_title = 'Add Report'
 
     def form_setup(self, form, *_args, **_kwargs):
+        # Shared reports, and this dashboard's own unshared ones (to put one on again, say with another version). An
+        # unshared report from another dashboard isn't offered: a report on two dashboards has to be shared.
+        dashboard_id = self.slug['pk']
+        reports = Report.objects.filter(Q(shared=True) | Q(dashboardreport__dashboard_id=dashboard_id)).distinct()
         grouped_choices = {}
-        for report in Report.objects.all():
+        for report in reports:
             group_name = report.get_output_type_name()
             grouped_choices.setdefault(group_name, []).append((report.pk, report.name))
 

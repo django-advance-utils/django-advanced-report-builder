@@ -77,7 +77,9 @@ MenuItem(menu_display='Add Report', no_hover=True, dropdown=add_report_menu_item
 
 A report made this way goes onto the dashboard, and saving it stays on the dashboard. Its modal (and the report's
 own editor, from **Edit the report** in a report's dashboard Edit) offers **Shared**: whether it is also in the list of reports (`Report.shared`). It is off
-for a new report, so a report made for a dashboard is only on that dashboard until it is shared. A report made
+for a new report, so a report made for a dashboard is only on that dashboard until it is shared. A report on more than
+one dashboard isn't offered it (it stays as it is), though it can be on the same dashboard more than once (with
+different versions, say). **Other…** offers shared reports and this dashboard's own unshared ones. A report made
 anywhere else is shared and isn't offered the option; reports made before it existed are shared. Your list of reports
 shows the shared ones with `table.filter = {'shared': True}`.
 
