@@ -61,8 +61,13 @@
     setTimeout(function () {
         var preview = $('#arb-report-preview');
         var form = preview.closest('form');
-        if (form.length && !form.parent().hasClass('arb-editor-split')) {
-            form.wrap('<div class="arb-editor-split"></div>');
+        if (form.length) {
+            // Out of the form, into a column beside it. The modal can redraw its form inside the column wrapper
+            // left from before (after a field's own editor closes, say): use that wrapper, and drop its old panel.
+            if (!form.parent().hasClass('arb-editor-split')) {
+                form.wrap('<div class="arb-editor-split"></div>');
+            }
+            form.parent().children('.arb-report-preview').not(preview).remove();
             form.after(preview);
         }
         var modal = django_modal.modal_div();
