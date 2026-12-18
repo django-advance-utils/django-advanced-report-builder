@@ -11,7 +11,7 @@ def test_dashboards_index_loads(authenticated_page):
     page = authenticated_page
     page.goto(DASHBOARDS_URL)
     page.wait_for_load_state('networkidle')
-    expect(page.locator('.dataTables_wrapper')).to_be_visible()
+    expect(page.locator('.dt-container')).to_be_visible()
 
 
 def test_dashboards_nav_link(authenticated_page):

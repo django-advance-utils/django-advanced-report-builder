@@ -102,7 +102,7 @@ def _set_query_value(page, modal, rule_index, value):
 
 def _get_table_row_count(page):
     """Get the number of data rows shown in the datatable."""
-    info = page.locator('.dataTables_info')
+    info = page.locator('.dt-info')
     if info.count() > 0:
         text = info.inner_text()
         # Parse "Showing 1 to 10 of 99 entries"

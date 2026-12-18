@@ -35,7 +35,7 @@ def test_targets_page_loads(authenticated_page):
     page = authenticated_page
     page.goto(f'{BASE_URL}/targets/')
     page.wait_for_load_state('networkidle')
-    expect(page.locator('.dataTables_wrapper')).to_be_visible()
+    expect(page.locator('.dt-container')).to_be_visible()
     expect(page.get_by_role('link', name='Add Target')).to_be_visible()
 
 
@@ -45,7 +45,7 @@ def test_reports_index_shows_datatable(authenticated_page):
     page.goto(BASE_URL)
     page.wait_for_load_state('networkidle')
 
-    expect(page.locator('.dataTables_wrapper')).to_be_visible()
+    expect(page.locator('.dt-container')).to_be_visible()
     # Should have column headers
     expect(page.locator('th', has_text='Name').first).to_be_visible()
     expect(page.locator('th', has_text='Instance Type').first).to_be_visible()

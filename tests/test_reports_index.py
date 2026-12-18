@@ -8,7 +8,7 @@ def test_reports_index_loads(authenticated_page):
     """The reports index page loads and shows the reports datatable."""
     page = authenticated_page
     page.goto(BASE_URL)
-    expect(page.locator('.dataTables_wrapper')).to_be_visible()
+    expect(page.locator('.dt-container')).to_be_visible()
 
 
 def test_reports_index_has_add_report_menu(authenticated_page):
