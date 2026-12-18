@@ -14,7 +14,8 @@
             <div class="col-xs-12" style="overflow: auto;">
 
                 <script>
-                    document.addEventListener('DOMContentLoaded', function () {
+                    (function () {
+                    function build() {
                         {% for lane in lanes %}
                         function get_event_lane{{ forloop.counter }}(events) {
                             {{ lane.datatable.render }}
@@ -68,7 +69,16 @@
                             }
                         });
                         calendar.render();
-                    });
+                    }
+                    // In a page still loading, once it has. In content added later (the editor's live preview, a
+                    // dashboard redrawing a report) DOMContentLoaded has long gone, so straight after this fragment is
+                    // in place: the calendar's element comes after this script.
+                    if (document.readyState === 'loading') {
+                        document.addEventListener('DOMContentLoaded', build);
+                    } else {
+                        setTimeout(build, 0);
+                    }
+                    })();
 
                 </script>
                 <div class="panel-body">
