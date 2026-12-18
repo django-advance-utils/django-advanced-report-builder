@@ -292,8 +292,8 @@ DASHBOARD_THEME_CLASSES = {
 }
 
 
-class SingleValueSize(models.IntegerChoices):
-    """How big a single value's number and title are on a dashboard. Custom takes a percentage of its own."""
+class FontSize(models.IntegerChoices):
+    """How big the text of the reports on a dashboard is. Custom takes a percentage of its own."""
 
     EXTRA_SMALL = 1, 'Extra small'
     SMALL = 2, 'Small'
@@ -304,23 +304,23 @@ class SingleValueSize(models.IntegerChoices):
 
     @classmethod
     def percentage(cls, value, custom=None):
-        """The size as a percentage of the theme's: the choice's own, or for Custom the percentage given."""
+        """The size as a percentage of the normal size: the choice's own, or for Custom the percentage given."""
         if value == cls.CUSTOM:
             return custom or 100
-        return SINGLE_VALUE_SIZE_PERCENTAGES.get(value, 100)
+        return FONT_SIZE_PERCENTAGES.get(value, 100)
 
 
-SINGLE_VALUE_SIZE_PERCENTAGES = {
-    SingleValueSize.EXTRA_SMALL.value: 60,
-    SingleValueSize.SMALL.value: 80,
-    SingleValueSize.STANDARD.value: 100,
-    SingleValueSize.LARGE.value: 125,
-    SingleValueSize.EXTRA_LARGE.value: 150,
+FONT_SIZE_PERCENTAGES = {
+    FontSize.EXTRA_SMALL.value: 60,
+    FontSize.SMALL.value: 80,
+    FontSize.STANDARD.value: 100,
+    FontSize.LARGE.value: 125,
+    FontSize.EXTRA_LARGE.value: 150,
 }
 
-# The range a Custom size can be, as a percentage.
-SINGLE_VALUE_SIZE_MIN = 25
-SINGLE_VALUE_SIZE_MAX = 300
+# The range a Custom font size can be, as a percentage.
+FONT_SIZE_MIN = 25
+FONT_SIZE_MAX = 300
 
 
 DEFAULT_DATE_FORMAT = {

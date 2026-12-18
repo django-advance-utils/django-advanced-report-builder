@@ -75,10 +75,13 @@ const percent = target > 0
             /* ---------- ACTUAL (primary) ---------- */
             const actualText = display_actual;
 
-            let actualFontSize = 52;
+            // The dashboard's font size for this report (--arb-font-scale, see dashboard.css); 1 off a dashboard.
+            const fontScale = parseFloat(getComputedStyle(chart.canvas).getPropertyValue('--arb-font-scale')) || 1;
+
+            let actualFontSize = 52 * fontScale;
             ctx.font = `bold ${actualFontSize}px Arial`;
 
-            while (ctx.measureText(actualText).width > maxWidth && actualFontSize > 28) {
+            while (ctx.measureText(actualText).width > maxWidth && actualFontSize > 28 * fontScale) {
                 actualFontSize -= 2;
                 ctx.font = `bold ${actualFontSize}px Arial`;
             }
@@ -88,10 +91,10 @@ const percent = target > 0
             /* ---------- TARGET (secondary) ---------- */
             const targetText = display_target;
 
-            let targetFontSize = 22;
+            let targetFontSize = 22 * fontScale;
             ctx.font = `${targetFontSize}px Arial`;
 
-            while (ctx.measureText(targetText).width > maxWidth && targetFontSize > 16) {
+            while (ctx.measureText(targetText).width > maxWidth && targetFontSize > 16 * fontScale) {
                 targetFontSize -= 1;
                 ctx.font = `${targetFontSize}px Arial`;
             }
@@ -127,7 +130,8 @@ const percent = target > 0
             ctx.stroke();
 
             ctx.fillStyle = '#2c2c2c';
-            ctx.font = 'bold 14px Arial';
+            const fontScale = parseFloat(getComputedStyle(chart.canvas).getPropertyValue('--arb-font-scale')) || 1;
+            ctx.font = `bold ${14 * fontScale}px Arial`;
             ctx.textAlign = 'center';
             ctx.textBaseline = 'middle';
             ctx.fillText(percent + '%', x, y);

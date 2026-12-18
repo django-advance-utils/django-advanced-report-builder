@@ -3,7 +3,7 @@ from django.conf import settings
 from django.contrib.contenttypes.models import ContentType
 from django.core.validators import MaxValueValidator, MinValueValidator
 from django.db import models
-from django.forms import ChoiceField, IntegerField
+from django.forms import ChoiceField
 from django.utils.dates import MONTHS
 from django.utils.safestring import mark_safe
 from django_datatables.columns import DatatableColumn, ManyToManyColumn
@@ -24,15 +24,15 @@ from advanced_report_builder.globals import (
     CALENDAR_VIEW_TYPE_LIST_WEEK,
     CALENDAR_VIEW_TYPE_MONTH,
     CALENDAR_VIEW_TYPE_YEAR,
+    FONT_SIZE_MAX,
+    FONT_SIZE_MIN,
     PREFIX_TYPE_AUTOMATIC,
     PREFIX_TYPE_CHOICES,
-    SINGLE_VALUE_SIZE_MAX,
-    SINGLE_VALUE_SIZE_MIN,
     DashboardTheme,
     DisplayOption,
     DisplaySizeOption,
+    FontSize,
     PeriodType,
-    SingleValueSize,
 )
 from advanced_report_builder.signals import model_report_save
 
@@ -481,47 +481,6 @@ class SingleValueReport(Report):
     def is_percentage(self):
         return self.SingleValueType.is_percentage(self.single_value_type)
 
-    def dashboard_fields(self, form, dashboard_report, layout):
-        """Its size on this dashboard: the dashboard's, one of the sizes, or a custom percentage."""
-        options = dashboard_report.options or {}
-        dashboard = dashboard_report.dashboard
-        dashboard_size = dashboard.get_single_value_size_type_display()
-        if dashboard.single_value_size_type == SingleValueSize.CUSTOM:
-            dashboard_size += f' {dashboard.single_value_size}%'
-        form.fields['single_value_size_type'] = ChoiceField(
-            required=False,
-            choices=[(0, f'Dashboard default ({dashboard_size})'), *SingleValueSize.choices],
-            initial=options.get('single_value_size_type', 0),
-            label='Value size',
-        )
-        form.fields['single_value_size'] = IntegerField(
-            required=False,
-            min_value=SINGLE_VALUE_SIZE_MIN,
-            max_value=SINGLE_VALUE_SIZE_MAX,
-            initial=options.get('single_value_size'),
-            label='Custom size (%)',
-            help_text='100 is Standard.',
-        )
-        form.add_trigger(
-            'single_value_size_type',
-            'onchange',
-            [{'selector': '#div_id_single_value_size', 'values': {SingleValueSize.CUSTOM: 'show'}, 'default': 'hide'}],
-        )
-        layout += ['single_value_size_type', 'single_value_size']
-
-    def save_extra_dashboard_fields(self, form, dashboard_report):
-        options = dashboard_report.options or {}
-        size_type = int(form.cleaned_data.get('single_value_size_type') or 0)
-        size = form.cleaned_data.get('single_value_size')
-        options.pop('single_value_size_type', None)
-        options.pop('single_value_size', None)
-        if size_type == SingleValueSize.CUSTOM and size:
-            options['single_value_size_type'] = size_type
-            options['single_value_size'] = size
-        elif size_type and size_type != SingleValueSize.CUSTOM:
-            options['single_value_size_type'] = size_type
-        dashboard_report.options = options
-
 
 class BarChartReport(Report):
     report_type_label = 'Bar Chart'
@@ -800,7 +759,8 @@ class MultiCellStyle(TimeStampedModel):
     def get_td_style(self):
         results = []
         if self.font_size:
-            results.append(f'font-size: {self.font_size}px;')
+            # Scaled by the dashboard's font size for the report (--arb-font-scale, see dashboard.css).
+            results.append(f'font-size: calc({self.font_size}px * var(--arb-font-scale, 1));')
         if self.font_colour:
             results.append(f'color: #{self.font_colour};')
         if self.background_colour:
@@ -1048,16 +1008,15 @@ class Dashboard(TimeStampedModel):
         default=DisplayOption.TWO_PER_ROW,
     )
     theme = models.PositiveSmallIntegerField(choices=DashboardTheme.choices, default=DashboardTheme.CLASSIC)
-    # How big single values' numbers and titles are. A report on the dashboard can have its own
-    # (DashboardReport.single_value_size()).
-    single_value_size_type = models.PositiveSmallIntegerField(
-        choices=SingleValueSize.choices, default=SingleValueSize.STANDARD, verbose_name='Single value size'
+    # How big the text of its reports is. A report on the dashboard can have its own (DashboardReport.font_size()).
+    font_size_type = models.PositiveSmallIntegerField(
+        choices=FontSize.choices, default=FontSize.STANDARD, verbose_name='Font size'
     )
-    # The percentage of the theme's size, when single_value_size_type is Custom.
-    single_value_size = models.PositiveSmallIntegerField(
+    # The percentage of the normal size, when font_size_type is Custom.
+    font_size = models.PositiveSmallIntegerField(
         default=100,
-        validators=[MinValueValidator(SINGLE_VALUE_SIZE_MIN), MaxValueValidator(SINGLE_VALUE_SIZE_MAX)],
-        verbose_name='Custom size (%)',
+        validators=[MinValueValidator(FONT_SIZE_MIN), MaxValueValidator(FONT_SIZE_MAX)],
+        verbose_name='Custom font size (%)',
         help_text='100 is Standard.',
     )
     # Where the dashboard comes in a list of them. Dashboards made before it existed all have 0, so they keep to
@@ -1073,8 +1032,8 @@ class Dashboard(TimeStampedModel):
     def theme_class(self):
         return DashboardTheme.css_class(self.theme)
 
-    def single_value_percentage(self):
-        return SingleValueSize.percentage(self.single_value_size_type, custom=self.single_value_size)
+    def font_size_percentage(self):
+        return FontSize.percentage(self.font_size_type, custom=self.font_size)
 
     def save(self, *args, **kwargs):
         if self._state.adding and not self.order:
@@ -1100,13 +1059,13 @@ class DashboardReport(TimeStampedModel):
     show_options = models.BooleanField(default=True)
     options = models.JSONField(null=True, blank=True)
 
-    def single_value_size(self):
-        """The size of a single value on this dashboard, as a percentage: its own if it has one, or the dashboard's."""
+    def font_size(self):
+        """The size of this report's text, as a percentage: its own if it has one, or the dashboard's."""
         options = self.options or {}
-        size_type = options.get('single_value_size_type')
+        size_type = options.get('font_size_type')
         if size_type:
-            return SingleValueSize.percentage(size_type, custom=options.get('single_value_size'))
-        return self.dashboard.single_value_percentage()
+            return FontSize.percentage(size_type, custom=options.get('font_size'))
+        return self.dashboard.font_size_percentage()
 
     def get_class(self, extra_class_name=None):
         if self.display_option != DisplayOption.NONE:

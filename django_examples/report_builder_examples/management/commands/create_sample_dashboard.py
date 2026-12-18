@@ -17,7 +17,7 @@ from advanced_report_builder.globals import (
     DashboardTheme,
     DisplayOption,
     DisplaySizeOption,
-    SingleValueSize,
+    FontSize,
 )
 from advanced_report_builder.models import (
     BarChartReport,
@@ -170,7 +170,7 @@ class Command(BaseCommand):
             name=DASHBOARD_NAME,
             display_option=DisplayOption.THREE_PER_ROW,
             theme=DashboardTheme.MODERN,
-            single_value_size_type=SingleValueSize.SMALL,
+            font_size_type=FontSize.SMALL,
         )
         for report in (signed, hot, value):
             DashboardReport.objects.create(dashboard=dashboard, report=report, top=True)

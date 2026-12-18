@@ -141,6 +141,10 @@
               {% endif %}
             }
         });
+        // Its share of the dashboard's font size (dashboard.js; not loaded off a dashboard).
+        if (window.arb_scale_chart_fonts) {
+            arb_scale_chart_fonts(bar{{ datatable.table_id }});
+        }
 
     })();
 </script>

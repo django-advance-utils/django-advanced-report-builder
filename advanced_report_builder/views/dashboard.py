@@ -4,10 +4,11 @@ from ajax_helpers.mixins import AjaxHelpers
 from crispy_forms.layout import Fieldset
 from django.conf import settings
 from django.core.exceptions import PermissionDenied
-from django.forms import ChoiceField, ModelChoiceField
+from django.forms import ChoiceField, IntegerField, ModelChoiceField
 from django.http import Http404
 from django.shortcuts import get_object_or_404
 from django.urls import reverse
+from django.utils.html import format_html
 from django.views.generic import TemplateView
 from django_datatables.columns import ColumnNameError
 from django_menus.menu import MenuMixin
@@ -22,7 +23,7 @@ from django_modals.widgets.select2 import Select2
 from django_modals.widgets.widgets import Toggle
 
 from advanced_report_builder.exceptions import ReportError
-from advanced_report_builder.globals import DisplayOption, SingleValueSize
+from advanced_report_builder.globals import FONT_SIZE_MAX, FONT_SIZE_MIN, DisplayOption, FontSize
 from advanced_report_builder.models import (
     Dashboard,
     DashboardReport,
@@ -147,6 +148,7 @@ class ViewDashboardBase(AjaxHelpers, MenuMixin, TemplateView):
                     report = self.call_error_view(
                         dashboard_report=dashboard_report, extra_class_name=extra_class_name, error_message=e.value
                     )
+                report['render'] = self.wrap_report(dashboard_report=dashboard_report, render=report['render'])
                 if dashboard_report.top:
                     top_reports.append(report)
                 else:
@@ -163,6 +165,18 @@ class ViewDashboardBase(AjaxHelpers, MenuMixin, TemplateView):
         # For the element around the dashboard's reports: dashboard/css/dashboard.css styles them by it.
         context['dashboard_theme_class'] = self.dashboard.theme_class()
         return context
+
+    @staticmethod
+    def wrap_report(dashboard_report, render):
+        """Put a report's render in an element that carries its font size (DashboardReport.font_size()), as
+        --arb-font-scale: dashboard/css/dashboard.css sizes its text by it, and so does the dashboard's chart code."""
+        size = dashboard_report.font_size()
+        return format_html(
+            '<div class="arb-report{}" style="--arb-font-scale: {};">{}</div>',
+            '' if size == 100 else ' arb-font-scaled',
+            f'{size / 100:g}',
+            render,
+        )
 
     def call_error_view(self, dashboard_report, extra_class_name, error_message):
         view_types_class = self.get_view_types_class()
@@ -237,19 +251,23 @@ class ViewDashboardBase(AjaxHelpers, MenuMixin, TemplateView):
         return self.command_response()
 
 
+def add_font_size_trigger(form):
+    """Show the Custom font size (%) field only when the font size is Custom."""
+    form.add_trigger(
+        'font_size_type',
+        'onchange',
+        [{'selector': '#div_id_font_size', 'values': {FontSize.CUSTOM: 'show'}, 'default': 'hide'}],
+    )
+
+
 class DashboardModal(ModelFormModal):
     model = Dashboard
-    form_fields = ['name', 'display_option', 'theme', 'single_value_size_type', 'single_value_size']
+    form_fields = ['name', 'display_option', 'theme', 'font_size_type', 'font_size']
     process = PROCESS_EDIT_DELETE
     permission_delete = PERMISSION_OFF
 
     def form_setup(self, form, *_args, **_kwargs):
-        # The percentage is only for a Custom size.
-        form.add_trigger(
-            'single_value_size_type',
-            'onchange',
-            [{'selector': '#div_id_single_value_size', 'values': {SingleValueSize.CUSTOM: 'show'}, 'default': 'hide'}],
-        )
+        add_font_size_trigger(form)
         return self.form_fields
 
     def post_save(self, created, form):
@@ -310,6 +328,7 @@ class DashboardReportModal(ModelFormModal):
         form.fields[
             'name_override'
         ].help_text = f'Original report name "{self.object.report.name}". Leave blank to keep this name.'
+        self.add_font_size_fields(form=form, layout=layout)
         report_obj = getattr(self.object.report, self.object.report.instance_type)
         report_obj.dashboard_fields(form=form, dashboard_report=self.object, layout=layout)
         if report_obj.show_dashboard_query():
@@ -341,11 +360,51 @@ class DashboardReportModal(ModelFormModal):
                 layout.append(Fieldset('Options', *options))
         return layout
 
+    def add_font_size_fields(self, form, layout):
+        """The report's font size on this dashboard: the dashboard's, one of the sizes, or a custom percentage."""
+        options = self.object.options or {}
+        dashboard = self.object.dashboard
+        dashboard_size = dashboard.get_font_size_type_display()
+        if dashboard.font_size_type == FontSize.CUSTOM:
+            dashboard_size += f' {dashboard.font_size}%'
+        form.fields['font_size_type'] = ChoiceField(
+            required=False,
+            choices=[(0, f'Dashboard default ({dashboard_size})'), *FontSize.choices],
+            initial=options.get('font_size_type', 0),
+            label='Font size',
+        )
+        form.fields['font_size'] = IntegerField(
+            required=False,
+            min_value=FONT_SIZE_MIN,
+            max_value=FONT_SIZE_MAX,
+            initial=options.get('font_size'),
+            label='Custom font size (%)',
+            help_text='100 is Standard.',
+        )
+        add_font_size_trigger(form)
+        layout += ['font_size_type', 'font_size']
+
+    @staticmethod
+    def save_font_size(form, instance):
+        options = instance.options or {}
+        size_type = int(form.cleaned_data.get('font_size_type') or 0)
+        size = form.cleaned_data.get('font_size')
+        options.pop('font_size_type', None)
+        options.pop('font_size', None)
+        if size_type == FontSize.CUSTOM and size:
+            options['font_size_type'] = size_type
+            options['font_size'] = size
+        elif size_type and size_type != FontSize.CUSTOM:
+            options['font_size_type'] = size_type
+        instance.options = options
+
     def form_valid(self, form):
         instance = form.save(commit=False)
         instance._current_user = self.request.user
         report_obj = getattr(self.object.report, self.object.report.instance_type)
         report_obj.save_extra_dashboard_fields(form=form, dashboard_report=instance)
+        # After the report's own, which may replace the options outright (a calendar's does).
+        self.save_font_size(form=form, instance=instance)
         report_options = self.get_report_options()
         if report_options:
             options = instance.options if instance.options else {}
