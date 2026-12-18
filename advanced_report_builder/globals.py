@@ -274,6 +274,24 @@ class DisplaySizeOption(models.IntegerChoices):
     LARGE = 2, 'Large'
 
 
+class DashboardTheme(models.IntegerChoices):
+    """How a dashboard and the reports on it look. Classic is the look dashboards have always had."""
+
+    CLASSIC = 1, 'Classic'
+    MODERN = 2, 'Modern'
+
+    @classmethod
+    def css_class(cls, value):
+        return DASHBOARD_THEME_CLASSES.get(value, '')
+
+
+# Put on the element around a dashboard's reports: dashboard/css/dashboard.css styles everything inside it.
+DASHBOARD_THEME_CLASSES = {
+    DashboardTheme.CLASSIC.value: 'arb-theme-classic',
+    DashboardTheme.MODERN.value: 'arb-theme-modern',
+}
+
+
 DEFAULT_DATE_FORMAT = {
     ANNOTATION_VALUE_YEAR: DATE_FORMAT_TYPE_YYYY,
     ANNOTATION_VALUE_QUARTER: DATE_FORMAT_TYPE_WORDS_MM_YY,

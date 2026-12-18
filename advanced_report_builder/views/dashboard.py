@@ -160,6 +160,8 @@ class ViewDashboardBase(AjaxHelpers, MenuMixin, TemplateView):
 
         context['reports'] = reports
         context['enable_edit'] = self.enable_edit
+        # For the element around the dashboard's reports: dashboard/css/dashboard.css styles them by it.
+        context['dashboard_theme_class'] = self.dashboard.theme_class()
         return context
 
     def call_error_view(self, dashboard_report, extra_class_name, error_message):
@@ -237,7 +239,7 @@ class ViewDashboardBase(AjaxHelpers, MenuMixin, TemplateView):
 
 class DashboardModal(ModelFormModal):
     model = Dashboard
-    form_fields = ['name', 'display_option']
+    form_fields = ['name', 'display_option', 'theme']
     process = PROCESS_EDIT_DELETE
     permission_delete = PERMISSION_OFF
 

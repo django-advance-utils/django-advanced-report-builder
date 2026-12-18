@@ -1,0 +1,194 @@
+/*
+ * Dashboard themes (Dashboard.theme). The dashboard page puts the theme's class on the element around its
+ * reports: arb-theme-classic or arb-theme-modern. Classic has no rules: it is the look dashboards have always had.
+ *
+ * Modern: white rounded cards on a soft grey page, bold titles with no grey header bar, single values as a large
+ * coloured number on white (the report's tile colour colours the number), and thin rounded target bars.
+ */
+
+.arb-theme-modern {
+    --arb-page: #efeef4;
+    --arb-card: #ffffff;
+    --arb-border: #e3e1ea;
+    --arb-ink: #26222b;
+    --arb-muted: #5d5866;
+    --arb-accent: #62235f;
+    --arb-track: #ece6ee;
+    --arb-radius: 14px;
+
+    background-color: var(--arb-page);
+    color: var(--arb-ink);
+    font-family: "Source Sans 3", "Source Sans Pro", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto,
+        "Helvetica Neue", Arial, sans-serif;
+    padding: 24px 12px;
+    border-radius: var(--arb-radius);
+    /* Its reports float: hold them inside it. */
+    display: flow-root;
+}
+
+/* The page behind a Modern dashboard is the same grey, not a white frame around a grey box. */
+body:has(.arb-theme-modern) {
+    background-color: #efeef4;
+}
+
+.arb-theme-modern .dashboard_item {
+    margin-bottom: 24px;
+}
+
+/* The tiles along the top are all as tall as the tallest of them, and sit close above the reports below. */
+.arb-theme-modern #top_reports .dashboard_item > div,
+.arb-theme-modern #top_reports .dashboard_item > div > div,
+.arb-theme-modern #top_reports .dashboard-tile {
+    height: 100%;
+}
+
+.arb-theme-modern .float-left:has(> .row > #top_reports) {
+    padding-bottom: 0 !important;
+}
+
+/* The tiles sit one container deeper than the reports below: line their edges up with them. */
+.arb-theme-modern #top_reports {
+    padding-left: 30px;
+    padding-right: 30px;
+}
+
+/* ---- Cards ---- */
+
+.arb-theme-modern .card.report-card {
+    background-color: var(--arb-card);
+    border: 1px solid var(--arb-border);
+    border-radius: var(--arb-radius);
+    box-shadow: 0 1px 2px rgba(38, 34, 43, 0.04);
+    overflow: hidden;
+    height: 100%;
+}
+
+.arb-theme-modern .card.report-card > .card-header {
+    background-color: transparent;
+    border-bottom: 0;
+    padding: 20px 24px 4px;
+}
+
+.arb-theme-modern .card.report-card > .card-header h5 {
+    font-size: 1.3rem;
+    font-weight: 700;
+    color: var(--arb-ink);
+    margin-bottom: 0;
+}
+
+.arb-theme-modern .dashboard-tile {
+    border-radius: var(--arb-radius);
+    margin-bottom: 0;
+}
+
+.arb-theme-modern .card.report-card > .dashboard-tile {
+    padding: 12px 24px 20px;
+    border-radius: 0;
+}
+
+/* ---- Single values: a big number in the tile's colour, its title beside it, its target bar underneath ---- */
+
+.arb-theme-modern .dashboard-tile.detail[style] {
+    background-color: var(--arb-card) !important;
+    color: var(--arb-ink) !important;
+}
+
+/* A tile standing on its own (a top report) is a card itself. */
+.arb-theme-modern .dashboard_item > div > div > .dashboard-tile.detail,
+.arb-theme-modern #top_reports .dashboard-tile.detail {
+    border: 1px solid var(--arb-border);
+    box-shadow: 0 1px 2px rgba(38, 34, 43, 0.04);
+    padding: 28px 28px 24px;
+    min-height: 100%;
+}
+
+.arb-theme-modern .dashboard-tile.detail[style] .content {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    column-gap: 14px;
+}
+
+/* Let the number, the title and the target bar be laid out together. */
+.arb-theme-modern .dashboard-tile.detail[style] .content > div {
+    display: contents;
+}
+
+.arb-theme-modern .dashboard-tile.detail[style] h1 {
+    order: 1;
+    font-size: 3rem;
+    font-weight: 700;
+    line-height: 1;
+    margin: 0;
+    color: var(--arb-tile-colour, var(--arb-accent));
+}
+
+.arb-theme-modern .dashboard-tile.detail[style] .content > p {
+    order: 2;
+    flex: 1 1 auto;
+    font-size: 1.35rem;
+    font-weight: 700;
+    margin: 0;
+}
+
+.arb-theme-modern .dashboard-tile.detail[style] .content > div > .d-flex {
+    order: 3;
+    width: 100%;
+    margin-top: 22px;
+    flex-direction: column-reverse;
+    align-items: stretch !important;
+    gap: 10px !important;
+}
+
+.arb-theme-modern .dashboard-tile.detail[style] .content > div > .d-flex > div:first-child {
+    min-width: 0 !important;
+    text-align: left !important;
+    font-weight: 400 !important;
+    color: var(--arb-muted);
+    font-size: 1.05rem;
+}
+
+.arb-theme-modern .single_value_link,
+.arb-theme-modern .single_value_link:hover {
+    color: inherit;
+}
+
+.arb-theme-modern .single_value_separator {
+    color: var(--arb-border);
+    font-weight: 400;
+}
+
+/* ---- Progress and target bars: thin and rounded ---- */
+
+.arb-theme-modern .progress {
+    height: 14px !important;
+    border-radius: 999px;
+    background-color: var(--arb-track);
+}
+
+.arb-theme-modern .progress-bar {
+    border-radius: 999px;
+}
+
+/* ---- Tables ---- */
+
+.arb-theme-modern table.dataTable thead th {
+    background-color: transparent;
+    border-bottom: 1px solid var(--arb-border);
+    color: var(--arb-muted);
+    font-weight: 600;
+}
+
+.arb-theme-modern table.dataTable td {
+    border-top-color: var(--arb-border);
+}
+
+.arb-theme-modern table.dataTable.table-striped tbody tr:nth-of-type(odd) {
+    background-color: #f8f7fa;
+}
+
+/* ---- Buttons in a card's header: quiet until pointed at ---- */
+
+.arb-theme-modern .card.report-card > .card-header .btn {
+    border-radius: 8px;
+}

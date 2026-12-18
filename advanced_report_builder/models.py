@@ -25,6 +25,7 @@ from advanced_report_builder.globals import (
     CALENDAR_VIEW_TYPE_YEAR,
     PREFIX_TYPE_AUTOMATIC,
     PREFIX_TYPE_CHOICES,
+    DashboardTheme,
     DisplayOption,
     DisplaySizeOption,
     PeriodType,
@@ -1001,6 +1002,7 @@ class Dashboard(TimeStampedModel):
         choices=[(e.value, e.label) for e in DisplayOption if e != DisplayOption.NONE],
         default=DisplayOption.TWO_PER_ROW,
     )
+    theme = models.PositiveSmallIntegerField(choices=DashboardTheme.choices, default=DashboardTheme.CLASSIC)
     # Where the dashboard comes in a list of them. Dashboards made before it existed all have 0, so they keep to
     # their names until someone orders them; a new one goes last.
     order = models.PositiveSmallIntegerField(default=0)
@@ -1010,6 +1012,9 @@ class Dashboard(TimeStampedModel):
 
     def __str__(self):
         return self.name
+
+    def theme_class(self):
+        return DashboardTheme.css_class(self.theme)
 
     def save(self, *args, **kwargs):
         if self._state.adding and not self.order:
