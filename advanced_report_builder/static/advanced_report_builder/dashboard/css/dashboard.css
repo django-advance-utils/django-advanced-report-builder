@@ -393,7 +393,9 @@ body:has(.arb-theme-modern) {
 
 .arb-grid .grid-stack-item-content > .arb-report,
 .arb-grid .grid-stack-item-content > .arb-report > .card,
-.arb-grid .grid-stack-item-content > .arb-report > .dashboard-tile {
+.arb-grid .grid-stack-item-content > .arb-report > .dashboard-tile,
+.arb-grid .grid-stack-item-content > .arb-report > div:has(> .dashboard-tile),
+.arb-grid .grid-stack-item-content > .arb-report > div > .dashboard-tile:only-child {
     height: 100%;
     margin-bottom: 0;
 }
