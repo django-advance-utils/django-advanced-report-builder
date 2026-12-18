@@ -553,10 +553,20 @@ class BarChartReport(Report):
         VERTICAL = 1, 'Vertical'
         HORIZONTAL = 2, 'Horizontal'
 
+    class AxisType(models.IntegerChoices):
+        DATE = 1, 'Dates'  # a bar for each day, week, month... of date_field
+        FIELD = 2, 'A field'  # a bar for each value of category_field: each stage, each temperature...
+
     DATE_FIELD_SINGLE = 1
     DATE_FIELD_RANGE = 2
 
     DATE_FIELD_CHOICES = ((DATE_FIELD_SINGLE, 'Single'), (DATE_FIELD_RANGE, 'Range'))
+
+    axis_type = models.PositiveSmallIntegerField(
+        choices=AxisType.choices, default=AxisType.DATE, verbose_name='Bars for'
+    )
+    # With axis_type FIELD: the field whose values the bars are (one with choices, a foreign key, a yes/no...).
+    category_field = models.CharField(max_length=200, blank=True, null=True, verbose_name='Field')
 
     axis_scale = models.PositiveSmallIntegerField(choices=ANNOTATION_VALUE_CHOICES)
 
@@ -588,6 +598,9 @@ class BarChartReport(Report):
 
     def is_orientation_vertical(self):
         return self.bar_chart_orientation == self.BarChartOrientation.VERTICAL
+
+    def is_by_field(self):
+        return self.axis_type == self.AxisType.FIELD
 
     def get_chart_scale(self):
         return ANNOTATION_CHART_SCALE[self.axis_scale]

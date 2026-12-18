@@ -9,10 +9,11 @@ from crispy_forms.layout import Div
 from date_offset.monthdelta import MonthDelta
 from django.conf import settings
 from django.core.exceptions import FieldDoesNotExist
-from django.db.models import Q
+from django.db.models import F, Q
 from django.forms import BooleanField, CharField, ChoiceField
 from django.shortcuts import get_object_or_404
 from django.urls import reverse
+from django_datatables.columns import LambdaColumn
 from django_datatables.datatables import DatatableTable
 from django_menus.menu import MenuItem
 from django_modals.fields import FieldEx
@@ -133,6 +134,8 @@ class BarChartView(ChartBaseView):
         ]
 
     def get_date_field(self, index, fields, base_model, table):
+        if self.chart_report.is_by_field():
+            return self.get_category_field(fields=fields, base_model=base_model)
         if self.chart_report.date_field_type == BarChartReport.DATE_FIELD_SINGLE:
             return super().get_date_field(index=index, fields=fields, base_model=base_model, table=table)
 
@@ -191,6 +194,49 @@ class BarChartView(ChartBaseView):
         fields.append(field)
         return start_field_name
 
+    def get_category_field(self, fields, base_model):
+        """Bars for a field: the field's value is the first column, which the chart labels its bars with, so the
+        records are grouped by it. Each value is shown as its choice's label, its related record or Yes/No."""
+        name = self.chart_report.category_field
+        try:
+            field = base_model._meta.get_field(name or '')
+        except FieldDoesNotExist:
+            raise ReportError(
+                f'The field the bars are for ({name}) is not on {base_model._meta.verbose_name}'
+            ) from None
+        if field.choices:
+            labels = dict(field.flatchoices)
+
+            def label(value):
+                return str(labels.get(value, value))
+        elif field.is_relation:
+            related = {obj.pk: str(obj) for obj in field.related_model._default_manager.all()}
+
+            def label(value):
+                return related.get(value, '')
+        elif field.get_internal_type() == 'BooleanField':
+
+            def label(value):
+                return {True: 'Yes', False: 'No'}.get(value, '')
+        else:
+
+            def label(value):
+                return '' if value is None else str(value)
+
+        # An annotation, as the date's column is: the table groups the records by its annotated columns.
+        column_name = f'category_{field.attname}'
+        fields.append(
+            LambdaColumn(
+                column_name=column_name,
+                field=column_name,
+                model_path='',
+                annotations_value={column_name: F(field.attname)},
+                title=str(field.verbose_name).capitalize(),
+                lambda_function=label,
+            )
+        )
+        return column_name
+
 
 class BarChartModal(ReportPreviewMixin, DashboardReportFlowMixin, MultiQueryModalMixin, QueryBuilderModalBase):
     template_name = 'advanced_report_builder/charts/modal.html'
@@ -216,6 +262,8 @@ class BarChartModal(ReportPreviewMixin, DashboardReportFlowMixin, MultiQueryModa
         'report_tags',
         ('bar_chart_orientation', {'label': 'Orientation'}),
         'axis_value_type',
+        'axis_type',
+        'category_field',
         'axis_scale',
         'date_field_type',
         'date_field',
@@ -290,6 +338,8 @@ class BarChartModal(ReportPreviewMixin, DashboardReportFlowMixin, MultiQueryModa
             ],
         )
 
+        self.setup_category_field(form=form, report_type=report_type)
+
         form.add_trigger(
             'date_field_type',
             'onchange',
@@ -315,6 +365,8 @@ class BarChartModal(ReportPreviewMixin, DashboardReportFlowMixin, MultiQueryModa
             'report_type',
             'report_tags',
             'bar_chart_orientation',
+            'axis_type',
+            'category_field',
             'axis_scale',
             'axis_value_type',
             'date_field_type',
@@ -382,7 +434,52 @@ class BarChartModal(ReportPreviewMixin, DashboardReportFlowMixin, MultiQueryModa
     def ajax_get_breakdown_fields(self, **kwargs):
         return self._get_ajax_fields(report_type=kwargs['report_type'], prefix='breakdown_')
 
+    def setup_category_field(self, form, report_type):
+        """Bars for a field: which one (a field of the report type's model with choices, a foreign key or a yes/no).
+        With it, the date's settings are hidden and not needed."""
+        model = report_type.content_type.model_class() if report_type else None
+        fields = [f for f in model._meta.get_fields() if f.concrete and not f.many_to_many] if model else []
+        choices = [
+            (f.name, str(f.verbose_name).capitalize())
+            for f in fields
+            if f.choices or f.many_to_one or f.get_internal_type() == 'BooleanField'
+        ]
+        form.fields['category_field'] = ChoiceField(required=False, choices=[('', '-'), *choices], label='Field')
+        for name in ('date_field', 'axis_scale'):
+            form.fields[name].required = False
+        by_field = {BarChartReport.AxisType.FIELD: 'hide'}
+        form.add_trigger(
+            'axis_type',
+            'onchange',
+            [
+                {
+                    'selector': '#div_id_category_field',
+                    'values': {BarChartReport.AxisType.FIELD: 'show'},
+                    'default': 'hide',
+                },
+                *[
+                    {'selector': f'#div_id_{name}', 'values': by_field, 'default': 'show'}
+                    for name in ('axis_scale', 'date_field_type', 'date_field', 'show_blank_dates', 'show_breakdown')
+                ],
+            ],
+        )
+
     def clean(self, form, cleaned_data):
+        if int(cleaned_data.get('axis_type') or BarChartReport.AxisType.DATE) == BarChartReport.AxisType.FIELD:
+            if not cleaned_data.get('category_field'):
+                form.add_error('category_field', 'Please choose the field the bars are for')
+            # A field's bars have no dates: the date's settings stay as they were, or a harmless default.
+            cleaned_data['axis_scale'] = (
+                cleaned_data.get('axis_scale') or form.instance.axis_scale or ANNOTATION_VALUE_MONTH
+            )
+            cleaned_data['date_field'] = cleaned_data.get('date_field') or form.instance.date_field or ''
+            cleaned_data['show_blank_dates'] = False
+            cleaned_data['show_breakdown'] = False
+            return
+        if not cleaned_data.get('date_field'):
+            form.add_error('date_field', 'Please select a date')
+        if not cleaned_data.get('axis_scale'):
+            form.add_error('axis_scale', 'Please select a scale')
         end_date_field = cleaned_data['end_date_field']
         if cleaned_data['date_field_type'] == BarChartReport.DATE_FIELD_RANGE and (
             end_date_field is None or end_date_field == ''
