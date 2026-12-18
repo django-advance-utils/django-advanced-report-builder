@@ -22,7 +22,7 @@ from django_modals.widgets.select2 import Select2
 from django_modals.widgets.widgets import Toggle
 
 from advanced_report_builder.exceptions import ReportError
-from advanced_report_builder.globals import DisplayOption
+from advanced_report_builder.globals import DisplayOption, SingleValueSize
 from advanced_report_builder.models import (
     Dashboard,
     DashboardReport,
@@ -239,9 +239,18 @@ class ViewDashboardBase(AjaxHelpers, MenuMixin, TemplateView):
 
 class DashboardModal(ModelFormModal):
     model = Dashboard
-    form_fields = ['name', 'display_option', 'theme', 'single_value_size']
+    form_fields = ['name', 'display_option', 'theme', 'single_value_size_type', 'single_value_size']
     process = PROCESS_EDIT_DELETE
     permission_delete = PERMISSION_OFF
+
+    def form_setup(self, form, *_args, **_kwargs):
+        # The percentage is only for a Custom size.
+        form.add_trigger(
+            'single_value_size_type',
+            'onchange',
+            [{'selector': '#div_id_single_value_size', 'values': {SingleValueSize.CUSTOM: 'show'}, 'default': 'hide'}],
+        )
+        return self.form_fields
 
     def post_save(self, created, form):
         if created:

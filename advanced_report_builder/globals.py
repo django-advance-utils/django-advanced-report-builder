@@ -292,6 +292,37 @@ DASHBOARD_THEME_CLASSES = {
 }
 
 
+class SingleValueSize(models.IntegerChoices):
+    """How big a single value's number and title are on a dashboard. Custom takes a percentage of its own."""
+
+    EXTRA_SMALL = 1, 'Extra small'
+    SMALL = 2, 'Small'
+    STANDARD = 3, 'Standard'
+    LARGE = 4, 'Large'
+    EXTRA_LARGE = 5, 'Extra large'
+    CUSTOM = 6, 'Custom'
+
+    @classmethod
+    def percentage(cls, value, custom=None):
+        """The size as a percentage of the theme's: the choice's own, or for Custom the percentage given."""
+        if value == cls.CUSTOM:
+            return custom or 100
+        return SINGLE_VALUE_SIZE_PERCENTAGES.get(value, 100)
+
+
+SINGLE_VALUE_SIZE_PERCENTAGES = {
+    SingleValueSize.EXTRA_SMALL.value: 60,
+    SingleValueSize.SMALL.value: 80,
+    SingleValueSize.STANDARD.value: 100,
+    SingleValueSize.LARGE.value: 125,
+    SingleValueSize.EXTRA_LARGE.value: 150,
+}
+
+# The range a Custom size can be, as a percentage.
+SINGLE_VALUE_SIZE_MIN = 25
+SINGLE_VALUE_SIZE_MAX = 300
+
+
 DEFAULT_DATE_FORMAT = {
     ANNOTATION_VALUE_YEAR: DATE_FORMAT_TYPE_YYYY,
     ANNOTATION_VALUE_QUARTER: DATE_FORMAT_TYPE_WORDS_MM_YY,

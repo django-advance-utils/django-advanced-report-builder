@@ -26,16 +26,15 @@ from advanced_report_builder.globals import (
     CALENDAR_VIEW_TYPE_YEAR,
     PREFIX_TYPE_AUTOMATIC,
     PREFIX_TYPE_CHOICES,
+    SINGLE_VALUE_SIZE_MAX,
+    SINGLE_VALUE_SIZE_MIN,
     DashboardTheme,
     DisplayOption,
     DisplaySizeOption,
     PeriodType,
+    SingleValueSize,
 )
 from advanced_report_builder.signals import model_report_save
-
-# The range a single value's size can be set to, as a percentage of the theme's size.
-SINGLE_VALUE_SIZE_MIN = 25
-SINGLE_VALUE_SIZE_MAX = 300
 
 
 class Target(TimeStampedModel):
@@ -483,24 +482,44 @@ class SingleValueReport(Report):
         return self.SingleValueType.is_percentage(self.single_value_type)
 
     def dashboard_fields(self, form, dashboard_report, layout):
-        size = dashboard_report.options.get('single_value_size') if dashboard_report.options else None
+        """Its size on this dashboard: the dashboard's, one of the sizes, or a custom percentage."""
+        options = dashboard_report.options or {}
+        dashboard = dashboard_report.dashboard
+        dashboard_size = dashboard.get_single_value_size_type_display()
+        if dashboard.single_value_size_type == SingleValueSize.CUSTOM:
+            dashboard_size += f' {dashboard.single_value_size}%'
+        form.fields['single_value_size_type'] = ChoiceField(
+            required=False,
+            choices=[(0, f'Dashboard default ({dashboard_size})'), *SingleValueSize.choices],
+            initial=options.get('single_value_size_type', 0),
+            label='Value size',
+        )
         form.fields['single_value_size'] = IntegerField(
             required=False,
             min_value=SINGLE_VALUE_SIZE_MIN,
             max_value=SINGLE_VALUE_SIZE_MAX,
-            initial=size,
-            label='Value size (%)',
-            help_text=f"Leave blank to use the dashboard's ({dashboard_report.dashboard.single_value_size}%).",
+            initial=options.get('single_value_size'),
+            label='Custom size (%)',
+            help_text='100 is Standard.',
         )
-        layout.append('single_value_size')
+        form.add_trigger(
+            'single_value_size_type',
+            'onchange',
+            [{'selector': '#div_id_single_value_size', 'values': {SingleValueSize.CUSTOM: 'show'}, 'default': 'hide'}],
+        )
+        layout += ['single_value_size_type', 'single_value_size']
 
     def save_extra_dashboard_fields(self, form, dashboard_report):
         options = dashboard_report.options or {}
+        size_type = int(form.cleaned_data.get('single_value_size_type') or 0)
         size = form.cleaned_data.get('single_value_size')
-        if size:
+        options.pop('single_value_size_type', None)
+        options.pop('single_value_size', None)
+        if size_type == SingleValueSize.CUSTOM and size:
+            options['single_value_size_type'] = size_type
             options['single_value_size'] = size
-        else:
-            options.pop('single_value_size', None)
+        elif size_type and size_type != SingleValueSize.CUSTOM:
+            options['single_value_size_type'] = size_type
         dashboard_report.options = options
 
 
@@ -1029,13 +1048,17 @@ class Dashboard(TimeStampedModel):
         default=DisplayOption.TWO_PER_ROW,
     )
     theme = models.PositiveSmallIntegerField(choices=DashboardTheme.choices, default=DashboardTheme.CLASSIC)
-    # How big a single value's number and title are, as a percentage of the theme's size. A report on the dashboard
-    # can have its own (DashboardReport.single_value_size()).
+    # How big single values' numbers and titles are. A report on the dashboard can have its own
+    # (DashboardReport.single_value_size()).
+    single_value_size_type = models.PositiveSmallIntegerField(
+        choices=SingleValueSize.choices, default=SingleValueSize.STANDARD, verbose_name='Single value size'
+    )
+    # The percentage of the theme's size, when single_value_size_type is Custom.
     single_value_size = models.PositiveSmallIntegerField(
         default=100,
         validators=[MinValueValidator(SINGLE_VALUE_SIZE_MIN), MaxValueValidator(SINGLE_VALUE_SIZE_MAX)],
-        verbose_name='Single value size (%)',
-        help_text="The size of single values' numbers and titles. 100 is the normal size.",
+        verbose_name='Custom size (%)',
+        help_text='100 is Standard.',
     )
     # Where the dashboard comes in a list of them. Dashboards made before it existed all have 0, so they keep to
     # their names until someone orders them; a new one goes last.
@@ -1049,6 +1072,9 @@ class Dashboard(TimeStampedModel):
 
     def theme_class(self):
         return DashboardTheme.css_class(self.theme)
+
+    def single_value_percentage(self):
+        return SingleValueSize.percentage(self.single_value_size_type, custom=self.single_value_size)
 
     def save(self, *args, **kwargs):
         if self._state.adding and not self.order:
@@ -1076,8 +1102,11 @@ class DashboardReport(TimeStampedModel):
 
     def single_value_size(self):
         """The size of a single value on this dashboard, as a percentage: its own if it has one, or the dashboard's."""
-        size = self.options.get('single_value_size') if self.options else None
-        return size or self.dashboard.single_value_size
+        options = self.options or {}
+        size_type = options.get('single_value_size_type')
+        if size_type:
+            return SingleValueSize.percentage(size_type, custom=options.get('single_value_size'))
+        return self.dashboard.single_value_percentage()
 
     def get_class(self, extra_class_name=None):
         if self.display_option != DisplayOption.NONE:
