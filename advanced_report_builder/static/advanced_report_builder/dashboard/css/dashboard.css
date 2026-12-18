@@ -129,9 +129,19 @@ body:has(.arb-theme-modern) {
     column-gap: 14px;
 }
 
-/* Let the number, the title and the target bar be laid out together. */
-.arb-theme-modern .dashboard-tile.detail[style] .arb-tile-body > div {
+/* Let the number, the title and the target bar be laid out together: the number's own wrapper (middle.html's, the
+   one div without a class) gives up its box. The styles' extras keep theirs. */
+.arb-theme-modern .dashboard-tile.detail[style] .arb-tile-body > div:not([class]) {
     display: contents;
+}
+
+/* The number fits the tile's width, however many tiles there are to a row (not with a badge: that's a fixed size). */
+.arb-theme-modern .dashboard-tile.detail:not(.arb-style-icon_badge)[style] .arb-tile-body {
+    container-type: inline-size;
+}
+
+.arb-theme-modern .dashboard-tile.detail:not(.arb-style-icon_badge)[style] .arb-tile-body h1 {
+    font-size: min(calc(3rem * var(--arb-font-scale, 1)), 17cqi);
 }
 
 .arb-theme-modern .dashboard-tile.detail[style] h1 {
@@ -276,4 +286,73 @@ body:has(.arb-theme-modern) {
 .dashboard-tile.arb-tile-pale .arb-tile-icon {
     background-color: color-mix(in srgb, var(--arb-tile-colour) 16%, #fff);
     color: var(--arb-tile-colour);
+}
+
+/* ---- The single value styles' extras on a dashboard (the rest is in single_values/report.html) ---- */
+
+/* Pale: the bar in the tile's colour on a deeper wash of it, segments in shades of it, the badge in it. */
+.dashboard-tile.arb-tile-pale .arb-tile-bar {
+    background-color: color-mix(in srgb, var(--arb-tile-colour) 16%, #fff);
+}
+
+.dashboard-tile.arb-tile-pale .arb-tile-bar-fill {
+    background-color: var(--arb-tile-colour);
+}
+
+.dashboard-tile.arb-tile-pale .arb-tile-segments {
+    background-color: transparent;
+}
+
+.dashboard-tile.arb-tile-pale .arb-tile-segments > div {
+    background-color: color-mix(in srgb, var(--arb-tile-colour) var(--arb-seg, 100%), #fff);
+}
+
+.dashboard-tile.arb-tile-pale.arb-style-icon_badge .arb-tile-content:has(> .arb-tile-icon) .arb-tile-body h1 {
+    background-color: var(--arb-tile-colour);
+    border-color: #fff;
+    color: #fff !important;
+}
+
+.arb-theme-modern .dashboard-tile.arb-tile-pale .arb-tile-caption,
+.arb-theme-modern .dashboard-tile.arb-tile-pale .arb-tile-description {
+    color: var(--arb-muted);
+    opacity: 1;
+}
+
+/* Modern lays the number and title out in a row: the extras go underneath, the full width, in this order. */
+.arb-theme-modern .dashboard-tile.detail[style] .arb-tile-body > .arb-tile-value {
+    order: 1;
+    font-size: calc(3rem * var(--arb-font-scale, 1));
+    font-weight: 700;
+    line-height: 1;
+}
+
+.arb-theme-modern .dashboard-tile.detail.arb-tile-pale[style] .arb-tile-value {
+    color: var(--arb-tile-colour);
+}
+
+/* Modern orders the body itself (the count, the title beside it, the extras underneath): it stays a row. */
+.arb-theme-modern .dashboard-tile.detail.arb-value-override[style] .arb-tile-body {
+    flex-direction: row;
+}
+
+.arb-theme-modern .dashboard-tile.detail[style] .arb-tile-body > .arb-tile-description,
+.arb-theme-modern .dashboard-tile.detail[style] .arb-tile-body > .arb-tile-item,
+.arb-theme-modern .dashboard-tile.detail[style] .arb-tile-body > .arb-tile-bar,
+.arb-theme-modern .dashboard-tile.detail[style] .arb-tile-body > .arb-tile-caption {
+    order: 4;
+    flex-basis: 100%;
+}
+
+.arb-theme-modern .dashboard-tile.detail[style] .arb-tile-body > .arb-tile-caption {
+    font-size: calc(1.05rem * var(--arb-font-scale, 1));
+}
+
+/* Icon with badge: the title first, then the description and the first item, one under another. */
+.arb-theme-modern .dashboard-tile.detail.arb-style-icon_badge[style] .arb-tile-body {
+    display: block;
+}
+
+.arb-theme-modern .dashboard-tile.detail.arb-style-icon_badge[style] .arb-tile-body > p {
+    font-size: calc(1.35rem * var(--arb-font-scale, 1));
 }

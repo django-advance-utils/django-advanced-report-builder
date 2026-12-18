@@ -1,0 +1,21 @@
+{% comment %}
+    What a single value's style adds beyond Standard (template_types.py), from SingleValueView.get_style_extras.
+    Progress: the count shown in place of a Percent from Count's percentage, a bar, a caption.
+    Segments: a bar split by a field, a caption of the parts. Icon with badge: a description and the first item.
+{% endcomment %}
+{% if tile_extras.value %}<h1 class="arb-tile-value">{{ tile_extras.value }}</h1>{% endif %}
+{% if tile_extras.description %}<div class="arb-tile-description">{{ tile_extras.description }}</div>{% endif %}
+{% if tile_extras.item %}<div class="arb-tile-item">{{ tile_extras.item }}</div>{% endif %}
+{% if 'bar_percentage' in tile_extras %}
+    <div class="arb-tile-bar" role="img" aria-label="{{ tile_extras.caption }}">
+        <div class="arb-tile-bar-fill" style="width: {{ tile_extras.bar_percentage|stringformat:'s' }}%;"></div>
+    </div>
+{% endif %}
+{% if tile_extras.segments %}
+    <div class="arb-tile-bar arb-tile-segments" role="img" aria-label="{{ tile_extras.caption }}">
+        {% for segment in tile_extras.segments %}
+            <div style="flex-grow: {{ segment.count }}; --arb-seg: {{ segment.shade }}%;" title="{{ segment.label }}: {{ segment.count }}"></div>
+        {% endfor %}
+    </div>
+{% endif %}
+{% if tile_extras.caption %}<div class="arb-tile-caption">{{ tile_extras.caption }}</div>{% endif %}

@@ -6,6 +6,7 @@ from django.conf import settings
 from django.contrib.contenttypes.models import ContentType
 from django.contrib.humanize.templatetags.humanize import intcomma
 from django.core.exceptions import FieldDoesNotExist, FieldError, ValidationError
+from django.db.models import BooleanField, Count
 from django.forms import CharField, ChoiceField, FileField, ModelChoiceField
 from django.shortcuts import get_object_or_404
 from django.urls import reverse
@@ -206,7 +207,109 @@ class SingleValueView(ValueBaseView):
         context['tile_edit'] = bool(self.enable_edit and self.dashboard_report and self.dashboard_report.top)
         context['tile_colour'], context['tile_fill'] = self.get_tile_colour_and_fill()
         context['tile_icon'] = self.get_tile_icon()
+        context['tile_style'] = self.chart_report.template_style or ''
+        context['tile_extras'] = self.get_style_extras(context['tile_style'])
         return context
+
+    # ---- the styles beyond Standard and Gauge (template_types.py), drawn by single_values/style_extras.html ----
+
+    def get_style_records(self):
+        """The records the tile's value is worked out from: its version's query, its options and the user's
+        restrictions, as extra_filters gives the table."""
+        base_model = self.chart_report.get_base_model()
+        return self.extra_filters(base_model.objects.all()) if base_model else None
+
+    def get_style_extras(self, style):
+        try:
+            if style == 'progress':
+                return self.get_progress_extras()
+            if style == 'segments':
+                return self.get_segment_extras()
+            if style == 'icon_badge':
+                return self.get_icon_badge_extras()
+        except (FieldError, FieldDoesNotExist, ValueError) as e:
+            # A field the style was set up with has gone (or never fitted): show the tile without the extras.
+            return {'problem': str(e)}
+        return {}
+
+    def get_progress_extras(self):
+        """How many out of how many: a Percent from Count's numerator out of all its records, shown as the
+        number. Otherwise the tile's own target bar does the job, with the description as its caption."""
+        report = self.chart_report
+        if report.single_value_type != SingleValueReport.SingleValueType.PERCENT_FROM_COUNT:
+            return {'caption': report.description}
+        records = self.get_style_records()
+        total = records.count()
+        report_query = self.get_report_query(report=report)
+        numerator_filter = None
+        if report_query and report_query.extra_query:
+            numerator_filter = self.process_filters(
+                search_filter_data=report_query.extra_query, model=report.get_base_model()
+            )
+        count = records.filter(numerator_filter).count() if numerator_filter else total
+        caption = f'{intcomma(count)} of {intcomma(total)}'
+        if report.description:
+            caption += f' {report.description}'
+        return {
+            'value': intcomma(count),
+            'bar_percentage': round(count * 100 / total, 1) if total else 0,
+            'caption': caption,
+        }
+
+    # How deep each segment's shade of the tile colour is, first to last.
+    SEGMENT_SHADES = (100, 72, 50, 34, 22, 14)
+
+    def get_segment_extras(self):
+        """The records split by segment_field: each part's label and count, as a bar and a caption."""
+        report = self.chart_report
+        if not report.segment_field:
+            return {}
+        model = report.get_base_model()
+        field = model._meta.get_field(report.segment_field)
+        counts = self.get_style_records().order_by().values_list(field.attname).annotate(n=Count('pk'))
+        counts = {value: n for value, n in counts}
+        if field.choices:
+            labels = [(value, label) for value, label in field.flatchoices if value in counts]
+        elif field.is_relation:
+            related = field.related_model.objects.in_bulk([value for value in counts if value is not None])
+            labels = [(value, str(related[value])) for value in counts if value in related]
+        elif isinstance(field, BooleanField):
+            labels = [(value, label) for value, label in ((True, 'Yes'), (False, 'No')) if value in counts]
+        else:
+            labels = [(value, str(value)) for value in sorted(v for v in counts if v is not None)]
+        total = sum(counts[value] for value, _ in labels)
+        segments = [
+            {
+                'label': label,
+                'count': counts[value],
+                'percentage': round(counts[value] * 100 / total, 2) if total else 0,
+                'shade': self.SEGMENT_SHADES[min(index, len(self.SEGMENT_SHADES) - 1)],
+            }
+            for index, (value, label) in enumerate(labels)
+        ]
+        caption = ' · '.join(f'{intcomma(seg["count"])} {seg["label"]}' for seg in segments)
+        return {'segments': segments, 'caption': caption, 'description': report.description}
+
+    def get_icon_badge_extras(self):
+        """The description under the title, and the first record's item_field: "Little Yellow Cottage +30"."""
+        report = self.chart_report
+        extras = {'description': report.description}
+        if report.item_field:
+            model = report.get_base_model()
+            field = model._meta.get_field(report.item_field)
+            records = self.get_style_records()
+            if report.item_order_field:
+                model._meta.get_field(report.item_order_field)
+                order = report.item_order_field if report.item_order_ascending else f'-{report.item_order_field}'
+                records = records.order_by(order, 'pk')
+            first = records.select_related(*([field.name] if field.is_relation else [])).first()
+            if first is not None:
+                # A field with choices shows its label, not its stored value.
+                display = getattr(first, f'get_{field.name}_display', None) if field.choices else None
+                item = display() if display else getattr(first, field.name)
+                others = records.count() - 1
+                extras['item'] = f'{item} +{intcomma(others)}' if others > 0 else str(item)
+        return extras
 
     # Automatic icons for money, by the currency sign in the value's prefix: names in SINGLE_VALUE_ICONS.
     CURRENCY_ICONS = {'£': 'money_pound', '$': 'money_dollar', '€': 'money_euro'}
@@ -391,6 +494,14 @@ class SingleValueModal(MultiQueryModalMixin, QueryBuilderModalBase):
             'icon_type',
             'icon_name',
             'icon',
+            'description',
+            'segment_field',
+            'item_field',
+            'item_order_field',
+            (
+                'item_order_ascending',
+                {'widget': Toggle(attrs={'data-onstyle': 'success', 'data-on': 'YES', 'data-off': 'NO'})},
+            ),
             ('decimal_places', {'field_class': 'col-md-5 col-lg-3 input-group-sm'}),
             'show_breakdown',
             'breakdown_fields',
@@ -493,6 +604,7 @@ class SingleValueModal(MultiQueryModalMixin, QueryBuilderModalBase):
         )
 
         self.setup_icon_fields(form)
+        self.setup_style_fields(form)
 
         form.add_trigger(
             'show_breakdown',
@@ -591,6 +703,11 @@ class SingleValueModal(MultiQueryModalMixin, QueryBuilderModalBase):
             HTML(self.icon_preview_html()),
             'icon',
             'icon_upload',
+            'description',
+            'segment_field',
+            'item_field',
+            'item_order_field',
+            'item_order_ascending',
             'decimal_places',
             'show_breakdown',
             FieldEx(
@@ -675,6 +792,47 @@ class SingleValueModal(MultiQueryModalMixin, QueryBuilderModalBase):
                 {'selector': '#div_id_icon_upload', 'values': {icon_type.IMAGE: 'show'}, 'default': 'hide'},
             ],
         )
+
+    def setup_style_fields(self, form):
+        """The fields of the styles beyond Standard and Gauge, each shown only for the style that uses it. The field
+        lists come from the report's model: a new report gets them once it's saved with a report type."""
+        model = form.instance.get_base_model() if form.instance.report_type_id else None
+        fields = [f for f in model._meta.get_fields() if f.concrete and not f.many_to_many] if model else []
+
+        def label(field):
+            return str(field.verbose_name).capitalize()
+
+        split_by = [f for f in fields if f.choices or f.many_to_one or f.get_internal_type() == 'BooleanField']
+        shown = [f for f in fields if not f.primary_key]
+        form.fields['segment_field'] = ChoiceField(
+            required=False, choices=[('', '-'), *[(f.name, label(f)) for f in split_by]], label='Split by'
+        )
+        form.fields['item_field'] = ChoiceField(
+            required=False, choices=[('', '-'), *[(f.name, label(f)) for f in shown]], label='First item'
+        )
+        form.fields['item_order_field'] = ChoiceField(
+            required=False, choices=[('', '-'), *[(f.name, label(f)) for f in shown]], label='First by'
+        )
+        form.fields[
+            'description'
+        ].help_text = 'Icon with badge: a line under the title. Progress and Segments: the caption under the bar.'
+        form.fields['item_field'].help_text = 'Shown with how many more there are, e.g. "Little Yellow Cottage +30".'
+        if 'template_style' in form.fields:
+            form.add_trigger(
+                'template_style',
+                'onchange',
+                [
+                    {
+                        'selector': '#div_id_description',
+                        'values': {'icon_badge': 'show', 'progress': 'show', 'segments': 'show'},
+                        'default': 'hide',
+                    },
+                    {'selector': '#div_id_segment_field', 'values': {'segments': 'show'}, 'default': 'hide'},
+                    {'selector': '#div_id_item_field', 'values': {'icon_badge': 'show'}, 'default': 'hide'},
+                    {'selector': '#div_id_item_order_field', 'values': {'icon_badge': 'show'}, 'default': 'hide'},
+                    {'selector': '#div_id_item_order_ascending', 'values': {'icon_badge': 'show'}, 'default': 'hide'},
+                ],
+            )
 
     @staticmethod
     def icon_preview_html():

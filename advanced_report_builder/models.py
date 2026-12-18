@@ -485,6 +485,15 @@ class SingleValueReport(Report):
     )
     # Kept in the database as a data URL, so it needs no file storage.
     icon_image = models.TextField(blank=True, null=True)
+    # For the styles from template_types.py beyond Standard and Gauge:
+    # a line under the title (Icon with badge), or the caption under the bar (Progress, Segments).
+    description = models.CharField(max_length=200, blank=True, null=True)
+    # Segments: the field the bar is split by (a field with choices, a foreign key or a yes/no).
+    segment_field = models.CharField(max_length=200, blank=True, null=True)
+    # Icon with badge: the first record's item_field, in item_order_field's order, e.g. "Little Yellow Cottage +30".
+    item_field = models.CharField(max_length=200, blank=True, null=True, verbose_name='First item')
+    item_order_field = models.CharField(max_length=200, blank=True, null=True, verbose_name='First by')
+    item_order_ascending = models.BooleanField(default=True, verbose_name='Ascending')
     field = models.CharField(max_length=200, blank=True, null=True)  # denominator
     numerator = models.CharField(max_length=200, blank=True, null=True)
     single_value_type = models.PositiveSmallIntegerField(choices=SingleValueType.choices, default=SingleValueType.COUNT)
