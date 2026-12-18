@@ -169,3 +169,15 @@ def get_template_type_class():
     )
     cls = import_string(cls_path)
     return cls()
+
+
+def get_single_value_icons():
+    """The icons a single value can choose from: {name: (label, Font Awesome classes)}. REPORT_BUILDER_ICONS, a dict
+    of name: classes, changes the classes (for another Font Awesome version) or adds icons, named as the label."""
+    from advanced_report_builder.globals import SINGLE_VALUE_ICONS
+
+    icons = {name: (label, classes) for name, label, classes in SINGLE_VALUE_ICONS}
+    for name, classes in getattr(settings, 'REPORT_BUILDER_ICONS', {}).items():
+        label = icons[name][0] if name in icons else name.replace('_', ' ').capitalize()
+        icons[name] = (label, classes)
+    return icons

@@ -113,8 +113,8 @@ class Command(BaseCommand):
             notes=NOTE,
             report_type=contract,
             single_value_type=SingleValueReport.SingleValueType.COUNT,
-            icon_type=SingleValueReport.IconType.CUSTOM,
-            icon='fas fa-file-signature',
+            icon_type=SingleValueReport.IconType.LIST,
+            icon_name='signature',
             tile_colour=SLATE,
         )
         self.add_query(signed, [is_true('valid')], target=target)
@@ -125,8 +125,8 @@ class Command(BaseCommand):
             notes=NOTE,
             report_type=contract,
             single_value_type=SingleValueReport.SingleValueType.COUNT,
-            icon_type=SingleValueReport.IconType.CUSTOM,
-            icon='fas fa-fire',
+            icon_type=SingleValueReport.IconType.LIST,
+            icon_name='hot',
         )
         hot = self.add_query(temperature, [temperature_is(2)], name='Hot', colour=RUST)
         self.add_query(temperature, [temperature_is(1)], name='Warm', order=2, colour=OCHRE)

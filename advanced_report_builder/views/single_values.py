@@ -1,3 +1,4 @@
+import base64
 import json
 
 from crispy_forms.layout import HTML, Div
@@ -5,7 +6,7 @@ from django.conf import settings
 from django.contrib.contenttypes.models import ContentType
 from django.contrib.humanize.templatetags.humanize import intcomma
 from django.core.exceptions import FieldDoesNotExist, FieldError, ValidationError
-from django.forms import CharField, ChoiceField, ModelChoiceField
+from django.forms import CharField, ChoiceField, FileField, ModelChoiceField
 from django.shortcuts import get_object_or_404
 from django.urls import reverse
 from django.utils.safestring import mark_safe
@@ -27,13 +28,20 @@ from advanced_report_builder.globals import (
     ANNOTATION_CHOICE_AVERAGE_SUM_FROM_COUNT,
     ANNOTATION_CHOICE_SUM,
     PREFIX_TYPE_CUSTOM,
+    SINGLE_VALUE_IMAGE_MAX_BYTES,
+    SINGLE_VALUE_IMAGE_TYPES,
     DashboardTheme,
     TileFill,
 )
 from advanced_report_builder.models import ReportOption, ReportQuery, ReportType, SingleValueReport, Target
 from advanced_report_builder.record_nav import RecordNavPlugin
 from advanced_report_builder.restrict import restricted
-from advanced_report_builder.utils import get_query_js, get_report_builder_class, get_template_type_class
+from advanced_report_builder.utils import (
+    get_query_js,
+    get_report_builder_class,
+    get_single_value_icons,
+    get_template_type_class,
+)
 from advanced_report_builder.variable_date import VariableDate
 from advanced_report_builder.views.datatables.modal import (
     TableFieldForm,
@@ -200,33 +208,45 @@ class SingleValueView(ValueBaseView):
         context['tile_icon'] = self.get_tile_icon()
         return context
 
-    # Automatic icons for money, by the currency sign in the value's prefix.
-    CURRENCY_ICONS = {'£': 'fas fa-pound-sign', '$': 'fas fa-dollar-sign', '€': 'fas fa-euro-sign'}
+    # Automatic icons for money, by the currency sign in the value's prefix: names in SINGLE_VALUE_ICONS.
+    CURRENCY_ICONS = {'£': 'money_pound', '$': 'money_dollar', '€': 'money_euro'}
 
     def get_tile_icon(self):
-        """The Font Awesome classes of the tile's icon, or None. Automatic picks one by what the value is."""
+        """The tile's icon: {'classes': Font Awesome classes} or {'image': a data URL}, or None."""
         report = self.chart_report
         icon_type = SingleValueReport.IconType
+        if report.icon_type == icon_type.IMAGE:
+            return {'image': report.icon_image} if report.icon_image else None
         if report.icon_type == icon_type.CUSTOM:
-            return report.icon or None
-        if report.icon_type != icon_type.AUTOMATIC:
+            return {'classes': report.icon} if report.icon else None
+        if report.icon_type == icon_type.LIST:
+            name = report.icon_name
+        elif report.icon_type == icon_type.AUTOMATIC:
+            name = self.automatic_icon_name()
+        else:
             return None
+        icon = get_single_value_icons().get(name)
+        return {'classes': icon[1]} if icon else None
+
+    def automatic_icon_name(self):
+        """An icon by what the value is: the currency's for money, then percent, average, count, or a calculator."""
+        report = self.chart_report
         prefix = getattr(self.table, 'prefix', None) or ''
-        for sign, icon in self.CURRENCY_ICONS.items():
+        for sign, name in self.CURRENCY_ICONS.items():
             if sign in prefix:
-                return icon
+                return name
         value_type = SingleValueReport.SingleValueType
         if report.is_percentage():
-            return 'fas fa-percent'
+            return 'percent'
         if report.single_value_type in (
             value_type.AVERAGE_SUM_FROM_COUNT,
             value_type.AVERAGE_SUM_OVER_TIME,
             value_type.AVERAGE_SUM_OVER_TIME_EXCLUDING_WEEKENDS,
         ):
-            return 'fas fa-chart-line'
+            return 'trend'
         if report.single_value_type == value_type.COUNT:
-            return 'fas fa-hashtag'
-        return 'fas fa-calculator'
+            return 'number'
+        return 'calculator'
 
     def get_tile_colour_and_fill(self):
         """The tile's colour: the dashboard's for it, else its showing version's, else its own. And its fill: 'pale'
@@ -369,6 +389,7 @@ class SingleValueModal(MultiQueryModalMixin, QueryBuilderModalBase):
             'tile_colour',
             'font_colour',
             'icon_type',
+            'icon_name',
             'icon',
             ('decimal_places', {'field_class': 'col-md-5 col-lg-3 input-group-sm'}),
             'show_breakdown',
@@ -471,17 +492,7 @@ class SingleValueModal(MultiQueryModalMixin, QueryBuilderModalBase):
             ],
         )
 
-        form.add_trigger(
-            'icon_type',
-            'onchange',
-            [
-                {
-                    'selector': '#div_id_icon',
-                    'values': {SingleValueReport.IconType.CUSTOM: 'show'},
-                    'default': 'hide',
-                }
-            ],
-        )
+        self.setup_icon_fields(form)
 
         form.add_trigger(
             'show_breakdown',
@@ -576,7 +587,10 @@ class SingleValueModal(MultiQueryModalMixin, QueryBuilderModalBase):
             'tile_colour',
             'font_colour',
             'icon_type',
+            'icon_name',
+            HTML(self.icon_preview_html()),
             'icon',
+            'icon_upload',
             'decimal_places',
             'show_breakdown',
             FieldEx(
@@ -633,7 +647,89 @@ class SingleValueModal(MultiQueryModalMixin, QueryBuilderModalBase):
         )
 
     # noinspection PyUnusedLocal
+    def setup_icon_fields(self, form):
+        """The icon: a choice from the list (by name), Font Awesome classes, or an image uploaded into the database.
+        Each choice shows only the field it needs."""
+        icons = get_single_value_icons()
+        form.fields['icon_name'] = ChoiceField(
+            required=False,
+            choices=[('', '-'), *[(name, label) for name, (label, _) in icons.items()]],
+            label='Choose icon',
+        )
+        image = form.instance.icon_image if form.instance.pk else None
+        form.fields['icon_upload'] = FileField(
+            required=False,
+            label='Image',
+            help_text=(
+                'PNG, JPEG, GIF or WebP, up to 256 KB.' + (' Leave empty to keep the one it has.' if image else '')
+            ),
+        )
+        icon_type = SingleValueReport.IconType
+        form.add_trigger(
+            'icon_type',
+            'onchange',
+            [
+                {'selector': '#div_id_icon_name', 'values': {icon_type.LIST: 'show'}, 'default': 'hide'},
+                {'selector': '#arb_icon_preview', 'values': {icon_type.LIST: 'show'}, 'default': 'hide'},
+                {'selector': '#div_id_icon', 'values': {icon_type.CUSTOM: 'show'}, 'default': 'hide'},
+                {'selector': '#div_id_icon_upload', 'values': {icon_type.IMAGE: 'show'}, 'default': 'hide'},
+            ],
+        )
+
+    @staticmethod
+    def icon_preview_html():
+        """The chosen icon from the list, drawn beside it as it changes; and the image the report has, if any."""
+        classes = {name: icon_classes for name, (_, icon_classes) in get_single_value_icons().items()}
+        return (
+            '<div id="arb_icon_preview" class="form-group row"><div class="col-sm-3"></div>'
+            '<div class="col-sm-9"><i style="font-size: 2.5rem; color: #62235f;"></i></div></div>'
+            '<script>(function () {'
+            f'var icons = {json.dumps(classes)};'
+            'function show() { $("#arb_icon_preview i").attr("class", icons[$("#id_icon_name").val()] || ""); }'
+            '$("#id_icon_name").on("change", show); show();'
+            '})();</script>'
+        )
+
+    # What an image's first bytes say it is: only these are kept, whatever the browser called the file.
+    IMAGE_SIGNATURES = (
+        (b'\x89PNG\r\n\x1a\n', 'image/png'),
+        (b'\xff\xd8\xff', 'image/jpeg'),
+        (b'GIF87a', 'image/gif'),
+        (b'GIF89a', 'image/gif'),
+    )
+
+    @classmethod
+    def image_type(cls, data):
+        for signature, content_type in cls.IMAGE_SIGNATURES:
+            if data.startswith(signature):
+                return content_type
+        if data[:4] == b'RIFF' and data[8:12] == b'WEBP':
+            return 'image/webp'
+        return None
+
+    def clean_icon(self, form, cleaned_data):
+        icon_type = SingleValueReport.IconType
+        chosen = int(cleaned_data.get('icon_type') or icon_type.NONE)
+        upload = cleaned_data.get('icon_upload')
+        if upload:
+            if upload.size > SINGLE_VALUE_IMAGE_MAX_BYTES:
+                form.add_error('icon_upload', 'That image is over 256 KB: please use a smaller one.')
+                return
+            data = upload.read()
+            content_type = self.image_type(data)
+            if content_type not in SINGLE_VALUE_IMAGE_TYPES:
+                form.add_error('icon_upload', 'Please use a PNG, JPEG, GIF or WebP image.')
+                return
+            form.instance.icon_image = f'data:{content_type};base64,{base64.b64encode(data).decode()}'
+        if chosen == icon_type.IMAGE and not (upload or form.instance.icon_image):
+            form.add_error('icon_upload', 'Please choose an image.')
+        elif chosen == icon_type.LIST and not cleaned_data.get('icon_name'):
+            form.add_error('icon_name', 'Please choose an icon.')
+        elif chosen == icon_type.CUSTOM and not cleaned_data.get('icon'):
+            form.add_error('icon', 'Please give the Font Awesome classes, e.g. "fas fa-truck".')
+
     def clean(self, form, cleaned_data):
+        self.clean_icon(form, cleaned_data)
         single_value_type = cleaned_data['single_value_type']
         if (
             single_value_type

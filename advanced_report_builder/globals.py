@@ -331,6 +331,79 @@ class TileFill(models.IntegerChoices):
     SOLID = 2, 'Solid'  # the colour behind the number, the number in white
 
 
+# The icons a single value can have, by a name of our own: (name, label, Font Awesome classes). Reports save the name,
+# never the classes, so moving to another Font Awesome version means changing the classes here (or in the
+# REPORT_BUILDER_ICONS setting, a dict of name: classes), not every report. Font Awesome 5 free (solid) names.
+SINGLE_VALUE_ICONS = [
+    # money
+    ('money_pound', 'Pound', 'fas fa-pound-sign'),
+    ('money_dollar', 'Dollar', 'fas fa-dollar-sign'),
+    ('money_euro', 'Euro', 'fas fa-euro-sign'),
+    ('coins', 'Coins', 'fas fa-coins'),
+    ('banknotes', 'Banknotes', 'fas fa-money-bill-wave'),
+    ('wallet', 'Wallet', 'fas fa-wallet'),
+    ('card', 'Card', 'fas fa-credit-card'),
+    ('piggy_bank', 'Piggy bank', 'fas fa-piggy-bank'),
+    ('receipt', 'Receipt', 'fas fa-receipt'),
+    ('invoice', 'Invoice', 'fas fa-file-invoice'),
+    ('invoice_money', 'Invoice (money)', 'fas fa-file-invoice-dollar'),
+    # work
+    ('quote', 'Quote / document', 'fas fa-file-alt'),
+    ('contract', 'Contract', 'fas fa-file-contract'),
+    ('signature', 'Signed', 'fas fa-file-signature'),
+    ('handshake', 'Handshake', 'fas fa-handshake'),
+    ('briefcase', 'Briefcase', 'fas fa-briefcase'),
+    ('clipboard', 'Clipboard', 'fas fa-clipboard-list'),
+    ('tasks', 'Tasks', 'fas fa-tasks'),
+    ('calendar', 'Calendar', 'fas fa-calendar-check'),
+    ('clock', 'Clock', 'fas fa-clock'),
+    ('hourglass', 'Hourglass', 'fas fa-hourglass-half'),
+    # people
+    ('person', 'Person', 'fas fa-user'),
+    ('people', 'People', 'fas fa-users'),
+    ('customer', 'Customer', 'fas fa-user-tie'),
+    ('contacts', 'Contacts', 'fas fa-address-book'),
+    ('phone', 'Phone', 'fas fa-phone'),
+    ('email', 'Email', 'fas fa-envelope'),
+    # making and moving things
+    ('box', 'Box', 'fas fa-box'),
+    ('boxes', 'Boxes', 'fas fa-boxes'),
+    ('truck', 'Truck', 'fas fa-truck'),
+    ('delivery', 'Delivery', 'fas fa-shipping-fast'),
+    ('warehouse', 'Warehouse', 'fas fa-warehouse'),
+    ('factory', 'Factory', 'fas fa-industry'),
+    ('tools', 'Tools', 'fas fa-tools'),
+    ('hammer', 'Hammer', 'fas fa-hammer'),
+    ('ruler', 'Ruler', 'fas fa-ruler-combined'),
+    ('door', 'Door', 'fas fa-door-open'),
+    ('house', 'House', 'fas fa-home'),
+    ('building', 'Building', 'fas fa-building'),
+    ('shop', 'Shop', 'fas fa-store'),
+    # how things stand
+    ('done', 'Done', 'fas fa-check-circle'),
+    ('warning', 'Warning', 'fas fa-exclamation-triangle'),
+    ('hot', 'Hot / fire', 'fas fa-fire'),
+    ('star', 'Star', 'fas fa-star'),
+    ('flag', 'Flag', 'fas fa-flag'),
+    ('target', 'Target', 'fas fa-bullseye'),
+    ('trophy', 'Trophy', 'fas fa-trophy'),
+    ('bell', 'Bell', 'fas fa-bell'),
+    # numbers
+    ('number', 'Number', 'fas fa-hashtag'),
+    ('percent', 'Percent', 'fas fa-percent'),
+    ('calculator', 'Calculator', 'fas fa-calculator'),
+    ('trend', 'Line chart', 'fas fa-chart-line'),
+    ('bar_chart', 'Bar chart', 'fas fa-chart-bar'),
+    ('pie_chart', 'Pie chart', 'fas fa-chart-pie'),
+    ('up', 'Up', 'fas fa-arrow-up'),
+    ('down', 'Down', 'fas fa-arrow-down'),
+]
+
+# The largest image a single value can have, in bytes. It's kept in the database, as a data URL.
+SINGLE_VALUE_IMAGE_MAX_BYTES = 256 * 1024
+SINGLE_VALUE_IMAGE_TYPES = {'image/png', 'image/jpeg', 'image/gif', 'image/webp'}
+
+
 DEFAULT_DATE_FORMAT = {
     ANNOTATION_VALUE_YEAR: DATE_FORMAT_TYPE_YYYY,
     ANNOTATION_VALUE_QUARTER: DATE_FORMAT_TYPE_WORDS_MM_YY,

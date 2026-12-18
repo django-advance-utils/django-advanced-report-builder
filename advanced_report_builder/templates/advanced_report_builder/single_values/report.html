@@ -60,7 +60,43 @@
         box-shadow: none;
     }
 
+    /*
+     * A tile's icon (SingleValueReport.icon_type), here rather than in dashboard.css so that it looks the same in a
+     * report of its own and on a dashboard of any theme: a large rounded badge to the left of the value, as tall as
+     * the number and its title. In a solid tile it's white on a lighter patch of the colour; in a pale one it's in the
+     * colour on a deeper wash of it (dashboard.css). It scales with the dashboard's font size.
+     */
+    .arb-tile-content:has(> .arb-tile-icon) {
+        display: flex;
+        align-items: center;
+        gap: 20px;
+    }
 
+    .arb-tile-content > .arb-tile-body {
+        flex: 1 1 auto;
+        min-width: 0;
+    }
+
+    .arb-tile-icon {
+        flex: 0 0 auto;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        width: calc(4.75rem * var(--arb-font-scale, 1));
+        height: calc(4.75rem * var(--arb-font-scale, 1));
+        border-radius: 16px;
+        font-size: calc(2.6rem * var(--arb-font-scale, 1));
+        line-height: 1;
+        background-color: rgba(255, 255, 255, 0.18);
+        color: #fff;
+        overflow: hidden;
+    }
+
+    .arb-tile-icon img {
+        width: 100%;
+        height: 100%;
+        object-fit: contain;
+    }
 </style>
 
 {% lib_include 'ChartJS' module='advanced_report_builder.includes' %}
@@ -68,11 +104,13 @@
     <div>
         <div class="dashboard-tile detail arb-tile-{{ tile_fill }} dashboard-tile-editable" style="--arb-tile-colour: #{{ tile_colour }}; background-color: var(--arb-tile-colour); color: white;">
             <div class="dashboard-tile-buttons">{{ menus.button_menu.render }}</div>
-            <div class="content" style="padding: 2px;">
-                {% if tile_icon %}<div class="arb-tile-icon" aria-hidden="true"><i class="{{ tile_icon }}"></i></div>{% endif %}
-                {{ datatable.render }}
+            <div class="content arb-tile-content" style="padding: 2px;">
+                {% if tile_icon %}<div class="arb-tile-icon" aria-hidden="true">{% if tile_icon.image %}<img src="{{ tile_icon.image }}" alt="">{% else %}<i class="{{ tile_icon.classes }}"></i>{% endif %}</div>{% endif %}
+                <div class="arb-tile-body">
+                    {{ datatable.render }}
 
-                <p>{{ title }}</p>
+                    <p>{{ title }}</p>
+                </div>
             </div>
         </div>
     </div>
@@ -86,9 +124,9 @@
                 </div>
             </div>
             <div class="dashboard-tile detail arb-tile-{{ tile_fill }}" style="--arb-tile-colour: #{{ tile_colour }}; background-color: var(--arb-tile-colour); color: white;">
-                <div class="content" style="padding: 2px;">
-                    {% if tile_icon %}<div class="arb-tile-icon" aria-hidden="true"><i class="{{ tile_icon }}"></i></div>{% endif %}
-                    {{ datatable.render }}
+                <div class="content arb-tile-content" style="padding: 2px;">
+                    {% if tile_icon %}<div class="arb-tile-icon" aria-hidden="true">{% if tile_icon.image %}<img src="{{ tile_icon.image }}" alt="">{% else %}<i class="{{ tile_icon.classes }}"></i>{% endif %}</div>{% endif %}
+                    <div class="arb-tile-body">{{ datatable.render }}</div>
                 </div>
             </div>
         </div>
@@ -96,11 +134,13 @@
 {% else %}
     <div>
         <div class="dashboard-tile detail arb-tile-{{ tile_fill }}" style="--arb-tile-colour: #{{ tile_colour }}; background-color: var(--arb-tile-colour); color: white;">
-            <div class="content" style="padding: 2px;">
-                {% if tile_icon %}<div class="arb-tile-icon" aria-hidden="true"><i class="{{ tile_icon }}"></i></div>{% endif %}
-                {{ datatable.render }}
+            <div class="content arb-tile-content" style="padding: 2px;">
+                {% if tile_icon %}<div class="arb-tile-icon" aria-hidden="true">{% if tile_icon.image %}<img src="{{ tile_icon.image }}" alt="">{% else %}<i class="{{ tile_icon.classes }}"></i>{% endif %}</div>{% endif %}
+                <div class="arb-tile-body">
+                    {{ datatable.render }}
 
-                <p>{{ title }}</p>
+                    <p>{{ title }}</p>
+                </div>
             </div>
         </div>
     </div>

@@ -466,19 +466,25 @@ class SingleValueReport(Report):
     class IconType(models.IntegerChoices):
         NONE = 0, 'None'
         AUTOMATIC = 1, 'Automatic'  # by what the value is: money, a percentage, an average, a count
-        CUSTOM = 2, 'Custom'
+        LIST = 2, 'Icon from the list'  # icon_name, from SINGLE_VALUE_ICONS
+        CUSTOM = 3, 'Font Awesome classes'  # icon
+        IMAGE = 4, 'Image'  # icon_image
 
     tile_colour = ColourField(blank=True, null=True)
     font_colour = ColourField(blank=True, null=True)
-    # An icon on the tile, from Font Awesome: picked by what the value is, or one given here.
+    # An icon on the tile: picked by what the value is, one from the list, any Font Awesome icon, or an image.
     icon_type = models.PositiveSmallIntegerField(choices=IconType.choices, default=IconType.NONE, verbose_name='Icon')
+    # A name from SINGLE_VALUE_ICONS (not its classes, so a new Font Awesome version only changes the list).
+    icon_name = models.CharField(max_length=64, blank=True, null=True, verbose_name='Icon from the list')
     icon = models.CharField(
         max_length=64,
         blank=True,
         null=True,
-        verbose_name='Custom icon',
-        help_text='Font Awesome classes, e.g. "fas fa-truck".',
+        verbose_name='Font Awesome classes',
+        help_text='e.g. "fas fa-truck".',
     )
+    # Kept in the database as a data URL, so it needs no file storage.
+    icon_image = models.TextField(blank=True, null=True)
     field = models.CharField(max_length=200, blank=True, null=True)  # denominator
     numerator = models.CharField(max_length=200, blank=True, null=True)
     single_value_type = models.PositiveSmallIntegerField(choices=SingleValueType.choices, default=SingleValueType.COUNT)

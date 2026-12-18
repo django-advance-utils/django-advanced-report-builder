@@ -121,15 +121,16 @@ body:has(.arb-theme-modern) {
     min-height: 100%;
 }
 
-.arb-theme-modern .dashboard-tile.detail[style] .content {
+/* The body (beside the icon, if there is one): the number, the title beside it, the target bar underneath. */
+.arb-theme-modern .dashboard-tile.detail[style] .arb-tile-body {
     display: flex;
     flex-wrap: wrap;
     align-items: baseline;
     column-gap: 14px;
 }
 
-/* Let the number, the title and the target bar be laid out together (the icon keeps its own box). */
-.arb-theme-modern .dashboard-tile.detail[style] .content > div:not(.arb-tile-icon) {
+/* Let the number, the title and the target bar be laid out together. */
+.arb-theme-modern .dashboard-tile.detail[style] .arb-tile-body > div {
     display: contents;
 }
 
@@ -141,7 +142,7 @@ body:has(.arb-theme-modern) {
     margin: 0;
 }
 
-.arb-theme-modern .dashboard-tile.detail[style] .content > p {
+.arb-theme-modern .dashboard-tile.detail[style] .arb-tile-body > p {
     order: 2;
     flex: 1 1 auto;
     font-size: calc(1.35rem * var(--arb-font-scale, 1));
@@ -149,7 +150,7 @@ body:has(.arb-theme-modern) {
     margin: 0;
 }
 
-.arb-theme-modern .dashboard-tile.detail[style] .content > div > .d-flex {
+.arb-theme-modern .dashboard-tile.detail[style] .arb-tile-body > div > .d-flex {
     order: 3;
     width: 100%;
     margin-top: 22px;
@@ -158,7 +159,7 @@ body:has(.arb-theme-modern) {
     gap: 10px !important;
 }
 
-.arb-theme-modern .dashboard-tile.detail[style] .content > div > .d-flex > div:first-child {
+.arb-theme-modern .dashboard-tile.detail[style] .arb-tile-body > div > .d-flex > div:first-child {
     min-width: 0 !important;
     text-align: left !important;
     font-weight: 400 !important;
@@ -258,7 +259,7 @@ body:has(.arb-theme-modern) {
     border-color: color-mix(in srgb, var(--arb-tile-colour) 22%, #fff);
 }
 
-.arb-theme-modern .dashboard-tile.detail.arb-tile-solid[style] .content > div > .d-flex > div:first-child {
+.arb-theme-modern .dashboard-tile.detail.arb-tile-solid[style] .arb-tile-body > div > .d-flex > div:first-child {
     color: rgba(255, 255, 255, 0.85);
 }
 
@@ -270,49 +271,9 @@ body:has(.arb-theme-modern) {
     background-color: rgba(255, 255, 255, 0.3);
 }
 
-/*
- * ---- A single value's icon (SingleValueReport.icon_type) ----
- * Any theme: large and faint in the tile's bottom right corner, clear of the buttons in its top right.
- * Modern: a round badge before the number. In a pale tile it's in the tile's colour, in a solid one white.
- */
-
-.dashboard-tile:has(> .content > .arb-tile-icon) {
-    position: relative;
-}
-
-.dashboard-tile .arb-tile-icon {
-    position: absolute;
-    right: 16px;
-    bottom: 12px;
-    font-size: calc(2.5rem * var(--arb-font-scale, 1));
-    line-height: 1;
-    opacity: 0.35;
-}
-
+/* A single value's icon in a pale tile: in the tile's colour, on a deeper wash of it (the rest is in the tile's
+   own template, single_values/report.html, so that it looks the same everywhere). */
 .dashboard-tile.arb-tile-pale .arb-tile-icon {
+    background-color: color-mix(in srgb, var(--arb-tile-colour) 16%, #fff);
     color: var(--arb-tile-colour);
-}
-
-.arb-theme-modern .dashboard-tile.detail[style] .arb-tile-icon {
-    position: static;
-    order: 0;
-    align-self: center;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    flex: 0 0 auto;
-    width: 2.4em;
-    height: 2.4em;
-    border-radius: 50%;
-    font-size: calc(1.35rem * var(--arb-font-scale, 1));
-    opacity: 1;
-}
-
-.arb-theme-modern .dashboard-tile.detail.arb-tile-pale .arb-tile-icon {
-    background-color: color-mix(in srgb, var(--arb-tile-colour) 18%, #fff);
-}
-
-.arb-theme-modern .dashboard-tile.detail.arb-tile-solid .arb-tile-icon {
-    background-color: rgba(255, 255, 255, 0.2);
-    color: #fff;
 }
