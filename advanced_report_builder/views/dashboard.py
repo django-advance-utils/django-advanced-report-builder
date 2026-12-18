@@ -12,10 +12,10 @@ from django.urls import resolve, reverse
 from django.utils.html import format_html
 from django.views.generic import TemplateView
 from django_datatables.columns import ColumnNameError
-from django_menus.menu import DividerItem, MenuItem, MenuMixin
+from django_menus.menu import MenuMixin
 from django_modals.forms import CrispyForm
-from django_modals.helper import modal_button_method
-from django_modals.modals import FormModal, ModelFormModal
+from django_modals.helper import modal_button, modal_button_method
+from django_modals.modals import FormModal, Modal, ModelFormModal
 from django_modals.permissions import is_permitted
 from django_modals.processes import (
     PERMISSION_DISABLE,
@@ -49,24 +49,6 @@ from advanced_report_builder.utils import (
     get_view_type_class,
     split_slug,
 )
-
-
-def add_report_menu_items(dashboard_id):
-    """A dashboard's Add Report dropdown: a new report of each kind, made for the dashboard (it goes onto it, and is
-    shared or not as chosen: DashboardReportFlowMixin), then Other, to put an existing report on it."""
-    return [
-        *[
-            MenuItem(f'{url_name},dashboard-{dashboard_id}', label, font_awesome=icon)
-            for label, url_name, icon in NEW_REPORT_TYPES
-        ],
-        DividerItem(),
-        MenuItem(
-            'advanced_report_builder:add_dashboard_report',
-            'Other…',
-            url_kwargs={'slug': dashboard_id},
-            font_awesome='fas fa-list',
-        ),
-    ]
 
 
 class ViewDashboardBase(AjaxHelpers, MenuMixin, TemplateView):
@@ -519,6 +501,22 @@ class DashboardAddReportModal(FormModal):
         form.fields['report'] = ChoiceField(
             choices=[(group_name, choices) for group_name, choices in grouped_choices.items()], widget=Select2
         )
+        return [
+            'report',
+            # Or make a new one, of any kind, for this dashboard (DashboardNewReportModal).
+            Div(
+                HTML(
+                    modal_button_method(
+                        'Other…', 'new_report', 'btn-outline-secondary btn-sm', font_awesome='fas fa-plus'
+                    )
+                ),
+                HTML('<small class="text-muted ml-2">A new report, of any kind, made for this dashboard.</small>'),
+                css_class='d-flex align-items-center',
+            ),
+        ]
+
+    def button_new_report(self, **_kwargs):
+        return self.modal_redirect('advanced_report_builder:dashboard_new_report', slug=f'pk-{self.slug["pk"]}')
 
     def form_valid(self, form):
         dashboard = get_object_or_404(Dashboard, id=self.slug['pk'])
@@ -526,3 +524,27 @@ class DashboardAddReportModal(FormModal):
         dashboard_report.report_id = form.cleaned_data['report']
         dashboard_report.save()
         return self.command_response('reload')
+
+
+class DashboardNewReportModal(Modal):
+    """Add Report's Other…: the kinds of report there are (NEW_REPORT_TYPES). Picking one opens its editor for this
+    dashboard: the new report goes onto it, and may be Shared or not (DashboardReportFlowMixin)."""
+
+    modal_title = 'New report'
+
+    def modal_content(self):
+        buttons = ''.join(
+            modal_button_method(label, 'make', 'btn-outline-primary m-1', font_awesome=icon, report_type=index)
+            for index, (label, _, icon) in enumerate(NEW_REPORT_TYPES)
+        )
+        return f'<p>What kind of report?</p><div class="d-flex flex-wrap">{buttons}</div>'
+
+    def get_modal_buttons(self):
+        return [modal_button('Cancel', 'close', 'btn-secondary')]
+
+    def button_make(self, report_type=None, **_kwargs):
+        try:
+            _, url_name, _ = NEW_REPORT_TYPES[int(report_type)]
+        except (TypeError, ValueError, IndexError):
+            raise Http404 from None
+        return self.modal_redirect(url_name, slug=f'dashboard-{self.slug["pk"]}')

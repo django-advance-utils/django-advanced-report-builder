@@ -17,6 +17,7 @@ from advanced_report_builder.views.custom import CustomModal
 from advanced_report_builder.views.dashboard import (
     DashboardAddReportModal,
     DashboardModal,
+    DashboardNewReportModal,
     DashboardReportModal,
 )
 from advanced_report_builder.views.datatables.modal import (
@@ -227,6 +228,11 @@ urlpatterns = [
         'dashboard/add/<str:slug>/',
         DashboardAddReportModal.as_view(),
         name='add_dashboard_report',
+    ),
+    path(
+        'dashboard/new-report/<str:slug>/',
+        DashboardNewReportModal.as_view(),
+        name='dashboard_new_report',
     ),
     path(
         'duplicate/<str:slug>/',

@@ -68,12 +68,9 @@ number) or Solid (the colour itself), or the theme's: Modern is pale, Classic so
 
 ## Adding reports from a dashboard
 
-`add_report_menu_items(dashboard_id)` (in `advanced_report_builder.views.dashboard`) gives a dashboard's **Add
-Report** dropdown: a new report of each kind (`NEW_REPORT_TYPES`), then **Other…** to put an existing report on it.
-
-```python
-MenuItem(menu_display='Add Report', no_hover=True, dropdown=add_report_menu_items(self.dashboard.id))
-```
+In edit mode, **Add Report** (`advanced_report_builder:add_dashboard_report`, with the dashboard's id) puts an
+existing report on the dashboard. Its **Other…** button swaps to a list of the kinds of report there are
+(`NEW_REPORT_TYPES`), to make a new one for the dashboard.
 
 A report made this way goes onto the dashboard, and saving it stays on the dashboard. Its modal (and the report's
 own editor, from **Edit the report** in a report's dashboard Edit) offers **Shared**: whether it is also in the list of reports (`Report.shared`). It is off
