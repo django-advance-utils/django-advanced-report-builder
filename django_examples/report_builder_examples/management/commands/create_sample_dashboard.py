@@ -66,9 +66,9 @@ class Command(BaseCommand):
         return report_type
 
     @staticmethod
-    def add_query(report, rules=None, target=None):
+    def add_query(report, rules=None, target=None, name='Standard', order=1):
         return ReportQuery.objects.create(
-            report=report, name='Standard', query=query(*rules) if rules else None, target=target, order=1
+            report=report, name=name, query=query(*rules) if rules else None, target=target, order=order
         )
 
     @transaction.atomic
@@ -132,7 +132,20 @@ class Command(BaseCommand):
             fields=[{'field': 'currency_amount', 'title': 'Paid', 'data_attr': colours(PLUM)}],
             show_blank_dates=False,
         )
-        self.add_query(payments)
+        # Versions: the dashboard shows a menu to switch between them.
+        self.add_query(payments, name='All payments')
+        self.add_query(
+            payments,
+            [rule('quantity', 10, field_type='integer', operator='greater_or_equal')],
+            name='Large orders (10 or more)',
+            order=2,
+        )
+        self.add_query(
+            payments,
+            [rule('quantity', 5, field_type='integer', operator='less')],
+            name='Small orders (under 5)',
+            order=3,
+        )
 
         traffic = BarChartReport.objects.create(
             name='Vehicles counted, by year',
