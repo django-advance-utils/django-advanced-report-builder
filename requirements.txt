@@ -3,12 +3,12 @@ psycopg2-binary>=2.8
 django-crispy-forms==1.14.0
 
 ajax-advanced-helpers==2.1.0
-django-advanced-menus==1.0.0
+django-advanced-menus==2.2.0
 django-advanced-modals==2.0.0
-django-advanced-datatables==1.0.0
+django-advanced-datatables==2.2.0
 
 time-stamped-model==0.2.12
-date-offset==0.0.2
+date-offset==0.0.3
 django-debug-toolbar==6.1.0
 
 python-dateutil==2.8.2

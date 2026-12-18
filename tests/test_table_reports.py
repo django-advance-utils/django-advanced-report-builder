@@ -80,7 +80,7 @@ def test_table_report_shows_correct_row_count(authenticated_page):
     _add_fields_to_table(page, ['Name'])
 
     # Check the datatable info shows the count
-    info = page.locator('.dataTables_info')
+    info = page.locator('.dt-info')
     expect(info).to_contain_text('99', timeout=5000)
 
 
@@ -116,7 +116,7 @@ def test_table_report_edit_and_back(authenticated_page):
     _add_fields_to_table(page, ['Name', 'Importance'])
 
     # Verify data is showing — wait for the info text to confirm row count
-    expect(page.locator('.dataTables_info')).to_contain_text('99', timeout=10000)
+    expect(page.locator('.dt-info')).to_contain_text('99', timeout=10000)
 
     # Go back to index and return
     page.get_by_role('link', name='Back').click()
@@ -126,7 +126,7 @@ def test_table_report_edit_and_back(authenticated_page):
     # Fields should still be there with the same data
     expect(page.locator('th', has_text='Name').first).to_be_visible()
     expect(page.locator('th', has_text='Importance').first).to_be_visible()
-    expect(page.locator('.dataTables_info')).to_contain_text('99', timeout=10000)
+    expect(page.locator('.dt-info')).to_contain_text('99', timeout=10000)
 
 
 def _open_field_edit_modal(page, field_text):
@@ -384,7 +384,7 @@ def test_table_report_sum_of_included_field_grouped_by_week(authenticated_page):
     assert rows.count() > 0, 'Expected the report to render aggregated rows, not crash'
 
     # Grouped, not one row per person: 193 people collapse to a single weekly total of 885.
-    info = page.locator('.dataTables_info')
+    info = page.locator('.dt-info')
     expect(info).not_to_contain_text('193', timeout=5000)
     expect(page.locator('table.dataTable tbody tr').first).to_contain_text('885', timeout=5000)
 
