@@ -3,7 +3,11 @@ import subprocess
 
 import pytest
 
-BASE_URL = 'http://localhost:8010'
+# Where the app under test is, and the compose file and project that run it: by default the repo's own stack on
+# :8010, as CI runs it. Point them at a copy of the stack (its own port and database) to run the tests without the
+# baseline restore below replacing your dev database:
+#   ARB_TEST_BASE_URL=http://localhost:8011 ARB_TEST_COMPOSE_FILE=... ARB_TEST_COMPOSE_PROJECT=arbtest uv run pytest
+BASE_URL = os.environ.get('ARB_TEST_BASE_URL', 'http://localhost:8010')
 ADMIN_USERNAME = 'admin'
 ADMIN_PASSWORD = 'admin'
 
@@ -14,7 +18,9 @@ BASELINE_DUMP = os.path.join(FIXTURES_DIR, 'baseline.dump')
 def _get_compose_cmd():
     """Return the docker compose command prefix, run from the repo root."""
     repo_root = os.path.dirname(os.path.dirname(__file__))
-    return ['docker', 'compose', '-f', os.path.join(repo_root, 'docker-compose.yaml')]
+    compose_file = os.environ.get('ARB_TEST_COMPOSE_FILE', os.path.join(repo_root, 'docker-compose.yaml'))
+    project = os.environ.get('ARB_TEST_COMPOSE_PROJECT')
+    return ['docker', 'compose', *(['-p', project] if project else []), '-f', compose_file]
 
 
 def restore_baseline():
