@@ -1,10 +1,12 @@
 import json
 
+from crispy_forms.layout import HTML
 from django.conf import settings
 from django.forms import BooleanField, JSONField
 from django.http import JsonResponse
 from django.shortcuts import get_object_or_404
 from django.urls import reverse
+from django.utils.html import format_html
 from django_modals.modals import ModelFormModal
 from django_modals.widgets.select2 import Select2
 from django_modals.widgets.widgets import Toggle
@@ -13,7 +15,7 @@ from advanced_report_builder.column_types import NUMBER_FIELDS
 from advanced_report_builder.field_types import FieldTypes
 from advanced_report_builder.field_utils import ReportBuilderFieldUtils
 from advanced_report_builder.globals import FieldType
-from advanced_report_builder.models import DashboardReport, ReportQuery, ReportType
+from advanced_report_builder.models import Dashboard, DashboardReport, ReportQuery, ReportType
 from advanced_report_builder.utils import get_report_builder_class
 
 
@@ -205,6 +207,9 @@ class DashboardReportFlowMixin:
 
         def setup_with_shared(form, *args, **setup_kwargs):
             layout = form_setup(form, *args, **setup_kwargs) if form_setup else None
+            warning = self.used_elsewhere_warning(form.instance)
+            if warning and layout is not None:
+                layout = [HTML(warning), *layout]
             if not self.shared_option_allowed(form.instance):
                 return layout
             form.fields['shared'] = BooleanField(
@@ -230,6 +235,32 @@ class DashboardReportFlowMixin:
 
         kwargs['clean'] = clean_with_shared
         return kwargs
+
+    def used_elsewhere_warning(self, report):
+        """Editing a report from a dashboard changes it wherever else it's used: say where, at the top."""
+        if not report.pk:
+            return None
+        other_dashboards = list(
+            Dashboard.objects.filter(dashboardreport__report_id=report.pk)
+            .exclude(id=self.dashboard_id)
+            .distinct()
+            .values_list('name', flat=True)
+        )
+        places = []
+        if report.shared:
+            places.append('the list of reports')
+        if other_dashboards:
+            shown = ', '.join(f'“{name}”' for name in other_dashboards[:5])
+            more = f' and {len(other_dashboards) - 5} more' if len(other_dashboards) > 5 else ''
+            places.append(f'{"dashboard" if len(other_dashboards) == 1 else "dashboards"} {shown}{more}')
+        if not places:
+            return None
+        return format_html(
+            '<div class="alert alert-warning" role="alert"><i class="fas fa-exclamation-triangle mr-1"></i>'
+            '<strong>This report is also in {}.</strong> Changes here change it there too. To change it only for '
+            'this dashboard, use its settings on the dashboard (Edit) instead.</div>',
+            ' and '.join(places),
+        )
 
     def shared_option_allowed(self, report):
         """Shared is offered for a new report, or one only on this dashboard (any number of times, say with different
