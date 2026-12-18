@@ -23,6 +23,7 @@ from django_modals.widgets.select2 import Select2
 from django_modals.widgets.widgets import Toggle
 
 from advanced_report_builder.exceptions import ReportError
+from advanced_report_builder.form_utils import PercentageWidget
 from advanced_report_builder.globals import FONT_SIZE_MAX, FONT_SIZE_MIN, DisplayOption, FontSize
 from advanced_report_builder.models import (
     Dashboard,
@@ -263,6 +264,7 @@ def add_font_size_trigger(form):
 class DashboardModal(ModelFormModal):
     model = Dashboard
     form_fields = ['name', 'display_option', 'theme', 'font_size_type', 'font_size']
+    widgets = {'font_size': PercentageWidget}
     process = PROCESS_EDIT_DELETE
     permission_delete = PERMISSION_OFF
 
@@ -378,7 +380,8 @@ class DashboardReportModal(ModelFormModal):
             min_value=FONT_SIZE_MIN,
             max_value=FONT_SIZE_MAX,
             initial=options.get('font_size'),
-            label='Custom font size (%)',
+            label='Custom font size',
+            widget=PercentageWidget,
             help_text='100 is Standard.',
         )
         add_font_size_trigger(form)

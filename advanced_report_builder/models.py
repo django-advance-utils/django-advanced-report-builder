@@ -1047,7 +1047,7 @@ class Dashboard(TimeStampedModel):
     font_size = models.PositiveSmallIntegerField(
         default=100,
         validators=[MinValueValidator(FONT_SIZE_MIN), MaxValueValidator(FONT_SIZE_MAX)],
-        verbose_name='Custom font size (%)',
+        verbose_name='Custom font size',
         help_text='100 is Standard.',
     )
     # Where the dashboard comes in a list of them. Dashboards made before it existed all have 0, so they keep to

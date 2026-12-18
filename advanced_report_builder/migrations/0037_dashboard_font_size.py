@@ -20,7 +20,7 @@ class Migration(migrations.Migration):
                     django.core.validators.MinValueValidator(25),
                     django.core.validators.MaxValueValidator(300),
                 ],
-                verbose_name='Custom font size (%)',
+                verbose_name='Custom font size',
             ),
         ),
         migrations.AddField(
