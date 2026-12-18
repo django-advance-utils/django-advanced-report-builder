@@ -771,10 +771,16 @@ class SingleValueModal(DashboardReportFlowMixin, MultiQueryModalMixin, QueryBuil
         """The icon: a choice from the list (by name), Font Awesome classes, or an image uploaded into the database.
         Each choice shows only the field it needs."""
         icons = get_single_value_icons()
+        # Each choice drawn with its icon, in the list and once chosen (Select2 with the icons as its data).
+        icon_list = Select2(attrs={'html_template': self.ICON_OPTION_TEMPLATE})
+        icon_list.select_data = [{'id': '', 'text': '-'}] + [
+            {'id': name, 'text': label, 'icon': classes} for name, (label, classes) in icons.items()
+        ]
         form.fields['icon_name'] = ChoiceField(
             required=False,
             choices=[('', '-'), *[(name, label) for name, (label, _) in icons.items()]],
             label='Choose icon',
+            widget=icon_list,
         )
         image = form.instance.icon_image if form.instance.pk else None
         form.fields['icon_upload'] = FileField(
@@ -836,6 +842,13 @@ class SingleValueModal(DashboardReportFlowMixin, MultiQueryModalMixin, QueryBuil
                     {'selector': '#div_id_item_order_ascending', 'values': {'icon_badge': 'show'}, 'default': 'hide'},
                 ],
             )
+
+    # Select2's template for an icon choice: its icon, then its name (built as elements, so the name isn't markup).
+    ICON_OPTION_TEMPLATE = (
+        "function (item) { return $('<span>').append("
+        "$('<i>').addClass(item.icon || '').css({width: '1.6em', textAlign: 'center', marginRight: '.4em'}), "
+        'document.createTextNode(item.text)); }'
+    )
 
     @staticmethod
     def icon_preview_html():
