@@ -6,6 +6,18 @@
  * coloured number on white (the report's tile colour colours the number), and thin rounded target bars.
  */
 
+/*
+ * Any theme: a single value's size (Dashboard.single_value_size, or the report's own on the dashboard) scales its
+ * number and title. --arb-value-scale is set on the tile; at 1 these are Bootstrap's own sizes.
+ */
+.dashboard-tile.detail[style] h1 {
+    font-size: calc(2.5rem * var(--arb-value-scale, 1));
+}
+
+.dashboard-tile.detail[style] .content > p {
+    font-size: calc(1rem * var(--arb-value-scale, 1));
+}
+
 .arb-theme-modern {
     --arb-page: #efeef4;
     --arb-card: #ffffff;
@@ -119,7 +131,7 @@ body:has(.arb-theme-modern) {
 
 .arb-theme-modern .dashboard-tile.detail[style] h1 {
     order: 1;
-    font-size: 3rem;
+    font-size: calc(3rem * var(--arb-value-scale, 1));
     font-weight: 700;
     line-height: 1;
     margin: 0;
@@ -129,7 +141,7 @@ body:has(.arb-theme-modern) {
 .arb-theme-modern .dashboard-tile.detail[style] .content > p {
     order: 2;
     flex: 1 1 auto;
-    font-size: 1.35rem;
+    font-size: calc(1.35rem * var(--arb-value-scale, 1));
     font-weight: 700;
     margin: 0;
 }

@@ -194,6 +194,9 @@ class SingleValueView(ValueBaseView):
         # A top tile on a dashboard being edited is drawn as it is viewed, its buttons in its corner, so that
         # editing does not change what the dashboard looks like.
         context['tile_edit'] = bool(self.enable_edit and self.dashboard_report and self.dashboard_report.top)
+        # The size of the number and title on a dashboard, as a multiplier for dashboard/css/dashboard.css.
+        size = self.dashboard_report.single_value_size() if self.dashboard_report else 100
+        context['value_scale'] = f'{size / 100:g}'
         return context
 
     def get_target_data(self):

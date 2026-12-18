@@ -153,7 +153,10 @@ class Command(BaseCommand):
         self.add_query(traffic)
 
         dashboard = Dashboard.objects.create(
-            name=DASHBOARD_NAME, display_option=DisplayOption.THREE_PER_ROW, theme=DashboardTheme.MODERN
+            name=DASHBOARD_NAME,
+            display_option=DisplayOption.THREE_PER_ROW,
+            theme=DashboardTheme.MODERN,
+            single_value_size=80,
         )
         for report in (signed, hot, value):
             DashboardReport.objects.create(dashboard=dashboard, report=report, top=True)

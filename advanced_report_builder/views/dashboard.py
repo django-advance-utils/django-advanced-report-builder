@@ -239,7 +239,7 @@ class ViewDashboardBase(AjaxHelpers, MenuMixin, TemplateView):
 
 class DashboardModal(ModelFormModal):
     model = Dashboard
-    form_fields = ['name', 'display_option', 'theme']
+    form_fields = ['name', 'display_option', 'theme', 'single_value_size']
     process = PROCESS_EDIT_DELETE
     permission_delete = PERMISSION_OFF
 
