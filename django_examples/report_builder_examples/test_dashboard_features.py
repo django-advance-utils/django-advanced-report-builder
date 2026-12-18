@@ -8,7 +8,7 @@ import io
 import json
 from types import SimpleNamespace
 
-from django.core.exceptions import ImproperlyConfigured
+from django.core.exceptions import ImproperlyConfigured, ValidationError
 from django.core.management import call_command
 from django.test import TestCase, override_settings
 from django.urls import reverse
@@ -20,6 +20,7 @@ from advanced_report_builder.globals import (
     TileFill,
 )
 from advanced_report_builder.models import (
+    BarChartReport,
     Dashboard,
     DashboardReport,
     Report,
@@ -483,6 +484,81 @@ class SampleCommandTests(DashboardTestData):
         for dashboard in Dashboard.objects.all():
             self.dashboard_html(dashboard)
         self.assertEqual(Report.objects.filter(notes__startswith='Made by create_tile').count(), 4)
+
+
+# ---- a bar chart by a field, and a card's link ----
+
+
+class BarChartByFieldTests(DashboardTestData):
+    def chart(self, **fields):
+        from advanced_report_builder.globals import ANNOTATION_CHOICE_COUNT, ANNOTATION_VALUE_MONTH
+
+        report = BarChartReport.objects.create(
+            name='By temperature',
+            report_type=self.contract_type,
+            axis_type=BarChartReport.AxisType.FIELD,
+            category_field='temperature',
+            axis_scale=ANNOTATION_VALUE_MONTH,
+            date_field='',
+            axis_value_type=ANNOTATION_CHOICE_COUNT,
+            fields=[{'field': 'currency_amount', 'title': 'Contracts'}],
+            show_blank_dates=False,
+            **fields,
+        )
+        ReportQuery.objects.create(report=report, name='Standard', order=1)
+        return report
+
+    def test_it_has_a_bar_for_each_value_with_its_label(self):
+        html = self.dashboard_html(self.on_board(self.chart()))
+        for label in ('Cold', 'Warm', 'Hot'):
+            self.assertIn(label, html)
+        self.assertNotIn('January', html)
+
+    def on_board(self, report):
+        board = self.dashboard()
+        self.on(board, report, order=1)
+        return board
+
+    def test_by_a_field_needs_no_date_and_by_dates_still_does(self):
+        report = self.chart()
+        self.assertTrue(report.is_by_field())
+        url = reverse('advanced_report_builder:bar_chart_modal', kwargs={'slug': f'pk-{report.pk}'})
+        self.assertIn('id_category_field', self.client.get(url, **AJAX).content.decode())
+        report.axis_type = BarChartReport.AxisType.DATE
+        self.assertFalse(report.is_by_field())
+
+
+class CardLinkTests(DashboardTestData):
+    def test_a_card_with_text_and_an_address_has_the_link_at_its_foot(self):
+        board = self.dashboard()
+        self.on(board, self.single_value('linked'), order=1, link_text='Open <the> board', link_url='/report/x/')
+        self.on(board, self.single_value('text only'), order=2, link_text='No address')
+        html = self.dashboard_html(board)
+        self.assertIn('<a href="/report/x/">Open &lt;the&gt; board', html)
+        self.assertEqual(html.count('class="arb-card-link"'), 1)
+        self.assertNotIn('No address', html)
+
+    def test_only_a_page_here_or_a_web_address(self):
+        field = DashboardReport._meta.get_field('link_url')
+        for good in ('', '/report/x/', 'https://example.com/a', 'http://example.com'):
+            field.run_validators(good)
+        for bad in ('javascript:alert(1)', '//evil.example.com', 'report/x', 'ftp://example.com'):
+            with self.assertRaises(ValidationError):
+                field.run_validators(bad)
+
+    def test_its_settings_are_in_the_card_editor(self):
+        board = self.dashboard()
+        card = self.on(board, self.single_value(), order=1)
+        html = self.modal_html('advanced_report_builder:dashboard_report_modal', f'pk-{card.pk}')
+        self.assertIn('id_link_text', html)
+        self.assertIn('id_link_url', html)
+
+    def test_the_every_report_type_sample_builds_and_links_its_chart_to_the_board(self):
+        call_command('create_report_types_dashboard', stdout=io.StringIO())
+        board = Dashboard.objects.get(name='Every report type')
+        self.assertEqual(board.dashboardreport_set.count(), 10)
+        html = self.dashboard_html(board)
+        self.assertIn('Open the contracts board', html)
 
 
 # ---- the live preview beside a report's editor ----

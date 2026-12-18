@@ -2,6 +2,8 @@
 
 from django.db import migrations, models
 
+import advanced_report_builder.models
+
 
 class Migration(migrations.Migration):
     dependencies = [
@@ -20,5 +22,21 @@ class Migration(migrations.Migration):
             model_name='barchartreport',
             name='category_field',
             field=models.CharField(blank=True, max_length=200, null=True, verbose_name='Field'),
+        ),
+        migrations.AddField(
+            model_name='dashboardreport',
+            name='link_text',
+            field=models.CharField(blank=True, default='', help_text='Such as "Open the lead board".', max_length=100),
+        ),
+        migrations.AddField(
+            model_name='dashboardreport',
+            name='link_url',
+            field=models.CharField(
+                blank=True,
+                default='',
+                help_text='A page on this site (starting with /) or a web address (starting with https://).',
+                max_length=500,
+                validators=[advanced_report_builder.models.validate_card_link_url],
+            ),
         ),
     ]

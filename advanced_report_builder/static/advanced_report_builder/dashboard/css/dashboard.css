@@ -356,3 +356,28 @@ body:has(.arb-theme-modern) {
 .arb-theme-modern .dashboard-tile.detail.arb-style-icon_badge[style] .arb-tile-body > p {
     font-size: calc(1.35rem * var(--arb-font-scale, 1));
 }
+
+/* A link at the foot of a report's card (DashboardReport.link_text / link_url) */
+.arb-card-link {
+    padding: 0.6rem 1.25rem;
+    border-top: 1px solid rgba(0, 0, 0, 0.08);
+    font-size: calc(0.875rem * var(--arb-font-scale, 1));
+}
+
+.arb-card-link a {
+    font-weight: 600;
+    text-decoration: none;
+}
+
+.arb-card-link a:hover,
+.arb-card-link a:focus {
+    text-decoration: underline;
+}
+
+.arb-tile-solid .arb-card-link {
+    border-top-color: rgba(255, 255, 255, 0.3);
+}
+
+.arb-tile-solid .arb-card-link a {
+    color: inherit;
+}

@@ -9,6 +9,7 @@ dashboard and reports this command made are replaced.
 from django.contrib.contenttypes.models import ContentType
 from django.core.management.base import BaseCommand
 from django.db import transaction
+from django.urls import reverse
 
 from advanced_report_builder.globals import (
     ANNOTATION_CHOICE_COUNT,
@@ -228,6 +229,13 @@ class Command(BaseCommand):
         dashboard = Dashboard.objects.create(
             name=DASHBOARD_NAME, display_option=DisplayOption.TWO_PER_ROW, theme=DashboardTheme.MODERN
         )
+        # The temperature chart's card links to the board those contracts are on.
+        board = {
+            'link_text': 'Open the contracts board',
+            'link_url': reverse('report_builder_examples:view_report', args=[kanban.slug]),
+        }
         for report, fields in reports:
+            if report.name == 'Contracts by temperature':
+                fields = {**fields, **board}
             DashboardReport.objects.create(dashboard=dashboard, report=report, **fields)
         self.stdout.write(self.style.SUCCESS(f'Made the dashboard "{dashboard.name}": /dashboards/{dashboard.slug}/'))
