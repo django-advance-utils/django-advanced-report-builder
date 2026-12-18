@@ -3,6 +3,7 @@ from datetime import date, timedelta
 
 from crispy_forms.layout import HTML, Div
 from django.conf import settings
+from django.core.exceptions import ImproperlyConfigured
 from django.utils.module_loading import import_string
 from django_modals.helper import show_modal
 
@@ -181,3 +182,21 @@ def get_single_value_icons():
         label = icons[name][0] if name in icons else name.replace('_', ' ').capitalize()
         icons[name] = (label, classes)
     return icons
+
+
+def get_forced_theme():
+    """The theme every dashboard and report page has, from the REPORT_BUILDER_THEME setting ('modern' or 'classic',
+    or a DashboardTheme), or None when each dashboard chooses its own (the default)."""
+    from advanced_report_builder.globals import DashboardTheme
+
+    theme = getattr(settings, 'REPORT_BUILDER_THEME', None)
+    if theme in (None, ''):
+        return None
+    if isinstance(theme, str):
+        try:
+            return DashboardTheme[theme.upper()]
+        except KeyError:
+            raise ImproperlyConfigured(
+                f'REPORT_BUILDER_THEME is {theme!r}: use one of {[t.name.lower() for t in DashboardTheme]}, or None.'
+            ) from None
+    return DashboardTheme(theme)

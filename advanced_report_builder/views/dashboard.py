@@ -33,6 +33,7 @@ from advanced_report_builder.models import (
 )
 from advanced_report_builder.restrict import restrict_queryset
 from advanced_report_builder.utils import (
+    get_forced_theme,
     get_report_builder_class,
     get_template_type_class,
     get_view_type_class,
@@ -263,7 +264,13 @@ def add_font_size_trigger(form):
 
 class DashboardModal(ModelFormModal):
     model = Dashboard
-    form_fields = ['name', 'display_option', 'theme', 'font_size_type', 'font_size']
+
+    @property
+    def form_fields(self):
+        # With a theme set for all of them (REPORT_BUILDER_THEME) a dashboard has no theme of its own to choose.
+        theme = [] if get_forced_theme() else ['theme']
+        return ['name', 'display_option', *theme, 'font_size_type', 'font_size']
+
     widgets = {'font_size': PercentageWidget}
     process = PROCESS_EDIT_DELETE
     permission_delete = PERMISSION_OFF

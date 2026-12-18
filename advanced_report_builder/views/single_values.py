@@ -38,6 +38,7 @@ from advanced_report_builder.models import ReportOption, ReportQuery, ReportType
 from advanced_report_builder.record_nav import RecordNavPlugin
 from advanced_report_builder.restrict import restricted
 from advanced_report_builder.utils import (
+    get_forced_theme,
     get_query_js,
     get_report_builder_class,
     get_single_value_icons,
@@ -365,10 +366,11 @@ class SingleValueView(ValueBaseView):
         )
         fill = options.get('tile_fill', TileFill.THEME)
         if fill == TileFill.THEME:
-            modern = (
-                self.dashboard_report is not None and self.dashboard_report.dashboard.theme == DashboardTheme.MODERN
-            )
-            fill = TileFill.PALE if modern else TileFill.SOLID
+            if self.dashboard_report is not None:
+                theme = self.dashboard_report.dashboard.effective_theme()
+            else:  # on its own page: the theme every page has, if there is one
+                theme = get_forced_theme()
+            fill = TileFill.PALE if theme == DashboardTheme.MODERN else TileFill.SOLID
         return colour, 'pale' if fill == TileFill.PALE else 'solid'
 
     def get_target_data(self):

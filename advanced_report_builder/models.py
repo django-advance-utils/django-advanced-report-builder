@@ -1089,8 +1089,14 @@ class Dashboard(TimeStampedModel):
     def __str__(self):
         return self.name
 
+    def effective_theme(self):
+        """Its theme: the REPORT_BUILDER_THEME setting's if there is one, which every dashboard then has."""
+        from advanced_report_builder.utils import get_forced_theme
+
+        return get_forced_theme() or self.theme
+
     def theme_class(self):
-        return DashboardTheme.css_class(self.theme)
+        return DashboardTheme.css_class(self.effective_theme())
 
     def font_size_percentage(self):
         return FontSize.percentage(self.font_size_type, custom=self.font_size)

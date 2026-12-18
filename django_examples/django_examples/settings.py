@@ -10,6 +10,7 @@ For the full list of settings and their values, see
 https://docs.djangoproject.com/en/3.1/ref/settings/
 """
 
+import os
 from pathlib import Path
 
 # Build paths inside the project like this: BASE_DIR / 'subdir'.
@@ -141,6 +142,8 @@ STATIC_URL = '/static/'
 
 REPORT_BUILDER_DETAIL_URL_NAME = 'report_builder_examples:view_report'
 REPORT_BUILDER_DASHBOARD_URL_NAME = 'report_builder_examples:view_dashboard'
+# One theme for every dashboard and report page ('modern' or 'classic'); unset, each dashboard chooses its own.
+REPORT_BUILDER_THEME = os.environ.get('REPORT_BUILDER_THEME') or None
 
 
 DEBUG_TOOLBAR_CONFIG = {
