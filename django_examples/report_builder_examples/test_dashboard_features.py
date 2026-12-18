@@ -281,6 +281,13 @@ class IconTests(DashboardTestData):
         report = self.single_value(icon_type=SingleValueReport.IconType.IMAGE, icon_image='data:image/png;base64,AAAA')
         self.assertIn('<img src="data:image/png;base64,AAAA"', self.icon(report))
 
+    def test_font_awesome_classes_are_only_kept_for_a_report_that_has_them(self):
+        offered = 'Font Awesome classes</option>'
+        plain = self.single_value('plain', icon_type=SingleValueReport.IconType.LIST, icon_name='truck')
+        self.assertNotIn(offered, self.modal_html('advanced_report_builder:single_value_modal', f'pk-{plain.pk}'))
+        own = self.single_value('own', icon_type=SingleValueReport.IconType.CUSTOM, icon='fas fa-truck')
+        self.assertIn(offered, self.modal_html('advanced_report_builder:single_value_modal', f'pk-{own.pk}'))
+
     def test_an_image_is_known_by_its_first_bytes_not_its_name(self):
         image_type = SingleValueModal.image_type
         self.assertEqual(image_type(b'\x89PNG\r\n\x1a\n...'), 'image/png')
