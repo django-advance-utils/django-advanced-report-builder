@@ -463,8 +463,22 @@ class SingleValueReport(Report):
                 cls.PERCENT_FROM_COUNT,
             }
 
+    class IconType(models.IntegerChoices):
+        NONE = 0, 'None'
+        AUTOMATIC = 1, 'Automatic'  # by what the value is: money, a percentage, an average, a count
+        CUSTOM = 2, 'Custom'
+
     tile_colour = ColourField(blank=True, null=True)
     font_colour = ColourField(blank=True, null=True)
+    # An icon on the tile, from Font Awesome: picked by what the value is, or one given here.
+    icon_type = models.PositiveSmallIntegerField(choices=IconType.choices, default=IconType.NONE, verbose_name='Icon')
+    icon = models.CharField(
+        max_length=64,
+        blank=True,
+        null=True,
+        verbose_name='Custom icon',
+        help_text='Font Awesome classes, e.g. "fas fa-truck".',
+    )
     field = models.CharField(max_length=200, blank=True, null=True)  # denominator
     numerator = models.CharField(max_length=200, blank=True, null=True)
     single_value_type = models.PositiveSmallIntegerField(choices=SingleValueType.choices, default=SingleValueType.COUNT)

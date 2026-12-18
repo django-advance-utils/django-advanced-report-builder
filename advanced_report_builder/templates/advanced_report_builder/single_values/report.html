@@ -69,6 +69,7 @@
         <div class="dashboard-tile detail arb-tile-{{ tile_fill }} dashboard-tile-editable" style="--arb-tile-colour: #{{ tile_colour }}; background-color: var(--arb-tile-colour); color: white;">
             <div class="dashboard-tile-buttons">{{ menus.button_menu.render }}</div>
             <div class="content" style="padding: 2px;">
+                {% if tile_icon %}<div class="arb-tile-icon" aria-hidden="true"><i class="{{ tile_icon }}"></i></div>{% endif %}
                 {{ datatable.render }}
 
                 <p>{{ title }}</p>
@@ -86,6 +87,7 @@
             </div>
             <div class="dashboard-tile detail arb-tile-{{ tile_fill }}" style="--arb-tile-colour: #{{ tile_colour }}; background-color: var(--arb-tile-colour); color: white;">
                 <div class="content" style="padding: 2px;">
+                    {% if tile_icon %}<div class="arb-tile-icon" aria-hidden="true"><i class="{{ tile_icon }}"></i></div>{% endif %}
                     {{ datatable.render }}
                 </div>
             </div>
@@ -95,6 +97,7 @@
     <div>
         <div class="dashboard-tile detail arb-tile-{{ tile_fill }}" style="--arb-tile-colour: #{{ tile_colour }}; background-color: var(--arb-tile-colour); color: white;">
             <div class="content" style="padding: 2px;">
+                {% if tile_icon %}<div class="arb-tile-icon" aria-hidden="true"><i class="{{ tile_icon }}"></i></div>{% endif %}
                 {{ datatable.render }}
 
                 <p>{{ title }}</p>

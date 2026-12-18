@@ -197,7 +197,36 @@ class SingleValueView(ValueBaseView):
         # editing does not change what the dashboard looks like.
         context['tile_edit'] = bool(self.enable_edit and self.dashboard_report and self.dashboard_report.top)
         context['tile_colour'], context['tile_fill'] = self.get_tile_colour_and_fill()
+        context['tile_icon'] = self.get_tile_icon()
         return context
+
+    # Automatic icons for money, by the currency sign in the value's prefix.
+    CURRENCY_ICONS = {'£': 'fas fa-pound-sign', '$': 'fas fa-dollar-sign', '€': 'fas fa-euro-sign'}
+
+    def get_tile_icon(self):
+        """The Font Awesome classes of the tile's icon, or None. Automatic picks one by what the value is."""
+        report = self.chart_report
+        icon_type = SingleValueReport.IconType
+        if report.icon_type == icon_type.CUSTOM:
+            return report.icon or None
+        if report.icon_type != icon_type.AUTOMATIC:
+            return None
+        prefix = getattr(self.table, 'prefix', None) or ''
+        for sign, icon in self.CURRENCY_ICONS.items():
+            if sign in prefix:
+                return icon
+        value_type = SingleValueReport.SingleValueType
+        if report.is_percentage():
+            return 'fas fa-percent'
+        if report.single_value_type in (
+            value_type.AVERAGE_SUM_FROM_COUNT,
+            value_type.AVERAGE_SUM_OVER_TIME,
+            value_type.AVERAGE_SUM_OVER_TIME_EXCLUDING_WEEKENDS,
+        ):
+            return 'fas fa-chart-line'
+        if report.single_value_type == value_type.COUNT:
+            return 'fas fa-hashtag'
+        return 'fas fa-calculator'
 
     def get_tile_colour_and_fill(self):
         """The tile's colour: the dashboard's for it, else its showing version's, else its own. And its fill: 'pale'
@@ -339,6 +368,8 @@ class SingleValueModal(MultiQueryModalMixin, QueryBuilderModalBase):
             'prefix',
             'tile_colour',
             'font_colour',
+            'icon_type',
+            'icon',
             ('decimal_places', {'field_class': 'col-md-5 col-lg-3 input-group-sm'}),
             'show_breakdown',
             'breakdown_fields',
@@ -441,6 +472,18 @@ class SingleValueModal(MultiQueryModalMixin, QueryBuilderModalBase):
         )
 
         form.add_trigger(
+            'icon_type',
+            'onchange',
+            [
+                {
+                    'selector': '#div_id_icon',
+                    'values': {SingleValueReport.IconType.CUSTOM: 'show'},
+                    'default': 'hide',
+                }
+            ],
+        )
+
+        form.add_trigger(
             'show_breakdown',
             'onchange',
             [
@@ -532,6 +575,8 @@ class SingleValueModal(MultiQueryModalMixin, QueryBuilderModalBase):
             'prefix',
             'tile_colour',
             'font_colour',
+            'icon_type',
+            'icon',
             'decimal_places',
             'show_breakdown',
             FieldEx(
