@@ -11,8 +11,8 @@ from django.conf import settings
 from django.core.exceptions import FieldDoesNotExist
 from django.db.models import F, Q
 from django.forms import BooleanField, CharField, ChoiceField
-from django.shortcuts import get_object_or_404
 from django.http import JsonResponse
+from django.shortcuts import get_object_or_404
 from django.urls import reverse
 from django_datatables.columns import LambdaColumn
 from django_datatables.datatables import DatatableTable
@@ -63,7 +63,6 @@ from advanced_report_builder.views.modals_base import (
     ReportPreviewMixin,
 )
 from advanced_report_builder.views.query_modal.mixin import MultiQueryModalMixin
-
 
 NO_CATEGORY_LABEL = '(None)'
 
