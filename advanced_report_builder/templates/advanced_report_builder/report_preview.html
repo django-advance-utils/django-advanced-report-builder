@@ -69,9 +69,22 @@
         var url = modal.attr('data-url');
         var timer = null;
 
+        // The form's contents as text (files left out), to tell when anything in it has changed.
+        function contents() {
+            var data = new FormData(form[0]);
+            var text = [];
+            data.forEach(function (value, key) {
+                if (!(value instanceof File)) text.push(key + '=' + value);
+            });
+            return text.join('&');
+        }
+
+        var last = null;
+
         function refresh() {
             timer = null;
             if (typeof (tinymce) != 'undefined') tinymce.triggerSave();
+            last = contents();
             var data = new FormData(form[0]);
             data.append('ajax', 'preview');
             $('#arb-report-preview-state').text('updating…');
@@ -85,5 +98,17 @@
 
         form.on('change input', ':input', soon);
         setTimeout(refresh, 600);  // after fields filled in by their own requests (a select2's ajax choices)
+
+        // Some fields are set by script with no change event: a field moved into a report's selection, a query built
+        // in the query builder. So also look for any change every moment, until the editor closes.
+        var watch = setInterval(function () {
+            if (!document.body.contains(form[0])) {
+                clearInterval(watch);
+                return;
+            }
+            if (last !== null && !timer && contents() !== last) {
+                soon();
+            }
+        }, 800);
     }, 0);
 </script>
