@@ -22,10 +22,12 @@ from advanced_report_builder.models import (
     BarChartReport,
     CalendarReport,
     CalendarReportDataSet,
+    CalendarReportDescription,
     Dashboard,
     DashboardReport,
     FunnelChartReport,
     KanbanReport,
+    KanbanReportDescription,
     KanbanReportLane,
     LineChartReport,
     MultiValueReport,
@@ -169,6 +171,10 @@ class Command(BaseCommand):
 
         # A kanban: a lane for each temperature.
         kanban = self.make(KanbanReport, name='Contracts, by temperature')
+        # Each lane's cards are described by a description (the editor requires one): the contract's amount.
+        card = KanbanReportDescription.objects.create(
+            kanban_report=kanban, name='Amount', report_type=contract, description='{{ currency_amount }}', order=1
+        )
         for order, (name, value) in enumerate((('Cold', 0), ('Warm', 1), ('Hot', 2)), 1):
             KanbanReportLane.objects.create(
                 kanban_report=kanban,
@@ -176,6 +182,7 @@ class Command(BaseCommand):
                 order=order,
                 report_type=contract,
                 heading_field='currency_amount',
+                kanban_report_description=card,
                 query_data=query(temperature_is(value)),
             )
         reports.append((kanban, {'size': DisplaySizeOption.LARGE}))
@@ -184,8 +191,12 @@ class Command(BaseCommand):
         calendar = self.make(
             CalendarReport, name='Contracts starting', view_type=CalendarReport.view_type.field.default
         )
+        entry = CalendarReportDescription.objects.create(
+            calendar_report=calendar, name='Amount', report_type=contract, description='{{ currency_amount }}', order=1
+        )
         CalendarReportDataSet.objects.create(
             calendar_report=calendar,
+            calendar_report_description=entry,
             order=1,
             report_type=contract,
             name='Contract',
