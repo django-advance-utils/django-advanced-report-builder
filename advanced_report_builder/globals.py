@@ -504,3 +504,16 @@ NEW_REPORT_TYPES = [
     ('Calendar', 'advanced_report_builder:calendar_modal', 'fas fa-calendar fa-flip-vertical'),
     ('Multiple Values', 'advanced_report_builder:multi_value_modal', 'fas fa-grip-horizontal'),
 ]
+
+# Each kind of report's own editor (a custom report has none), by Report.instance_type.
+REPORT_EDIT_MODALS = {
+    'tablereport': 'advanced_report_builder:table_modal',
+    'singlevaluereport': 'advanced_report_builder:single_value_modal',
+    'barchartreport': 'advanced_report_builder:bar_chart_modal',
+    'linechartreport': 'advanced_report_builder:line_chart_modal',
+    'piechartreport': 'advanced_report_builder:pie_chart_modal',
+    'funnelchartreport': 'advanced_report_builder:funnel_chart_modal',
+    'kanbanreport': 'advanced_report_builder:kanban_modal',
+    'calendarreport': 'advanced_report_builder:calendar_modal',
+    'multivaluereport': 'advanced_report_builder:multi_value_modal',
+}

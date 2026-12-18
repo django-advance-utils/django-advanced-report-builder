@@ -123,8 +123,7 @@ class TableView(ReportBase, TableUtilsMixin, DatatableView):
                 menu_display='Edit',
                 font_awesome='fas fa-pencil-alt',
                 css_classes=['btn-primary'],
-            ),
-            *self.dashboard_edit_report_menu(),
+            )
         ]
 
     # noinspection PyMethodMayBeStatic

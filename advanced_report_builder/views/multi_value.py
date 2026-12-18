@@ -1601,8 +1601,7 @@ class MultiValueView(ValueBaseView):
                 menu_display='Edit',
                 font_awesome='fas fa-pencil-alt',
                 css_classes=['btn-primary'],
-            ),
-            *self.dashboard_edit_report_menu(),
+            )
         ]
 
     def extra_filters(self, query):

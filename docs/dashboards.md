@@ -75,8 +75,8 @@ Report** dropdown: a new report of each kind (`NEW_REPORT_TYPES`), then **Otherâ
 MenuItem(menu_display='Add Report', no_hover=True, dropdown=add_report_menu_items(self.dashboard.id))
 ```
 
-A report made this way goes onto the dashboard, and saving it stays on the dashboard. Its modal (and the modal from
-**Edit report** in edit mode) offers **Shared**: whether it is also in the list of reports (`Report.shared`). It is off
+A report made this way goes onto the dashboard, and saving it stays on the dashboard. Its modal (and the report's
+own editor, from **Edit the report** in a report's dashboard Edit) offers **Shared**: whether it is also in the list of reports (`Report.shared`). It is off
 for a new report, so a report made for a dashboard is only on that dashboard until it is shared. A report made
 anywhere else is shared and isn't offered the option; reports made before it existed are shared. Your list of reports
 shows the shared ones with `table.filter = {'shared': True}`.

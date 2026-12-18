@@ -7,7 +7,7 @@ from django.db.models import Q
 from django.forms import ChoiceField
 from django.shortcuts import get_object_or_404
 from django.urls import reverse
-from django_menus.menu import DividerItem, MenuItem, MenuItemDisplay, MenuMixin
+from django_menus.menu import DividerItem, MenuItem, MenuMixin
 from django_modals.forms import CrispyForm
 from django_modals.modals import FormModal
 from django_modals.widgets.select2 import Select2, select2_ajax_result
@@ -19,21 +19,6 @@ from advanced_report_builder.utils import get_report_builder_class, make_slug_st
 
 class ReportBase(AjaxHelpers, MenuMixin):
     max_dropdown_option = 20
-
-    def dashboard_edit_report_menu(self):
-        """On a dashboard being edited: the report's own Edit (the one its page has), as "Edit report" beside the
-        dashboard's settings for it, so the report can be changed without leaving the dashboard."""
-        edit_report_menu = getattr(self, 'edit_report_menu', None)
-        if edit_report_menu is None:
-            return []
-        # The dashboard goes along, so the report's modal offers Shared (DashboardReportFlowMixin).
-        slug_str = f'-dashboard-{self.dashboard_report.dashboard_id}'
-        items = edit_report_menu(request=self.request, chart_report_id=self.report.id, slug_str=slug_str)
-        if not items:
-            return []
-        edit = items[0]
-        edit.menu_display = MenuItemDisplay('Edit report', 'fas fa-edit', ['btn-secondary'])
-        return [edit]
 
     # noinspection PyUnusedLocal
     @staticmethod

@@ -1,19 +1,21 @@
 import copy
 
 from ajax_helpers.mixins import AjaxHelpers
-from crispy_forms.layout import Fieldset
+from crispy_forms.layout import HTML, Div, Fieldset
 from django.conf import settings
 from django.core.exceptions import PermissionDenied
 from django.forms import ChoiceField, IntegerField, ModelChoiceField
 from django.http import Http404
 from django.shortcuts import get_object_or_404
-from django.urls import reverse
+from django.urls import resolve, reverse
 from django.utils.html import format_html
 from django.views.generic import TemplateView
 from django_datatables.columns import ColumnNameError
 from django_menus.menu import DividerItem, MenuItem, MenuMixin
 from django_modals.forms import CrispyForm
+from django_modals.helper import modal_button_method
 from django_modals.modals import FormModal, ModelFormModal
+from django_modals.permissions import is_permitted
 from django_modals.processes import (
     PERMISSION_DISABLE,
     PERMISSION_OFF,
@@ -24,7 +26,14 @@ from django_modals.widgets.widgets import Toggle
 
 from advanced_report_builder.exceptions import ReportError
 from advanced_report_builder.form_utils import PercentageWidget
-from advanced_report_builder.globals import FONT_SIZE_MAX, FONT_SIZE_MIN, NEW_REPORT_TYPES, DisplayOption, FontSize
+from advanced_report_builder.globals import (
+    FONT_SIZE_MAX,
+    FONT_SIZE_MIN,
+    NEW_REPORT_TYPES,
+    REPORT_EDIT_MODALS,
+    DisplayOption,
+    FontSize,
+)
 from advanced_report_builder.models import (
     Dashboard,
     DashboardReport,
@@ -339,8 +348,47 @@ class DashboardReportModal(ModelFormModal):
             self._report_options = self.object.report.reportoption_set.all()
         return self._report_options
 
+    def report_edit_modal(self):
+        """The url name of the report's own editor, if it has one and this user may open it: the same check a menu
+        item to it makes (the modal's view_permission), so it's offered to whoever the report's page offers it to."""
+        url_name = REPORT_EDIT_MODALS.get(self.object.report.instance_type)
+        if url_name is None:
+            return None
+        match = resolve(reverse(url_name, kwargs={'slug': '-'}))
+        view_class = match.func.view_class
+        if view_class.permission_checked() and not is_permitted(
+            self.request, 'modal', view_class.permission_name or url_name, view_class
+        ):
+            return None
+        return url_name
+
+    def button_edit_report(self, **_kwargs):
+        """Swap this for the report's own editor, which brings the dashboard along (DashboardReportFlowMixin): it
+        offers Shared, and saving it reloads the dashboard."""
+        url_name = self.report_edit_modal()
+        if url_name is None:
+            raise PermissionDenied
+        return self.modal_redirect(url_name, slug=f'pk-{self.object.report_id}-dashboard-{self.object.dashboard_id}')
+
     def form_setup(self, form, *_args, **_kwargs):
         layout = ['name_override', 'top', 'display_option', 'size']
+        if self.report_edit_modal():
+            # Its own settings for every dashboard and page it's on (fields, filters, style...), not just this one.
+            layout.insert(
+                0,
+                Div(
+                    HTML(
+                        modal_button_method(
+                            'Edit the report', 'edit_report', 'btn-outline-secondary btn-sm', font_awesome='fas fa-edit'
+                        )
+                    ),
+                    HTML(
+                        '<small class="text-muted ml-2">Its fields, filters and style, wherever it is shown. '
+                        'Changes below that are not saved yet are lost.</small>'
+                    ),
+                    css_class='mb-3 d-flex align-items-center',
+                ),
+            )
         form.add_trigger(
             'top',
             'onchange',
