@@ -48,7 +48,11 @@ from advanced_report_builder.utils import (
 from advanced_report_builder.variable_date import VariableDate
 from advanced_report_builder.views.charts_base import ChartJSTable
 from advanced_report_builder.views.helpers import QueryBuilderModelForm
-from advanced_report_builder.views.modals_base import DashboardReportFlowMixin, QueryBuilderModalBase
+from advanced_report_builder.views.modals_base import (
+    DashboardReportFlowMixin,
+    QueryBuilderModalBase,
+    ReportPreviewMixin,
+)
 from advanced_report_builder.views.report import ReportBase
 
 
@@ -425,7 +429,7 @@ class KanbanView(DataMergeUtils, ReportBase, FilterQueryMixin, TemplateView):
         return []
 
 
-class KanbanModal(DashboardReportFlowMixin, ModelFormModal):
+class KanbanModal(ReportPreviewMixin, DashboardReportFlowMixin, ModelFormModal):
     size = 'xl'
     process = PROCESS_EDIT_DELETE
     permission_delete = PERMISSION_OFF

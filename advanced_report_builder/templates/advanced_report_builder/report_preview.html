@@ -1,0 +1,143 @@
+{% comment %}
+    The live preview beside a report's editor (ReportPreviewMixin): the report as it would look with what is in the
+    form now, redrawn a moment after each change without saving anything. It moves itself out of the form, into a
+    column on the right, once the modal is on the page.
+{% endcomment %}
+{% load ajax_helpers %}
+{% lib_include 'dashboard' module='advanced_report_builder.includes' %}
+<div id="arb-report-preview" class="arb-report-preview">
+    <div class="arb-report-preview-heading">
+        <span>Preview</span>
+        {% if versions|length > 1 %}
+            <select id="arb-report-preview-version" class="custom-select custom-select-sm arb-report-preview-version"
+                    aria-label="The version to preview">
+                {% for version in versions %}<option value="{{ version.pk }}">{{ version.name }}</option>{% endfor %}
+            </select>
+        {% endif %}
+        <small class="text-muted" id="arb-report-preview-state">as it will look, from the form</small>
+    </div>
+    <div id="arb-report-preview-body" class="arb-report-preview-body"><p class="text-muted">Loading…</p></div>
+</div>
+<style>
+    .modal-dialog:has(#arb-report-preview) {
+        max-width: min(1600px, 96vw);
+    }
+
+    .arb-editor-split {
+        display: flex;
+        gap: 24px;
+        align-items: flex-start;
+    }
+
+    .arb-editor-split > form {
+        flex: 1 1 56%;
+        min-width: 0;
+    }
+
+    .arb-report-preview {
+        flex: 0 0 42%;
+        min-width: 0;
+        position: sticky;
+        top: 0;
+        max-height: 85vh;
+        overflow: auto;
+        padding: 12px;
+        border: 1px solid #e3e1ea;
+        border-radius: 12px;
+        background-color: #f6f5f9;
+    }
+
+    .arb-report-preview-heading {
+        display: flex;
+        justify-content: space-between;
+        align-items: baseline;
+        gap: 8px;
+        margin-bottom: 8px;
+        font-weight: 600;
+    }
+
+    .arb-report-preview-version {
+        width: auto;
+        max-width: 45%;
+        font-weight: 400;
+    }
+
+    /* The preview's own toolbar buttons do nothing useful here. */
+    .arb-report-preview-body .card-header .btn-group,
+    .arb-report-preview-body .dashboard-tile-buttons {
+        display: none;
+    }
+</style>
+<script>
+    // Once the rest of the modal has set itself up (select2, toggles, triggers): this comes first in the form, and
+    // moving the form before its own scripts have run stops them finding their fields.
+    setTimeout(function () {
+        var preview = $('#arb-report-preview');
+        var form = preview.closest('form');
+        if (form.length) {
+            // Out of the form, into a column beside it. The modal can redraw its form inside the column wrapper
+            // left from before (after a field's own editor closes, say): use that wrapper, and drop its old panel.
+            if (!form.parent().hasClass('arb-editor-split')) {
+                form.wrap('<div class="arb-editor-split"></div>');
+            }
+            form.parent().children('.arb-report-preview').not(preview).remove();
+            form.after(preview);
+        }
+        var modal = django_modal.modal_div();
+        var url = modal.attr('data-url');
+        var timer = null;
+
+        // The form's contents as text (files left out), to tell when anything in it has changed.
+        function contents() {
+            var data = new FormData(form[0]);
+            var text = [];
+            data.forEach(function (value, key) {
+                if (!(value instanceof File)) text.push(key + '=' + value);
+            });
+            return text.join('&');
+        }
+
+        var last = null;
+
+        function refresh() {
+            timer = null;
+            if (typeof (tinymce) != 'undefined') tinymce.triggerSave();
+            last = contents();
+            var data = new FormData(form[0]);
+            data.append('ajax', 'preview');
+            // The version to preview is beside the form, not in it.
+            var version = $('#arb-report-preview-version');
+            if (version.length) data.append('preview_version', version.val());
+            $('#arb-report-preview-state').text('updating…');
+            ajax_helpers.post_data(url, data, 0, {quiet: true});
+        }
+
+        function soon() {
+            if (timer) clearTimeout(timer);
+            timer = setTimeout(refresh, 700);
+        }
+
+        form.on('change input', ':input', soon);
+        $('#arb-report-preview-version').on('change', soon);
+        setTimeout(refresh, 600);  // after fields filled in by their own requests (a select2's ajax choices)
+
+        // Some fields are set by script with no change event: a field moved into a report's selection, a query built
+        // in the query builder. So also look for any change every moment, until the editor closes.
+        // Lanes, cells, descriptions, versions and fields are edited in modals of their own over the editor, which save
+        // straight away without touching its form: redraw when one closes.
+        $(document).off('hidden.bs.modal.arbpreview').on('hidden.bs.modal.arbpreview', function () {
+            if (document.body.contains(form[0])) soon();
+        });
+
+        var watch = setInterval(function () {
+            if (!document.body.contains(form[0])) {
+                clearInterval(watch);
+                $(document).off('hidden.bs.modal.arbpreview');
+                return;
+            }
+            if (last !== null && !timer && contents() !== last) {
+                soon();
+            }
+        }, 800);
+    }, 0);
+</script>

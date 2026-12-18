@@ -60,7 +60,11 @@ from advanced_report_builder.views.charts_base import ChartJSTable
 from advanced_report_builder.views.datatables.modal import TableFieldForm, TableFieldModal
 from advanced_report_builder.views.datatables.utils import TableUtilsMixin
 from advanced_report_builder.views.helpers import BreakdownModalSizeMixin, QueryBuilderModelForm
-from advanced_report_builder.views.modals_base import DashboardReportFlowMixin, QueryBuilderModalBase
+from advanced_report_builder.views.modals_base import (
+    DashboardReportFlowMixin,
+    QueryBuilderModalBase,
+    ReportPreviewMixin,
+)
 from advanced_report_builder.views.query_modal.mixin import MultiQueryModalMixin
 from advanced_report_builder.views.value_base import ValueBaseView
 from advanced_report_builder.widgets import SmallNumberInputWidget
@@ -134,7 +138,7 @@ def _and_rules(query_data, extra_group):
     return {'condition': 'AND', 'valid': True, 'rules': [deepcopy(query_data), extra_group]}
 
 
-class MultiValueModal(DashboardReportFlowMixin, ModelFormModal):
+class MultiValueModal(ReportPreviewMixin, DashboardReportFlowMixin, ModelFormModal):
     size = 'xl'
     process = PROCESS_EDIT_DELETE
     permission_delete = PERMISSION_OFF
