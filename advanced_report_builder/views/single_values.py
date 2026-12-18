@@ -55,6 +55,7 @@ from advanced_report_builder.views.modals_base import (
     DashboardReportFlowMixin,
     QueryBuilderModalBase,
     QueryBuilderModalBaseMixin,
+    ReportPreviewMixin,
 )
 from advanced_report_builder.views.query_modal.mixin import MultiQueryModalMixin
 from advanced_report_builder.views.targets.utils import TargetUtils
@@ -456,7 +457,7 @@ class SingleValueView(ValueBaseView):
         ]
 
 
-class SingleValueModal(DashboardReportFlowMixin, MultiQueryModalMixin, QueryBuilderModalBase):
+class SingleValueModal(ReportPreviewMixin, DashboardReportFlowMixin, MultiQueryModalMixin, QueryBuilderModalBase):
     template_name = 'advanced_report_builder/single_values/modal.html'
     process = PROCESS_EDIT_DELETE
     permission_delete = PERMISSION_OFF

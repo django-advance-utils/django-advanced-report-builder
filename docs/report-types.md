@@ -132,3 +132,12 @@ Each report type's class declares a `report_type_label` and a `report_type_icon`
 `Report.get_output_type_icon()` hands the icon over marked safe, so it is drawn as the icon even where the tables
 escape their cells (django-advanced-datatables 2.1.0, `DATATABLES_ESCAPE_CELLS`). A report type of your own declares
 its icon the same way: put only the icon's markup there, never text someone typed.
+
+## Live preview while editing
+
+A saved report's editor shows a **Preview** beside its form: the report drawn by its own view from what is in the form,
+without saving it, redrawn a moment after each change. It is drawn in the theme the report will be seen in (its
+dashboard's, when the editor was opened from one, or `REPORT_BUILDER_THEME`'s). A new report gets its preview once
+it has been saved, as its query versions don't exist until then. A table's rows come with the preview rather than
+being fetched, as a fetch would reach the saved report.
+

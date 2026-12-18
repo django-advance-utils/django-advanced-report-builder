@@ -25,6 +25,7 @@ from advanced_report_builder.views.modals_base import (
     DashboardReportFlowMixin,
     QueryBuilderModalBase,
     QueryBuilderModalBaseMixin,
+    ReportPreviewMixin,
 )
 from advanced_report_builder.views.query_modal.mixin import MultiQueryModalMixin
 
@@ -68,7 +69,7 @@ class PieChartView(ChartBaseView):
         return None
 
 
-class PieChartModal(DashboardReportFlowMixin, MultiQueryModalMixin, QueryBuilderModalBase):
+class PieChartModal(ReportPreviewMixin, DashboardReportFlowMixin, MultiQueryModalMixin, QueryBuilderModalBase):
     template_name = 'advanced_report_builder/charts/modal.html'
     process = PROCESS_EDIT_DELETE
     permission_delete = PERMISSION_OFF

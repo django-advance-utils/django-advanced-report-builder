@@ -36,7 +36,11 @@ from advanced_report_builder.utils import crispy_modal_link_args, get_report_bui
 from advanced_report_builder.views.charts_base import ChartJSTable
 from advanced_report_builder.views.datatables.utils import DescriptionColumn
 from advanced_report_builder.views.helpers import QueryBuilderModelForm
-from advanced_report_builder.views.modals_base import DashboardReportFlowMixin, QueryBuilderModalBase
+from advanced_report_builder.views.modals_base import (
+    DashboardReportFlowMixin,
+    QueryBuilderModalBase,
+    ReportPreviewMixin,
+)
 from advanced_report_builder.views.report import ReportBase
 
 
@@ -304,7 +308,7 @@ class CalendarView(DataMergeUtils, ReportBase, FilterQueryMixin, TemplateView):
         return []
 
 
-class CalendarModal(DashboardReportFlowMixin, ModelFormModal):
+class CalendarModal(ReportPreviewMixin, DashboardReportFlowMixin, ModelFormModal):
     size = 'xl'
     process = PROCESS_EDIT_DELETE
     permission_delete = PERMISSION_OFF

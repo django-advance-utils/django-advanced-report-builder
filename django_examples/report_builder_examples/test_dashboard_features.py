@@ -476,3 +476,52 @@ class SampleCommandTests(DashboardTestData):
         for dashboard in Dashboard.objects.all():
             self.dashboard_html(dashboard)
         self.assertEqual(Report.objects.filter(notes__startswith='Made by create_tile').count(), 4)
+
+
+# ---- the live preview beside a report's editor ----
+
+
+class ReportPreviewTests(DashboardTestData):
+    def post_preview(self, report, **changes):
+        data = {
+            'name': report.name,
+            'report_type': report.report_type_id,
+            'single_value_type': report.single_value_type,
+            'prefix_type': report.prefix_type,
+            'prefix': report.prefix or '',
+            'tile_colour': report.tile_colour or '',
+            'decimal_places': report.decimal_places,
+            'icon_type': report.icon_type,
+            'record_nav': 'on',
+            'item_order_ascending': 'on',
+            'ajax': 'preview',
+            **changes,
+        }
+        url = reverse('advanced_report_builder:single_value_modal', kwargs={'slug': f'pk-{report.pk}'})
+        response = self.client.post(url, data, **AJAX)
+        self.assertEqual(response.status_code, 200)
+        return json.dumps(response.json())
+
+    def test_the_editor_of_a_saved_report_has_a_preview(self):
+        report = self.single_value()
+        self.assertIn(
+            'arb-report-preview', self.modal_html('advanced_report_builder:single_value_modal', f'pk-{report.pk}')
+        )
+        self.assertNotIn('arb-report-preview', self.modal_html('advanced_report_builder:single_value_modal', '-'))
+
+    def test_it_draws_the_form_as_it_is_and_saves_nothing(self):
+        report = self.single_value(tile_colour='111111')
+        commands = self.post_preview(report, name='Renamed in the form', tile_colour='2D8B57')
+        self.assertIn('Renamed in the form', commands)
+        self.assertIn('--arb-tile-colour: #2D8B57', commands)
+        report.refresh_from_db()
+        self.assertEqual((report.name, report.tile_colour), ('contracts', '111111'))
+
+    def test_a_form_with_errors_says_so_instead(self):
+        report = self.single_value()
+        commands = self.post_preview(report, name='')
+        self.assertIn('The preview shows once the form has no errors', commands)
+
+    @override_settings(REPORT_BUILDER_THEME='modern')
+    def test_it_is_drawn_in_the_theme_it_will_be_seen_in(self):
+        self.assertIn('arb-report-page arb-theme-modern', self.post_preview(self.single_value()))

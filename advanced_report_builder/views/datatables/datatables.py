@@ -30,7 +30,10 @@ class TableView(ReportBase, TableUtilsMixin, DatatableView):
         self.table_report = self.report.tablereport
         self.dashboard_report = kwargs.get('dashboard_report')
         self.enable_edit = kwargs.get('enable_edit')
-        if self.dashboard_report:
+        if kwargs.get('preview'):
+            # The editor's preview sits over the report's own page or dashboard, which may show this table too.
+            self.table_id = f'tablepreview_{self.table_report.id}'
+        elif self.dashboard_report:
             self.table_id = f'tabledashboard_{self.dashboard_report.id}'
         else:
             self.table_id = f'table_{self.table_report.id}'
@@ -52,6 +55,10 @@ class TableView(ReportBase, TableUtilsMixin, DatatableView):
 
     def setup_table(self, table):
         table.extra_filters = restricted(self, self.extra_filters)
+        if self.kwargs.get('preview'):
+            # In the editor's preview (ReportPreviewMixin) the report is the form's, unsaved: a request for its
+            # rows would reach the saved one, so they come with the page.
+            table.ajax_data = False
         base_model = self.table_report.get_base_model()
         table_fields = self.table_report.table_fields
         pivot_fields = self.table_report.pivot_fields
