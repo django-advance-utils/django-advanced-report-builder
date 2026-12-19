@@ -618,8 +618,17 @@ class NewReportFlowTests(DashboardTestData):
 
     def test_a_form_with_errors_is_not_saved_for_a_version(self):
         reports = Report.objects.count()
-        post_new_single_value(self, name='', button='add_query')
+        post_new_single_value(self, decimal_places='lots', button='add_query')
         self.assertEqual(Report.objects.count(), reports)
+
+    def test_a_version_needs_no_name_on_the_report_yet(self):
+        commands = post_new_single_value(self, name='', button='add_query')
+        report = Report.objects.get(name='New Single Value')
+        self.assertIn(f'pk-{report.pk}-new-True-draft-', commands)
+        # Shown as it reopens, to be changed.
+        draft = MultiQueryModalMixin.draft_check(report.pk)
+        html = self.modal_html('advanced_report_builder:single_value_modal', f'pk-{report.pk}-new-True-draft-{draft}')
+        self.assertIn('value="New Single Value"', html)
 
     def test_cancel_throws_a_draft_away_but_not_a_report_given_a_made_up_draft(self):
         report = self.single_value('a draft')

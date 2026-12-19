@@ -81,8 +81,13 @@ class MultiQueryModalMixin:
 
     def save_then(self, button):
         form = self.get_form()
+        # A name isn't needed yet: a draft not given one is called "New <its type>" (shown as it reopens, to change).
+        if 'name' in form.fields:
+            form.fields['name'].required = False
         if not form.is_valid():
             return self.form_invalid(form)
+        if 'name' in form.fields and not form.cleaned_data.get('name'):
+            form.instance.name = f'New {form.instance.report_type_label}'
         self._then = button
         return self.form_valid(form)
 
