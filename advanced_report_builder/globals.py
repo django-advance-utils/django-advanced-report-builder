@@ -269,6 +269,20 @@ DISPLAY_OPTION_DOUBLE_CLASSES = {
 }
 
 
+class DashboardLayout(models.IntegerChoices):
+    """How a dashboard's reports are laid out. Rows is how dashboards have always been: each report a share of a row.
+    Grid: a 12-column grid, each report a box that can be moved and resized in edit mode."""
+
+    ROWS = 1, 'Rows'
+    GRID = 2, 'Grid'
+
+
+# The grid: its columns, and the size of a report's box until it's moved or resized (by what it shows).
+GRID_COLUMNS = 12
+GRID_DEFAULT_HEIGHTS = {'singlevaluereport': 2, 'multivaluereport': 4}
+GRID_DEFAULT_HEIGHT = 5
+
+
 class DisplaySizeOption(models.IntegerChoices):
     STANDARD = 1, 'Standard'
     LARGE = 2, 'Large'

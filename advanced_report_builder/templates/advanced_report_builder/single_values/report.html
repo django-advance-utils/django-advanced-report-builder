@@ -15,11 +15,11 @@
     }
 
     .single_value_link {
-        color: white;
+        color: inherit;
         text-decoration: none;
     }
     .single_value_link:hover {
-        color: white;
+        color: inherit;
         text-decoration: none;
     }
 
@@ -63,7 +63,8 @@
     /*
      * A tile's icon (SingleValueReport.icon_type), here rather than in dashboard.css so that it looks the same in a
      * report of its own and on a dashboard of any theme: a large rounded badge to the left of the value, as tall as
-     * the number and its title. In a solid tile it's white on a lighter patch of the colour; in a pale one it's in the
+     * the number and its title. In a solid tile it's in its text colour (white, or dark on a light colour) on a lighter patch of the colour; in a pale
+     * one it's in the
      * colour on a deeper wash of it (dashboard.css). It scales with the dashboard's font size.
      */
     .arb-tile-content:has(> .arb-tile-icon) {
@@ -97,8 +98,8 @@
         border-radius: 16px;
         font-size: calc(2.6rem * var(--arb-font-scale, 1));
         line-height: 1;
-        background-color: rgba(255, 255, 255, 0.18);
-        color: #fff;
+        background-color: color-mix(in srgb, var(--arb-tile-text, #fff) 18%, transparent);
+        color: var(--arb-tile-text, #fff);
         overflow: hidden;
     }
 
@@ -109,7 +110,7 @@
     }
 
     /*
-     * The styles' extras (style_extras.html), for any theme. On a solid tile the bar is white on a lighter patch; on a
+     * The styles' extras (style_extras.html), for any theme. On a solid tile the bar is in its text colour on a lighter patch; on a
      * pale one (a dashboard's, see dashboard.css) it's in the tile's colour on a deeper wash of it.
      */
     .arb-tile-description {
@@ -129,12 +130,12 @@
         margin-top: 18px;
         border-radius: 999px;
         overflow: hidden;
-        background-color: rgba(255, 255, 255, 0.3);
+        background-color: color-mix(in srgb, var(--arb-tile-text, #fff) 30%, transparent);
     }
 
     .arb-tile-bar-fill {
         border-radius: 999px;
-        background-color: #fff;
+        background-color: var(--arb-tile-text, #fff);
     }
 
     .arb-tile-segments {
@@ -142,7 +143,7 @@
     }
 
     .arb-tile-segments > div {
-        background-color: color-mix(in srgb, #fff var(--arb-seg, 100%), transparent);
+        background-color: color-mix(in srgb, var(--arb-tile-text, #fff) var(--arb-seg, 100%), transparent);
     }
 
     .arb-tile-caption {
@@ -189,7 +190,7 @@
         justify-content: center;
         border-radius: 1.1em;
         border: 3px solid var(--arb-tile-colour);
-        background-color: #fff;
+        background-color: var(--arb-tile-text, #fff);
         color: var(--arb-tile-colour) !important;
         font-weight: 700;
         line-height: 1;
@@ -205,7 +206,7 @@
 {% lib_include 'ChartJS' module='advanced_report_builder.includes' %}
 {% if tile_edit %}
     <div>
-        <div class="dashboard-tile detail arb-tile-{{ tile_fill }} arb-style-{{ tile_style|default:'standard' }}{% if tile_extras.value %} arb-value-override{% endif %} dashboard-tile-editable" style="--arb-tile-colour: #{{ tile_colour }}; background-color: var(--arb-tile-colour); color: white;">
+        <div class="dashboard-tile detail arb-tile-{{ tile_fill }} arb-style-{{ tile_style|default:'standard' }}{% if tile_extras.value %} arb-value-override{% endif %} dashboard-tile-editable" style="--arb-tile-colour: #{{ tile_colour }}; --arb-tile-text: #{{ tile_text }}; --arb-tile-ink: #{{ tile_ink }}; background-color: var(--arb-tile-colour); color: var(--arb-tile-text);">
             <div class="dashboard-tile-buttons">{{ menus.button_menu.render }}</div>
             <div class="content arb-tile-content" style="padding: 2px;">
                 {% if tile_icon %}<div class="arb-tile-icon" aria-hidden="true">{% if tile_icon.image %}<img src="{{ tile_icon.image }}" alt="">{% else %}<i class="{{ tile_icon.classes }}"></i>{% endif %}</div>{% endif %}
@@ -227,7 +228,7 @@
                     {% block button_menu %}{{ menus.button_menu.render }}{% endblock %}
                 </div>
             </div>
-            <div class="dashboard-tile detail arb-tile-{{ tile_fill }} arb-style-{{ tile_style|default:'standard' }}{% if tile_extras.value %} arb-value-override{% endif %}" style="--arb-tile-colour: #{{ tile_colour }}; background-color: var(--arb-tile-colour); color: white;">
+            <div class="dashboard-tile detail arb-tile-{{ tile_fill }} arb-style-{{ tile_style|default:'standard' }}{% if tile_extras.value %} arb-value-override{% endif %}" style="--arb-tile-colour: #{{ tile_colour }}; --arb-tile-text: #{{ tile_text }}; --arb-tile-ink: #{{ tile_ink }}; background-color: var(--arb-tile-colour); color: var(--arb-tile-text);">
                 <div class="content arb-tile-content" style="padding: 2px;">
                     {% if tile_icon %}<div class="arb-tile-icon" aria-hidden="true">{% if tile_icon.image %}<img src="{{ tile_icon.image }}" alt="">{% else %}<i class="{{ tile_icon.classes }}"></i>{% endif %}</div>{% endif %}
                     <div class="arb-tile-body">
@@ -240,7 +241,7 @@
 
 {% else %}
     <div>
-        <div class="dashboard-tile detail arb-tile-{{ tile_fill }} arb-style-{{ tile_style|default:'standard' }}{% if tile_extras.value %} arb-value-override{% endif %}" style="--arb-tile-colour: #{{ tile_colour }}; background-color: var(--arb-tile-colour); color: white;">
+        <div class="dashboard-tile detail arb-tile-{{ tile_fill }} arb-style-{{ tile_style|default:'standard' }}{% if tile_extras.value %} arb-value-override{% endif %}" style="--arb-tile-colour: #{{ tile_colour }}; --arb-tile-text: #{{ tile_text }}; --arb-tile-ink: #{{ tile_ink }}; background-color: var(--arb-tile-colour); color: var(--arb-tile-text);">
             <div class="content arb-tile-content" style="padding: 2px;">
                 {% if tile_icon %}<div class="arb-tile-icon" aria-hidden="true">{% if tile_icon.image %}<img src="{{ tile_icon.image }}" alt="">{% else %}<i class="{{ tile_icon.classes }}"></i>{% endif %}</div>{% endif %}
                 <div class="arb-tile-body">

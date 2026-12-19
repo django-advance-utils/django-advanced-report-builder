@@ -6,7 +6,27 @@
         $('#id_report_type').on('change', function (e) {
             $('#id_field').val('').trigger('change');
             $('#id_date_field').val('').trigger('change');
+            $('#id_category_field').val('').trigger('change');
         });
+
+        // A bar chart's bars for a field: besides the date settings its own trigger hides, the ones they show
+        // (a range's end date, a breakdown's fields and record nav) are hidden too, and come back as those say.
+        var axis_type = $('#id_axis_type');
+        if (axis_type.length) {
+            var by_dates_only = '#div_id_end_date_field, #div_id_breakdown_fields, #div_id_record_nav';
+            var follow_axis_type = function () {
+                setTimeout(function () {
+                    if (axis_type.val() === '2') {
+                        $(by_dates_only).hide();
+                    } else {
+                        $('#id_date_field_type').trigger('change');
+                        $('#id_show_breakdown').trigger('change');
+                    }
+                }, 0);
+            };
+            axis_type.on('change', follow_axis_type);
+            follow_axis_type();
+        }
     });
 </script>
 {% endblock %}

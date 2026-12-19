@@ -6,21 +6,28 @@ They run on Django's own test database: python manage.py test report_builder_exa
 
 import io
 import json
+import re
 from types import SimpleNamespace
 
-from django.core.exceptions import ImproperlyConfigured
+from django.core.exceptions import ImproperlyConfigured, ValidationError
 from django.core.management import call_command
 from django.test import TestCase, override_settings
 from django.urls import reverse
 from django.utils import timezone
 
 from advanced_report_builder.globals import (
+    ANNOTATION_CHOICE_COUNT,
+    ANNOTATION_VALUE_MONTH,
     NEW_REPORT_TYPES,
+    DashboardLayout,
     DashboardTheme,
+    DisplayOption,
+    DisplaySizeOption,
     FontSize,
     TileFill,
 )
 from advanced_report_builder.models import (
+    BarChartReport,
     Dashboard,
     DashboardReport,
     Report,
@@ -28,7 +35,13 @@ from advanced_report_builder.models import (
     ReportType,
     SingleValueReport,
 )
-from advanced_report_builder.utils import get_forced_theme, get_single_value_icons
+from advanced_report_builder.utils import (
+    contrast_ratio,
+    get_forced_theme,
+    get_single_value_icons,
+    parse_hex_colour,
+    tile_text_colours,
+)
 from advanced_report_builder.variable_date import VariableDate
 from advanced_report_builder.views.dashboard import DashboardModal
 from advanced_report_builder.views.modals_base import DashboardReportFlowMixin
@@ -239,6 +252,52 @@ class TileColourAndFillTests(DashboardTestData):
         modern_report.options = {'tile_fill': TileFill.SOLID.value}
         modern_report.save()
         self.assertIn('arb-tile-solid', self.tile_style(modern))
+
+    def test_the_text_shows_up_on_any_colour_unless_one_is_chosen(self):
+        dashboard = self.dashboard()
+        dashboard_report = self.on(dashboard, self.single_value(), options={'tile_colour': '23527c'})
+        # Dark: white text on it, and the number in the colour itself on its pale wash.
+        self.assertIn('--arb-tile-text: #ffffff; --arb-tile-ink: #23527c;', self.tile_style(dashboard))
+        # White: dark text on it, and the number in a grey that reads on the wash (not white on white).
+        dashboard_report.options = {'tile_colour': 'ffffff'}
+        dashboard_report.save()
+        style = self.tile_style(dashboard)
+        self.assertIn('--arb-tile-text: #26222b;', style)
+        self.assertNotIn('--arb-tile-ink: #ffffff', style)
+        dashboard_report.options = {'tile_colour': 'ffffff', 'tile_text_colour': 'aa0000'}
+        dashboard_report.save()
+        self.assertIn('--arb-tile-text: #aa0000; --arb-tile-ink: #aa0000;', self.tile_style(dashboard))
+
+    def test_a_shade_too_light_to_read_is_darkened_until_it_can_be(self):
+        white = (255, 255, 255)
+        for colour in ('ffffff', 'ffeb3b', '8bc34a', '23527c', '000000'):
+            text, ink = tile_text_colours(colour)
+            self.assertGreaterEqual(contrast_ratio(parse_hex_colour(ink), white), 4.5, colour)
+            self.assertGreaterEqual(contrast_ratio(parse_hex_colour(text), parse_hex_colour(colour)), 4.5, colour)
+        self.assertEqual(tile_text_colours('23527c'), ('ffffff', '23527c'))
+        self.assertEqual(tile_text_colours('nonsense'), ('ffffff', '26222b'))
+        # Only hex: not signed pairs that int() would take.
+        for odd in ('-f-f-f', '+f+f+f', 'ffffff80', ' 0x0f0 '):
+            self.assertIsNone(parse_hex_colour(odd), odd)
+        self.assertEqual(parse_hex_colour(' #FFF '), (255, 255, 255))
+
+    def test_a_light_text_colour_chosen_is_darkened_for_a_pale_tile(self):
+        # White chosen for a dark solid tile: white text on it, but a grey that reads on its pale wash.
+        text, ink = tile_text_colours('23527c', 'ffffff')
+        self.assertEqual(text, 'ffffff')
+        self.assertGreaterEqual(contrast_ratio(parse_hex_colour(ink), (255, 255, 255)), 4.5)
+        self.assertEqual(tile_text_colours('ffffff', 'aa0000'), ('aa0000', 'aa0000'))
+
+    def test_the_text_colour_is_in_the_dashboard_report_editor_and_kept_only_if_chosen(self):
+        dashboard_report = self.on(self.dashboard(), self.single_value())
+        form = SimpleNamespace(fields={}, cleaned_data={'tile_colour': '', 'tile_text_colour': '#AA0000'})
+        dashboard_report.report.singlevaluereport.dashboard_fields(form, dashboard_report, layout=[])
+        self.assertIn('tile_text_colour', form.fields)
+        dashboard_report.report.singlevaluereport.save_extra_dashboard_fields(form, dashboard_report)
+        self.assertEqual(dashboard_report.options, {'tile_text_colour': 'AA0000'})
+        form.cleaned_data['tile_text_colour'] = ''
+        dashboard_report.report.singlevaluereport.save_extra_dashboard_fields(form, dashboard_report)
+        self.assertEqual(dashboard_report.options, {})
 
 
 class IconTests(DashboardTestData):
@@ -469,6 +528,79 @@ class EditTheReportTests(DashboardTestData):
         self.assertEqual(response.status_code, 403)
 
 
+class DeleteFromTheDashboardTests(DashboardTestData):
+    def post(self, dashboard_report, button):
+        url = reverse('advanced_report_builder:dashboard_report_modal', kwargs={'slug': f'pk-{dashboard_report.pk}'})
+        response = self.client.post(url, {'button': button}, **AJAX)
+        self.assertEqual(response.status_code, 200)
+        return json.dumps(response.json())
+
+    def delete(self, dashboard_report):
+        """The question asked, then the answer Yes: the question back."""
+        question = self.post(dashboard_report, 'delete')
+        self.post(dashboard_report, 'confirm_delete')
+        self.assertFalse(DashboardReport.objects.filter(pk=dashboard_report.pk).exists())
+        return question
+
+    def test_an_unshared_report_off_its_last_dashboard_is_deleted_with_its_versions(self):
+        report = self.single_value(shared=False)
+        question = self.delete(self.on(self.dashboard(), report))
+        self.assertIn('deletes it completely', question)
+        self.assertFalse(Report.objects.filter(pk=report.pk).exists())
+        self.assertFalse(ReportQuery.objects.filter(report_id=report.pk).exists())
+
+    def test_a_shared_report_is_only_taken_off(self):
+        report = self.single_value(shared=True)
+        question = self.delete(self.on(self.dashboard(), report))
+        self.assertIn('The report itself is kept', question)
+        self.assertTrue(Report.objects.filter(pk=report.pk).exists())
+
+    def test_an_unshared_report_still_on_a_dashboard_is_only_taken_off(self):
+        report = self.single_value(shared=False)
+        board = self.dashboard()
+        for other in (self.on(self.dashboard('Other'), report), self.on(board, report)):  # elsewhere, or here again
+            question = self.delete(self.on(board, report))
+            self.assertIn('The report itself is kept', question)
+            self.assertTrue(Report.objects.filter(pk=report.pk).exists())
+            other.delete()
+
+    @override_settings(
+        DJANGO_ADVANCED_PERMISSION_CHECK='report_builder_examples.test_dashboard_features.deny_report_editors'
+    )
+    def test_someone_who_may_not_edit_the_report_only_takes_it_off(self):
+        report = self.single_value(shared=False)
+        question = self.delete(self.on(self.dashboard(), report))
+        self.assertIn('The report itself is kept', question)
+        self.assertTrue(Report.objects.filter(pk=report.pk).exists())
+
+    def test_it_is_decided_again_as_it_is_deleted(self):
+        report = self.single_value(shared=False)
+        dashboard_report = self.on(self.dashboard(), report)
+        self.assertIn('deletes it completely', self.post(dashboard_report, 'delete'))
+        Report.objects.filter(pk=report.pk).update(shared=True)  # made shared since the question
+        self.post(dashboard_report, 'confirm_delete')
+        self.assertTrue(Report.objects.filter(pk=report.pk).exists())
+
+    def test_a_multi_value_report_with_its_own_default_style_is_deleted(self):
+        from advanced_report_builder.models import MultiCellStyle, MultiValueReport
+
+        report = MultiValueReport.objects.create(name='grid', report_type=self.contract_type, rows=1, columns=1)
+        style = MultiCellStyle.objects.create(multi_value_report=report, name='plain')
+        MultiValueReport.objects.filter(pk=report.pk).update(default_multi_cell_style=style)
+        report = MultiValueReport.objects.get(pk=report.pk)
+        report.shared = False
+        report.save()
+        self.delete(self.on(self.dashboard(), report))
+        self.assertFalse(Report.objects.filter(pk=report.pk).exists())
+
+    def test_cancel_keeps_both(self):
+        report = self.single_value(shared=False)
+        dashboard_report = self.on(self.dashboard(), report)
+        self.post(dashboard_report, 'delete')
+        self.assertTrue(DashboardReport.objects.filter(pk=dashboard_report.pk).exists())
+        self.assertTrue(Report.objects.filter(pk=report.pk).exists())
+
+
 # ---- the sample commands ----
 
 
@@ -486,6 +618,336 @@ class SampleCommandTests(DashboardTestData):
         for dashboard in Dashboard.objects.all():
             self.dashboard_html(dashboard)
         self.assertEqual(Report.objects.filter(notes__startswith='Made by create_tile').count(), 4)
+
+
+# ---- a bar chart by a field, and a card's link ----
+
+
+def chart_rows(html):
+    """The rows a bar chart draws from (its table's data, in the page): [[label, value], ...]."""
+    match = re.search(r'"data": (\[\[.*?\]\]), "targets"', html)
+    return json.loads(match.group(1)) if match else []
+
+
+class BarChartByFieldTests(DashboardTestData):
+    """Contracts: temperature Hot 2, Warm 1, Cold 1; company Acme 2, Birch Ltd 1, Cedar & Co 1; valid Yes 2, No 2."""
+
+    def chart(self, category_field='temperature', **fields):
+        fields = {
+            'axis_scale': ANNOTATION_VALUE_MONTH,
+            'date_field': '',
+            'show_blank_dates': False,
+            'axis_type': BarChartReport.AxisType.FIELD,
+            **fields,
+        }
+        report = BarChartReport.objects.create(
+            name='By a field',
+            report_type=self.contract_type,
+            category_field=category_field,
+            axis_value_type=ANNOTATION_CHOICE_COUNT,
+            fields=[{'field': 'currency_amount', 'title': 'Contracts'}],
+            **fields,
+        )
+        ReportQuery.objects.create(report=report, name='Standard', order=1)
+        return report
+
+    def rows(self, report):
+        response = self.client.get(reverse('report_builder_examples:view_report', args=[report.slug]))
+        self.assertEqual(response.status_code, 200)
+        return chart_rows(response.content.decode())
+
+    def test_one_bar_for_each_choice_counted(self):
+        self.assertEqual(self.rows(self.chart()), [['Cold', '1'], ['Warm', '1'], ['Hot', '2']])
+
+    def test_one_bar_for_each_related_record_by_its_name(self):
+        # A name is data in the page's script, not markup: it can't end the script early.
+        Company.objects.filter(name='Birch Ltd').update(name='Birch</script><b>x')
+        self.assertNotIn(
+            '</script><b>x',
+            self.client.get(
+                reverse('report_builder_examples:view_report', args=[self.chart('company').slug])
+            ).content.decode(),
+        )
+        Company.objects.filter(name__startswith='Birch').update(name='Birch Ltd')
+        self.assertEqual(
+            sorted(self.rows(self.chart('company'))), [['Acme', '2'], ['Birch Ltd', '1'], ['Cedar & Co', '1']]
+        )
+
+    def test_yes_and_no_for_a_yes_no_field(self):
+        self.assertEqual(sorted(self.rows(self.chart('valid'))), [['No', '2'], ['Yes', '2']])
+
+    def test_no_value_has_a_bar_that_says_so(self):
+        from advanced_report_builder.views.bar_charts import NO_CATEGORY_LABEL, BarChartView
+
+        for name, value, expected in (('temperature', 2, 'Hot'), ('company', None, NO_CATEGORY_LABEL)):
+            view = BarChartView()
+            view.chart_report = SimpleNamespace(category_field=name)
+            columns = []
+            view.get_category_field(columns, Contract)
+            label = columns[0].lambda_function
+            self.assertEqual(label(value), expected)
+            self.assertEqual(label(None), NO_CATEGORY_LABEL)
+            self.assertEqual(label(''), NO_CATEGORY_LABEL)
+
+    def test_a_chart_saved_with_date_settings_on_still_draws_its_fields_bars(self):
+        report = self.chart(show_blank_dates=True, show_breakdown=True)
+        response = self.client.get(reverse('report_builder_examples:view_report', args=[report.slug]))
+        html = response.content.decode()
+        self.assertEqual(chart_rows(html), [['Cold', '1'], ['Warm', '1'], ['Hot', '2']])
+        self.assertNotIn("type: 'time'", html)
+        self.assertNotIn('bar_chart_show_breakdown', html)
+        report.refresh_from_db()
+        self.assertTrue(report.show_breakdown)
+
+    def test_a_field_that_is_not_there_says_so(self):
+        report = self.chart('no_such_field')
+        response = self.client.get(reverse('report_builder_examples:view_report', args=[report.slug]))
+        self.assertIn('The field the bars are for (no_such_field) is not on', response.content.decode())
+
+    def test_date_charts_are_as_before(self):
+        report = self.chart(category_field=None, axis_type=BarChartReport.AxisType.DATE, date_field='start_date')
+        rows = self.rows(report)
+        self.assertEqual(sum(int(v) for _label, v in rows), 4)
+        self.assertNotIn('Hot', json.dumps(rows))
+
+    # ---- the editor ----
+
+    def post(self, slug, **changes):
+        data = {
+            'name': 'Made in the editor',
+            'report_type': self.contract_type.pk,
+            'bar_chart_orientation': BarChartReport.BarChartOrientation.VERTICAL,
+            'axis_value_type': ANNOTATION_CHOICE_COUNT,
+            'axis_type': BarChartReport.AxisType.FIELD,
+            'category_field': 'temperature',
+            'axis_scale': '',
+            'date_field_type': BarChartReport.DATE_FIELD_SINGLE,
+            'date_field': '',
+            'fields': json.dumps([{'field': 'currency_amount', 'title': 'Contracts'}]),
+            **changes,
+        }
+        url = reverse('advanced_report_builder:bar_chart_modal', kwargs={'slug': slug})
+        return self.client.post(url, data, **AJAX)
+
+    def test_a_new_chart_can_be_by_a_field_without_a_date(self):
+        response = self.post('-')
+        self.assertEqual(response.status_code, 200)
+        self.assertNotIn('is-invalid', response.content.decode())
+        report = BarChartReport.objects.get(name='Made in the editor')
+        self.assertEqual((report.axis_type, report.category_field), (BarChartReport.AxisType.FIELD, 'temperature'))
+        self.assertFalse(report.show_breakdown)
+
+    def test_by_a_field_needs_its_field(self):
+        self.post('-', category_field='')
+        self.assertFalse(BarChartReport.objects.filter(name='Made in the editor').exists())
+
+    def test_by_dates_still_needs_a_date_and_a_scale(self):
+        self.post('-', axis_type=BarChartReport.AxisType.DATE)
+        self.assertFalse(BarChartReport.objects.filter(name='Made in the editor').exists())
+        self.post(
+            '-', axis_type=BarChartReport.AxisType.DATE, date_field='start_date', axis_scale=ANNOTATION_VALUE_MONTH
+        )
+        self.assertTrue(BarChartReport.objects.filter(name='Made in the editor').exists())
+
+    def test_the_field_list_is_for_the_report_type_chosen(self):
+        url = reverse('advanced_report_builder:bar_chart_modal', kwargs={'slug': '-'})
+        for report_type, present, absent in (
+            (self.contract_type, 'temperature', 'date'),
+            (self.payment_type, 'company', 'temperature'),
+        ):
+            body = {'select2': 'category_field', 'report_type': str(report_type.pk), 'search': ''}
+            response = self.client.post(url, json.dumps(body), content_type='application/json', **AJAX)
+            names = [r['id'] for r in response.json()['results']]
+            self.assertIn(present, names)
+            self.assertNotIn(absent, names)
+
+
+class CardLinkTests(DashboardTestData):
+    def test_a_card_with_text_and_an_address_has_the_link_at_its_foot(self):
+        board = self.dashboard()
+        self.on(board, self.single_value('linked'), order=1, link_text='Open <the> board', link_url='/report/x/')
+        self.on(board, self.single_value('text only'), order=2, link_text='No address')
+        html = self.dashboard_html(board)
+        self.assertIn('<a href="/report/x/">Open &lt;the&gt; board', html)
+        self.assertEqual(html.count('class="arb-card-link"'), 1)
+        self.assertNotIn('No address', html)
+        # Its script puts it in the report's own card: the last .report-card (a pivot table's filters come first),
+        # or a top tile. That it lands there in a browser is checked by tests/test_dashboard_theme.py.
+        self.assertIn('querySelectorAll(".card.report-card")', html)
+
+    def test_an_address_saved_without_the_check_is_not_shown(self):
+        board = self.dashboard()
+        self.on(board, self.single_value(), order=1, link_text='Click me', link_url='javascript:alert(1)')
+        html = self.dashboard_html(board)
+        self.assertNotIn('Click me', html)
+        self.assertNotIn('javascript:alert', html)
+
+    def test_half_a_link_is_an_error_in_the_editor(self):
+        board = self.dashboard()
+        card = self.on(board, self.single_value(), order=1)
+        url = reverse('advanced_report_builder:dashboard_report_modal', kwargs={'slug': f'pk-{card.pk}'})
+        for data, field in (({'link_text': 'Open'}, 'link_url'), ({'link_url': '/x/'}, 'link_text')):
+            response = self.client.post(url, {'size': card.size, 'display_option': card.display_option, **data}, **AJAX)
+            self.assertIn(f'div_id_{field}', response.content.decode())
+            card.refresh_from_db()
+            self.assertEqual((card.link_text, card.link_url), ('', ''))
+
+    def test_only_a_page_here_or_a_web_address(self):
+        field = DashboardReport._meta.get_field('link_url')
+        for good in ('', '/report/x/', 'https://example.com/a', 'http://example.com'):
+            field.run_validators(good)
+        for bad in (
+            'javascript:alert(1)',
+            '//evil.example.com',
+            '/\\evil.example.com',
+            '/a b',
+            'report/x',
+            'ftp://x.com',
+        ):
+            with self.assertRaises(ValidationError):
+                field.run_validators(bad)
+
+    def test_its_settings_are_in_the_card_editor(self):
+        board = self.dashboard()
+        card = self.on(board, self.single_value(), order=1)
+        html = self.modal_html('advanced_report_builder:dashboard_report_modal', f'pk-{card.pk}')
+        self.assertIn('id_link_text', html)
+        self.assertIn('id_link_url', html)
+
+    def test_the_every_report_type_sample_builds_and_links_its_chart_to_the_board(self):
+        call_command('create_report_types_dashboard', stdout=io.StringIO())
+        board = Dashboard.objects.get(name='Every report type')
+        self.assertEqual(board.dashboardreport_set.count(), 10)
+        html = self.dashboard_html(board)
+        self.assertIn('Open the contracts board', html)
+
+
+# ---- a Grid dashboard ----
+
+
+class DashboardGridTests(DashboardTestData):
+    def grid_board(self, **fields):
+        board = self.dashboard(layout=DashboardLayout.GRID, display_option=DisplayOption.TWO_PER_ROW, **fields)
+        self.top = self.on(board, self.single_value('top'), order=1, top=True)
+        self.first = self.on(board, self.single_value('first'), order=1)
+        self.large = self.on(board, self.single_value('large'), order=2, size=DisplaySizeOption.LARGE)
+        self.third = self.on(board, self.single_value('third'), order=3)
+        return board
+
+    def boxes(self, html):
+        """Each box on the page: {dashboard report id: (x, y, w, h)}."""
+        found = re.findall(r'gs-id="(\d+)" gs-x="(\d+)" gs-y="(\d+)"\s+gs-w="(\d+)" gs-h="(\d+)"', html)
+        return {int(i): tuple(int(v) for v in rest) for i, *rest in found}
+
+    def save(self, board, items, edit=True):
+        name = 'edit_dashboard' if edit else 'view_dashboard'
+        url = reverse(f'report_builder_examples:{name}', args=[board.slug])
+        body = {'ajax': 'save_grid', 'items': items}
+        return self.client.post(url, json.dumps(body), content_type='application/json', **AJAX)
+
+    def test_rows_is_the_default_and_draws_no_grid(self):
+        board = self.dashboard()
+        self.on(board, self.single_value(), order=1)
+        self.assertEqual(board.layout, DashboardLayout.ROWS)
+        html = self.dashboard_html(board)
+        self.assertNotIn('grid-stack-item', html)
+        self.assertIn('dashboard_item', html)
+
+    def test_a_new_grid_is_laid_out_as_its_rows_were(self):
+        board = self.grid_board()
+        boxes = self.boxes(self.dashboard_html(board))
+        self.assertEqual(boxes[self.top.pk], (0, 0, 12, 2))
+        self.assertEqual(boxes[self.first.pk], (0, 2, 6, 2))
+        # Large is double: a whole row of two per row, so it starts the next row.
+        self.assertEqual(boxes[self.large.pk], (0, 4, 12, 2))
+        self.assertEqual(boxes[self.third.pk], (0, 6, 6, 2))
+
+    def test_a_box_moved_or_resized_keeps_its_place_and_the_rest_go_below(self):
+        board = self.grid_board()
+        DashboardReport.objects.filter(pk=self.third.pk).update(grid_x=3, grid_y=0, grid_w=9, grid_h=4)
+        boxes = self.boxes(self.dashboard_html(board))
+        self.assertEqual(boxes[self.third.pk], (3, 0, 9, 4))
+        self.assertEqual(boxes[self.top.pk], (0, 4, 12, 2))
+
+    def test_edit_mode_saves_where_the_boxes_are_kept_within_the_grid(self):
+        board = self.grid_board()
+        other = self.on(self.dashboard('other'), self.single_value('elsewhere'), order=1)
+        items = [
+            {'id': self.first.pk, 'x': 6, 'y': 1, 'w': 6, 'h': 3},
+            {'id': self.large.pk, 'x': 10, 'y': -4, 'w': 40, 'h': 999},
+            {'id': other.pk, 'x': 1, 'y': 1, 'w': 1, 'h': 1},
+            {'id': 'nonsense'},
+        ]
+        self.assertEqual(self.save(board, items).status_code, 200)
+        self.first.refresh_from_db()
+        self.large.refresh_from_db()
+        other.refresh_from_db()
+        self.assertEqual((self.first.grid_x, self.first.grid_y, self.first.grid_w, self.first.grid_h), (6, 1, 6, 3))
+        self.assertEqual((self.large.grid_x, self.large.grid_y, self.large.grid_w, self.large.grid_h), (0, 0, 12, 50))
+        self.assertIsNone(other.grid_w)
+
+    def test_a_report_this_user_may_not_see_is_given_a_box_too(self):
+        from report_builder_examples.models import ReportPermission
+
+        board = self.grid_board()
+        ReportPermission.objects.create(report=self.large.report, requires_superuser=True)
+        DashboardReport.objects.filter(pk=self.third.pk).update(grid_x=0, grid_y=0, grid_w=4, grid_h=3)
+        self.client.force_login(UserProfile.objects.create_user('plain', 'plain@example.com', 'secret'))
+        html = self.dashboard_html(board)
+        self.assertIn('No permission to view', html)
+        boxes = self.boxes(html)
+        self.assertEqual(len(boxes), 4)
+        self.assertEqual(boxes[self.large.pk][2:], (12, 2))  # its own box, found by its id
+
+    def test_odd_saves_are_ignored(self):
+        board = self.grid_board()
+        for items in (5, 'x', [5], [{'id': self.first.pk, 'x': 1e999}]):
+            self.assertEqual(self.save(board, items).status_code, 200)
+        self.first.refresh_from_db()
+        self.assertIsNone(self.first.grid_w)
+
+    def test_view_mode_saves_nothing(self):
+        board = self.grid_board()
+        self.save(board, [{'id': self.first.pk, 'x': 6, 'y': 1, 'w': 6, 'h': 3}], edit=False)
+        self.first.refresh_from_db()
+        self.assertIsNone(self.first.grid_w)
+
+    def test_layout_is_in_the_dashboards_editor(self):
+        self.assertIn('layout', dashboard_modal_fields())
+
+    def test_a_grid_has_no_top_every_single_value_is_a_tile_and_the_rest_keep_their_cards(self):
+        board = self.grid_board()
+        chart = self.on(board, BarChartByFieldTests.chart(self), order=4, top=True)
+        self.assertTrue(self.first.shown_as_tile())
+        self.assertTrue(self.top.shown_as_tile())
+        self.assertFalse(chart.shown_as_tile())
+        html = self.dashboard_html(board)
+        self.assertEqual(html.count('<div class="card report-card">'), 1)
+        self.assertNotIn('id="top_reports"', html)
+
+        rows = self.dashboard('rows')
+        self.assertTrue(self.on(rows, self.single_value('a top one'), order=1, top=True).shown_as_tile())
+        self.assertFalse(self.on(rows, self.single_value('in a row'), order=1).shown_as_tile())
+
+    def test_a_grids_report_editor_has_no_top_switch(self):
+        from advanced_report_builder.views.dashboard import DashboardReportModal
+
+        def fields(dashboard_report):
+            modal = DashboardReportModal()
+            modal.object = dashboard_report
+            return modal.form_fields
+
+        self.grid_board()
+        self.assertNotIn('top', fields(self.first))
+        self.assertIn('top', fields(self.on(self.dashboard('rows'), self.single_value('in a row'), order=1)))
+
+    def test_back_to_rows_keeps_the_grid_for_next_time(self):
+        board = self.grid_board()
+        self.save(board, [{'id': self.first.pk, 'x': 6, 'y': 1, 'w': 6, 'h': 3}])
+        Dashboard.objects.filter(pk=board.pk).update(layout=DashboardLayout.ROWS)
+        self.assertNotIn('grid-stack-item', self.dashboard_html(Dashboard.objects.get(pk=board.pk)))
+        self.first.refresh_from_db()
+        self.assertEqual(self.first.grid_w, 6)
 
 
 # ---- the live preview beside a report's editor ----

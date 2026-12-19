@@ -1,6 +1,7 @@
 from django.apps import apps
 from django.conf import settings
 from django.contrib.contenttypes.models import ContentType
+from django.core.exceptions import ValidationError
 from django.core.validators import MaxValueValidator, MinValueValidator
 from django.db import models
 from django.forms import CharField, ChoiceField
@@ -29,6 +30,7 @@ from advanced_report_builder.globals import (
     FONT_SIZE_MIN,
     PREFIX_TYPE_AUTOMATIC,
     PREFIX_TYPE_CHOICES,
+    DashboardLayout,
     DashboardTheme,
     DisplayOption,
     DisplaySizeOption,
@@ -519,7 +521,8 @@ class SingleValueReport(Report):
         return self.SingleValueType.is_percentage(self.single_value_type)
 
     def dashboard_fields(self, form, dashboard_report, layout):
-        """Its colour on this dashboard, over its version's and its own, and how the colour fills the tile."""
+        """Its colour on this dashboard, over its version's and its own, its text colour (worked out from the colour,
+        unless one is chosen) and how the colour fills the tile."""
         options = dashboard_report.options or {}
         form.fields['tile_colour'] = CharField(
             required=False,
@@ -531,16 +534,27 @@ class SingleValueReport(Report):
         form.fields['tile_fill'] = ChoiceField(
             required=False, choices=TileFill.choices, initial=options.get('tile_fill', TileFill.THEME), label='Fill'
         )
-        layout += ['tile_colour', 'tile_fill']
+        form.fields['tile_text_colour'] = CharField(
+            required=False,
+            widget=ColourPickerWidget,
+            initial=options.get('tile_text_colour'),
+            label='Text colour',
+            help_text='Leave blank for one that shows up on the colour.',
+        )
+        layout += ['tile_colour', 'tile_text_colour', 'tile_fill']
 
     def save_extra_dashboard_fields(self, form, dashboard_report):
         options = dashboard_report.options or {}
         colour = (form.cleaned_data.get('tile_colour') or '').lstrip('#')
         fill = int(form.cleaned_data.get('tile_fill') or TileFill.THEME)
+        text_colour = (form.cleaned_data.get('tile_text_colour') or '').lstrip('#')
         options.pop('tile_colour', None)
+        options.pop('tile_text_colour', None)
         options.pop('tile_fill', None)
         if colour:
             options['tile_colour'] = colour
+        if text_colour:
+            options['tile_text_colour'] = text_colour
         if fill != TileFill.THEME:
             options['tile_fill'] = fill
         dashboard_report.options = options
@@ -554,10 +568,20 @@ class BarChartReport(Report):
         VERTICAL = 1, 'Vertical'
         HORIZONTAL = 2, 'Horizontal'
 
+    class AxisType(models.IntegerChoices):
+        DATE = 1, 'Dates'  # a bar for each day, week, month... of date_field
+        FIELD = 2, 'A field'  # a bar for each value of category_field: each stage, each temperature...
+
     DATE_FIELD_SINGLE = 1
     DATE_FIELD_RANGE = 2
 
     DATE_FIELD_CHOICES = ((DATE_FIELD_SINGLE, 'Single'), (DATE_FIELD_RANGE, 'Range'))
+
+    axis_type = models.PositiveSmallIntegerField(
+        choices=AxisType.choices, default=AxisType.DATE, verbose_name='Bars for'
+    )
+    # With axis_type FIELD: the field whose values the bars are (one with choices, a foreign key, a yes/no...).
+    category_field = models.CharField(max_length=200, blank=True, null=True, verbose_name='Field')
 
     axis_scale = models.PositiveSmallIntegerField(choices=ANNOTATION_VALUE_CHOICES)
 
@@ -589,6 +613,9 @@ class BarChartReport(Report):
 
     def is_orientation_vertical(self):
         return self.bar_chart_orientation == self.BarChartOrientation.VERTICAL
+
+    def is_by_field(self):
+        return self.axis_type == self.AxisType.FIELD
 
     def get_chart_scale(self):
         return ANNOTATION_CHART_SCALE[self.axis_scale]
@@ -1072,6 +1099,12 @@ class Dashboard(TimeStampedModel):
         default=DisplayOption.TWO_PER_ROW,
     )
     theme = models.PositiveSmallIntegerField(choices=DashboardTheme.choices, default=DashboardTheme.CLASSIC)
+    # Rows, as dashboards have always been, or a grid its reports are moved and resized on (DashboardReport.grid_*).
+    layout = models.PositiveSmallIntegerField(
+        choices=DashboardLayout.choices,
+        default=DashboardLayout.ROWS,
+        help_text='Grid: drag the reports to move them and drag a corner to resize them, in edit mode.',
+    )
     # How big the text of its reports is. A report on the dashboard can have its own (DashboardReport.font_size()).
     font_size_type = models.PositiveSmallIntegerField(
         choices=FontSize.choices, default=FontSize.STANDARD, verbose_name='Font size'
@@ -1116,6 +1149,15 @@ class Dashboard(TimeStampedModel):
         return super().save(*args, **kwargs)
 
 
+def validate_card_link_url(value):
+    """A card's link goes to a page on this site or a web address: nothing else (no javascript: and the like)."""
+    on_site = value.startswith('/') and not value.startswith(('//', '/\\'))
+    if value and (
+        any(c.isspace() or ord(c) < 32 for c in value) or not (on_site or value.startswith(('https://', 'http://')))
+    ):
+        raise ValidationError('Start it with / for a page on this site, or with https:// for a web address.')
+
+
 class DashboardReport(TimeStampedModel):
     dashboard = models.ForeignKey(Dashboard, on_delete=models.CASCADE)
     order = models.PositiveSmallIntegerField()
@@ -1128,6 +1170,43 @@ class DashboardReport(TimeStampedModel):
     report_query = models.ForeignKey(ReportQuery, blank=True, null=True, on_delete=models.CASCADE)
     show_options = models.BooleanField(default=True)
     options = models.JSONField(null=True, blank=True)
+    # A link at the foot of its card, to where its numbers come from (a list, a board...). Only shown with both.
+    # Where its box is on a Grid dashboard, in grid columns and rows. Blank until it's moved or resized: until then it's
+    # placed as it is in Rows. Kept when the dashboard goes back to Rows.
+    grid_x = models.PositiveSmallIntegerField(null=True, blank=True)
+    grid_y = models.PositiveSmallIntegerField(null=True, blank=True)
+    grid_w = models.PositiveSmallIntegerField(null=True, blank=True)
+    grid_h = models.PositiveSmallIntegerField(null=True, blank=True)
+    link_text = models.CharField(max_length=100, blank=True, default='', help_text='Such as "Open the lead board".')
+    link_url = models.CharField(
+        max_length=500,
+        blank=True,
+        default='',
+        validators=[validate_card_link_url],
+        help_text='A page on this site (starting with /) or a web address (starting with https://).',
+    )
+
+    def has_card_link(self):
+        """Its card shows its link only with both its text and an address that passes the check again here: a row
+        written without the form (fixtures, an import) never got it."""
+        if not (self.link_text and self.link_url):
+            return False
+        try:
+            validate_card_link_url(self.link_url)
+        except ValidationError:
+            return False
+        return True
+
+    def in_grid(self):
+        return self.dashboard.layout == DashboardLayout.GRID
+
+    def shown_as_tile(self):
+        """Drawn bare, without its card's header (title and buttons): a report along the top of a Rows dashboard. A
+        Grid dashboard has no top (its Top switch is hidden): there every single value is a tile, its title beside
+        its number, and everything else keeps its card."""
+        if self.in_grid():
+            return self.report.instance_type == 'singlevaluereport'
+        return self.top
 
     def font_size(self):
         """The size of this report's text, as a percentage: its own if it has one, or the dashboard's."""

@@ -113,8 +113,9 @@ body:has(.arb-theme-modern) {
  * arb-tile-pale or arb-tile-solid, styled below for any theme. ----
  */
 
-/* A tile standing on its own (a top report) is a card itself. */
-.arb-theme-modern #top_reports .dashboard-tile.detail {
+/* A tile standing on its own (a top report, or a single value on a Grid dashboard) is a card itself. */
+.arb-theme-modern #top_reports .dashboard-tile.detail,
+.arb-theme-modern .arb-grid .arb-report > div > .dashboard-tile.detail {
     border: 1px solid transparent;
     box-shadow: 0 1px 2px rgba(38, 34, 43, 0.04);
     padding: 28px 28px 24px;
@@ -244,7 +245,9 @@ body:has(.arb-theme-modern) {
 /*
  * ---- A single value's fill, in any theme ----
  * Pale: a wash of the tile's colour behind the number, the number in the colour, a border and target bar track in
- * deeper washes of it. Solid: the colour itself behind the number (the tile's own inline style), the text in white.
+ * deeper washes of it. Solid: the colour itself behind the number (the tile's own inline style), the text in white,
+ * or dark on a light colour. A pale tile's number, icon and bar are in --arb-tile-ink: the colour, or a darker shade
+ * of it when it's too light to read on the wash. A text colour chosen for the tile is both (utils.tile_text_colours).
  */
 
 .dashboard-tile.detail.arb-tile-pale[style] {
@@ -253,7 +256,7 @@ body:has(.arb-theme-modern) {
 }
 
 .dashboard-tile.detail.arb-tile-pale[style] h1 {
-    color: var(--arb-tile-colour);
+    color: var(--arb-tile-ink, var(--arb-tile-colour));
 }
 
 .dashboard-tile.detail.arb-tile-pale .single_value_link,
@@ -270,22 +273,22 @@ body:has(.arb-theme-modern) {
 }
 
 .arb-theme-modern .dashboard-tile.detail.arb-tile-solid[style] .arb-tile-body > div > .d-flex > div:first-child {
-    color: rgba(255, 255, 255, 0.85);
+    color: color-mix(in srgb, var(--arb-tile-text, #fff) 85%, transparent);
 }
 
 .arb-theme-modern .dashboard-tile.detail.arb-tile-solid .single_value_separator {
-    color: rgba(255, 255, 255, 0.5);
+    color: color-mix(in srgb, var(--arb-tile-text, #fff) 50%, transparent);
 }
 
 .arb-theme-modern .dashboard-tile.detail.arb-tile-solid .progress {
-    background-color: rgba(255, 255, 255, 0.3);
+    background-color: color-mix(in srgb, var(--arb-tile-text, #fff) 30%, transparent);
 }
 
 /* A single value's icon in a pale tile: in the tile's colour, on a deeper wash of it (the rest is in the tile's
    own template, single_values/report.html, so that it looks the same everywhere). */
 .dashboard-tile.arb-tile-pale .arb-tile-icon {
     background-color: color-mix(in srgb, var(--arb-tile-colour) 16%, #fff);
-    color: var(--arb-tile-colour);
+    color: var(--arb-tile-ink, var(--arb-tile-colour));
 }
 
 /* ---- The single value styles' extras on a dashboard (the rest is in single_values/report.html) ---- */
@@ -296,7 +299,7 @@ body:has(.arb-theme-modern) {
 }
 
 .dashboard-tile.arb-tile-pale .arb-tile-bar-fill {
-    background-color: var(--arb-tile-colour);
+    background-color: var(--arb-tile-ink, var(--arb-tile-colour));
 }
 
 .dashboard-tile.arb-tile-pale .arb-tile-segments {
@@ -304,11 +307,11 @@ body:has(.arb-theme-modern) {
 }
 
 .dashboard-tile.arb-tile-pale .arb-tile-segments > div {
-    background-color: color-mix(in srgb, var(--arb-tile-colour) var(--arb-seg, 100%), #fff);
+    background-color: color-mix(in srgb, var(--arb-tile-ink, var(--arb-tile-colour)) var(--arb-seg, 100%), #fff);
 }
 
 .dashboard-tile.arb-tile-pale.arb-style-icon_badge .arb-tile-content:has(> .arb-tile-icon) .arb-tile-body h1 {
-    background-color: var(--arb-tile-colour);
+    background-color: var(--arb-tile-ink, var(--arb-tile-colour));
     border-color: #fff;
     color: #fff !important;
 }
@@ -328,7 +331,7 @@ body:has(.arb-theme-modern) {
 }
 
 .arb-theme-modern .dashboard-tile.detail.arb-tile-pale[style] .arb-tile-value {
-    color: var(--arb-tile-colour);
+    color: var(--arb-tile-ink, var(--arb-tile-colour));
 }
 
 /* Modern orders the body itself (the count, the title beside it, the extras underneath): it stays a row. */
@@ -355,4 +358,106 @@ body:has(.arb-theme-modern) {
 
 .arb-theme-modern .dashboard-tile.detail.arb-style-icon_badge[style] .arb-tile-body > p {
     font-size: calc(1.35rem * var(--arb-font-scale, 1));
+}
+
+/* A link at the foot of a report's card (DashboardReport.link_text / link_url) */
+.arb-card-link {
+    padding: 0.6rem 1.25rem;
+    border-top: 1px solid rgba(0, 0, 0, 0.08);
+    font-size: calc(0.875rem * var(--arb-font-scale, 1));
+}
+
+.arb-card-link a {
+    font-weight: 600;
+    text-decoration: none;
+}
+
+.arb-card-link a:hover,
+.arb-card-link a:focus {
+    text-decoration: underline;
+}
+
+.arb-tile-solid .arb-card-link {
+    border-top-color: rgba(255, 255, 255, 0.3);
+}
+
+.arb-tile-solid .arb-card-link a {
+    color: inherit;
+}
+
+/* A Grid dashboard (dashboard/grid.html): each report fills its box, and scrolls in it if it has more to show. */
+.arb-grid {
+    clear: both;
+}
+
+.arb-grid .grid-stack-item-content {
+    overflow: auto;
+}
+
+.arb-grid .grid-stack-item-content > .arb-report,
+.arb-grid .grid-stack-item-content > .arb-report > .card,
+.arb-grid .grid-stack-item-content > .arb-report > div:has(> .card.report-card),
+.arb-grid .grid-stack-item-content > .arb-report > div > .card.report-card,
+.arb-grid .grid-stack-item-content > .arb-report > .dashboard-tile,
+.arb-grid .grid-stack-item-content > .arb-report > div:has(> .dashboard-tile),
+.arb-grid .grid-stack-item-content > .arb-report > div > .dashboard-tile:only-child {
+    height: 100%;
+    margin-bottom: 0;
+}
+
+/* A chart fills its box: its card is a column, and the part with the canvas takes the height left under the header
+   (Chart.js sizes to it, and redraws when the box is resized). Anything else scrolls in its box. */
+.arb-grid .grid-stack-item-content > .arb-report > .card,
+.arb-grid .grid-stack-item-content > .arb-report > div > .card.report-card {
+    display: flex;
+    flex-direction: column;
+}
+
+/* A card in a wrapper of its own (a funnel's col-12): the wrapper is just the box, no gutter. */
+.arb-grid .grid-stack-item-content > .arb-report > div:has(> .card.report-card) {
+    padding: 0;
+    float: none;
+}
+
+/* A funnel (d3-funnel) is drawn as tall as the element it's drawn in: that fills the box too, and the funnel is
+   redrawn to it when the box is resized (its script redraws on a window resize). Known by its tile's class, not its
+   svg: a redraw takes the svg away first, and the element mustn't collapse while it's gone. */
+.arb-grid .card > .dashboard-tile.detail:has(canvas),
+.arb-grid .card > .dashboard-tile.detail.arb-funnel {
+    flex: 1 1 0;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+    margin-bottom: 0;
+}
+
+.arb-grid .card > .dashboard-tile.detail:has(canvas) > .content,
+.arb-grid .card > .dashboard-tile.detail.arb-funnel > .content {
+    flex: 1 1 0;
+    min-height: 0;
+    position: relative;
+}
+
+.arb-grid .card > .dashboard-tile.detail:has(canvas) > .content > *:has(canvas),
+.arb-grid .card > .dashboard-tile.detail:has(canvas) canvas,
+.arb-grid .card > .dashboard-tile.detail.arb-funnel > .content > div {
+    height: 100% !important;
+}
+
+.arb-grid .content > div > svg[id^="d3-funnel"] {
+    display: block;
+}
+
+.arb-grid-edit .grid-stack-item:not(.ui-draggable-disabled) > .grid-stack-item-content {
+    cursor: move;
+}
+
+.arb-grid-edit .grid-stack-item > .grid-stack-item-content {
+    outline: 1px dashed rgba(0, 0, 0, 0.15);
+    outline-offset: -1px;
+}
+
+.arb-grid .grid-stack-placeholder > .placeholder-content {
+    background: rgba(0, 123, 255, 0.08);
+    border: 2px dashed rgba(0, 123, 255, 0.4);
 }

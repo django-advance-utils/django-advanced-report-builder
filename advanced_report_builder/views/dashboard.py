@@ -4,6 +4,7 @@ from ajax_helpers.mixins import AjaxHelpers
 from crispy_forms.layout import HTML, Div, Fieldset
 from django.conf import settings
 from django.core.exceptions import PermissionDenied
+from django.db import transaction
 from django.db.models import Q
 from django.forms import ChoiceField, IntegerField, ModelChoiceField
 from django.http import Http404
@@ -20,6 +21,7 @@ from django_modals.permissions import is_permitted
 from django_modals.processes import (
     PERMISSION_DISABLE,
     PERMISSION_OFF,
+    PROCESS_DELETE,
     PROCESS_EDIT_DELETE,
 )
 from django_modals.widgets.select2 import Select2
@@ -30,14 +32,20 @@ from advanced_report_builder.form_utils import PercentageWidget
 from advanced_report_builder.globals import (
     FONT_SIZE_MAX,
     FONT_SIZE_MIN,
+    GRID_COLUMNS,
+    GRID_DEFAULT_HEIGHT,
+    GRID_DEFAULT_HEIGHTS,
     NEW_REPORT_TYPES,
     REPORT_EDIT_MODALS,
+    DashboardLayout,
     DisplayOption,
+    DisplaySizeOption,
     FontSize,
 )
 from advanced_report_builder.models import (
     Dashboard,
     DashboardReport,
+    MultiValueReport,
     Report,
     ReportQuery,
 )
@@ -161,6 +169,7 @@ class ViewDashboardBase(AjaxHelpers, MenuMixin, TemplateView):
                         dashboard_report=dashboard_report, extra_class_name=extra_class_name, error_message=e.value
                     )
                 report['render'] = self.wrap_report(dashboard_report=dashboard_report, render=report['render'])
+                report['dashboard_report'] = dashboard_report
                 if dashboard_report.top:
                     top_reports.append(report)
                 else:
@@ -174,20 +183,128 @@ class ViewDashboardBase(AjaxHelpers, MenuMixin, TemplateView):
 
         context['reports'] = reports
         context['enable_edit'] = self.enable_edit
+        # A Grid dashboard: one list, the top reports first, each with its box (dashboard/grid.html).
+        context['dashboard_grid'] = self.dashboard.layout == DashboardLayout.GRID
+        if context['dashboard_grid']:
+            context['grid_reports'] = self.place_on_grid(top_reports=top_reports, reports=reports)
         # For the element around the dashboard's reports: dashboard/css/dashboard.css styles them by it.
         context['dashboard_theme_class'] = self.dashboard.theme_class(self.request)
         return context
+
+    def place_on_grid(self, top_reports, reports):
+        """Each report's box on the grid, as report['grid'] (x, y, w, h). One that has been moved or resized keeps its
+        own; the rest are placed as they are in Rows (each its share of a row, Large double, reports that were along
+        the top in a row first), after the ones with their own, each as tall as what it shows needs. gridstack moves
+        boxes up to fill gaps, as in Rows."""
+        top_class_width = {
+            DisplayOption.css_class(value): GRID_COLUMNS // value
+            for value in (
+                DisplayOption.ONE_PER_ROW,
+                DisplayOption.TWO_PER_ROW,
+                DisplayOption.THREE_PER_ROW,
+                DisplayOption.FOUR_PER_ROW,
+            )
+        }
+        top_width = top_class_width.get(self.get_top_report_class(top_reports), 4)
+        # A report this user may not see is shown by the host's report_no_permission, which may not have given its
+        # entry the DashboardReport: found by its id if it has one; else it takes the default box.
+        by_id = {dashboard_report.id: dashboard_report for dashboard_report in self.dashboard.dashboardreport_set.all()}
+        for report in top_reports + reports:
+            if report.get('dashboard_report') is None:
+                report['dashboard_report'] = by_id.get(report.get('id'))
+        placed = [r for r in top_reports + reports if r['dashboard_report'] and r['dashboard_report'].grid_w]
+        bottom = max(
+            (
+                (r['dashboard_report'].grid_y or 0) + (r['dashboard_report'].grid_h or GRID_DEFAULT_HEIGHT)
+                for r in placed
+            ),
+            default=0,
+        )
+        x, y, row_height = 0, bottom, 0
+        for report in top_reports + reports:
+            dashboard_report = report['dashboard_report']
+            if dashboard_report is None:
+                width, height = GRID_COLUMNS // 2, GRID_DEFAULT_HEIGHT
+                if x + width > GRID_COLUMNS:
+                    x, y, row_height = 0, y + row_height, 0
+                report['grid'] = {'x': x, 'y': y, 'w': width, 'h': height}
+                x += width
+                row_height = max(row_height, height)
+                continue
+            if dashboard_report.grid_w:
+                report['grid'] = {
+                    'x': dashboard_report.grid_x or 0,
+                    'y': dashboard_report.grid_y or 0,
+                    'w': dashboard_report.grid_w,
+                    'h': dashboard_report.grid_h or GRID_DEFAULT_HEIGHT,
+                }
+                continue
+            if dashboard_report.top:
+                width = top_width
+            else:
+                per_row = dashboard_report.display_option or self.dashboard.display_option
+                width = GRID_COLUMNS // per_row if per_row else GRID_COLUMNS // 2
+                if dashboard_report.size == DisplaySizeOption.LARGE:
+                    width = min(GRID_COLUMNS, width * 2)
+            height = GRID_DEFAULT_HEIGHTS.get(dashboard_report.report.instance_type, GRID_DEFAULT_HEIGHT)
+            if x + width > GRID_COLUMNS:
+                x, y, row_height = 0, y + row_height, 0
+            report['grid'] = {'x': x, 'y': y, 'w': width, 'h': height}
+            x += width
+            row_height = max(row_height, height)
+        return top_reports + reports
+
+    def ajax_save_grid(self, **kwargs):
+        """Where a Grid dashboard's reports are, after one is moved or resized: [{id, x, y, w, h}]. Only in edit mode,
+        and only this dashboard's own reports; each kept within the grid."""
+        if not self.enable_edit:
+            raise PermissionDenied
+        items = {}
+        given = kwargs.get('items')
+        for item in given if isinstance(given, list) else []:
+            try:
+                items[int(item['id'])] = [int(item.get(key) or 0) for key in ('x', 'y', 'w', 'h')]
+            except (AttributeError, KeyError, OverflowError, TypeError, ValueError):
+                continue
+        changed = []
+        for dashboard_report in self.dashboard.dashboardreport_set.filter(id__in=items):
+            x, y, w, h = items[dashboard_report.id]
+            w = min(max(w, 1), GRID_COLUMNS)
+            dashboard_report.grid_x = min(max(x, 0), GRID_COLUMNS - w)
+            dashboard_report.grid_y = min(max(y, 0), 1000)
+            dashboard_report.grid_w = w
+            dashboard_report.grid_h = min(max(h, 1), 50)
+            changed.append(dashboard_report)
+        DashboardReport.objects.bulk_update(changed, ['grid_x', 'grid_y', 'grid_w', 'grid_h'])
+        return self.command_response()
 
     @staticmethod
     def wrap_report(dashboard_report, render):
         """Put a report's render in an element that carries its font size (DashboardReport.font_size()), as
         --arb-font-scale: dashboard/css/dashboard.css sizes its text by it, and so does the dashboard's chart code."""
         size = dashboard_report.font_size()
+        link = ''
+        if dashboard_report.has_card_link():
+            # The link goes in at the foot of the report's own card: the last .report-card (a pivot table's filter
+            # panel is one too, before it), or a top tile, which has no card. Done from here, so no template needs it.
+            link_id = f'arb-card-link-{dashboard_report.pk}'
+            link = format_html(
+                '<div class="arb-card-link" id="{}"><a href="{}">{} <span aria-hidden="true">&rarr;</span></a></div>'
+                '<script>(function () {{ var l = document.getElementById("{}"); if (!l) return; '
+                'var cards = l.parentElement.querySelectorAll(".card.report-card"), '
+                'c = cards.length ? cards[cards.length - 1] : l.parentElement.querySelector(".dashboard-tile"); '
+                'if (c) c.appendChild(l); }})();</script>',
+                link_id,
+                dashboard_report.link_url,
+                dashboard_report.link_text,
+                link_id,
+            )
         return format_html(
-            '<div class="arb-report{}" style="--arb-font-scale: {};">{}</div>',
+            '<div class="arb-report{}" style="--arb-font-scale: {};">{}{}</div>',
             '' if size == 100 else ' arb-font-scaled',
             f'{size / 100:g}',
             render,
+            link,
         )
 
     def call_error_view(self, dashboard_report, extra_class_name, error_message):
@@ -279,7 +396,7 @@ class DashboardModal(ModelFormModal):
     def form_fields(self):
         # With a theme set for all of them (REPORT_BUILDER_THEME) a dashboard has no theme of its own to choose.
         theme = [] if get_forced_theme(self.request) else ['theme']
-        return ['name', 'display_option', *theme, 'font_size_type', 'font_size']
+        return ['name', 'layout', 'display_option', *theme, 'font_size_type', 'font_size']
 
     widgets = {'font_size': PercentageWidget}
     process = PROCESS_EDIT_DELETE
@@ -309,7 +426,10 @@ class DashboardReportModal(ModelFormModal):
 
     @property
     def form_fields(self):
-        fields = ['name_override', 'top', 'display_option', 'size']
+        fields = ['name_override', 'top', 'display_option', 'size', 'link_text', 'link_url']
+        if self.object.in_grid():
+            # A Grid dashboard has no top: each report goes where it's dragged (DashboardReport.shown_as_tile).
+            fields.remove('top')
         report_obj = getattr(self.object.report, self.object.report.instance_type)
         if report_obj.show_dashboard_query():
             fields += [
@@ -325,6 +445,44 @@ class DashboardReportModal(ModelFormModal):
         'show_versions': Toggle(attrs={'data-onstyle': 'success', 'data-on': 'YES', 'data-off': 'NO'}),
         'show_options': Toggle(attrs={'data-onstyle': 'success', 'data-on': 'YES', 'data-off': 'NO'}),
     }
+
+    # ---- Delete: takes the report off this dashboard, and an unshared one off its last dashboard deletes it ----
+    # A report that isn't shared is only on its dashboards: not in the list of reports, not offered to another
+    # dashboard's Add Report. Taken off the last of them, nothing could reach it again, so it goes too (its versions
+    # and all). A shared one, or one still on a dashboard (this one, with another version, say), is only taken off;
+    # so is one this user may not edit (its editor's permission), which isn't theirs to delete.
+
+    def deletes_report(self, report=None):
+        report = report or self.object.report
+        if report.shared or DashboardReport.objects.filter(report=report).exclude(pk=self.object.pk).exists():
+            return False
+        # A type with an editor: only someone who may open it. One without (a custom report) has no such check.
+        return REPORT_EDIT_MODALS.get(report.instance_type) is None or self.report_edit_modal() is not None
+
+    def button_delete(self, **_kwargs):
+        if self.deletes_report():
+            message = (
+                'This report isn’t shared and isn’t on any other dashboard: deleting it here deletes it completely, '
+                'with its versions. Are you sure?'
+            )
+        else:
+            message = 'Take this report off the dashboard? The report itself is kept.'
+        return self.confirm(
+            message, self.delete_title, button_function='confirm_delete', button_group_type='yes_cancel', size='md'
+        )
+
+    def button_confirm_delete(self, **kwargs):
+        with transaction.atomic():
+            # Decided again as it's deleted, on the report locked: not on what the question said, which may be stale
+            # (made shared, or put on another dashboard, since).
+            report = Report.objects.select_for_update().get(pk=self.object.report_id)
+            deletes_report = self.process in (PROCESS_DELETE, PROCESS_EDIT_DELETE) and self.deletes_report(report)
+            response = super().button_confirm_delete(**kwargs)
+            if deletes_report:
+                # Its default cell style is one of its own, and protected: let go of it first.
+                MultiValueReport.objects.filter(pk=report.pk).update(default_multi_cell_style=None)
+                report.delete()
+        return response
 
     def get_report_options(self):
         if self._report_options is None:
@@ -354,7 +512,7 @@ class DashboardReportModal(ModelFormModal):
         return self.modal_redirect(url_name, slug=f'pk-{self.object.report_id}-dashboard-{self.object.dashboard_id}')
 
     def form_setup(self, form, *_args, **_kwargs):
-        layout = ['name_override', 'top', 'display_option', 'size']
+        layout = [field for field in ('name_override', 'top', 'display_option', 'size') if field in form.fields]
         if self.report_edit_modal():
             # Its own settings for every dashboard and page it's on (fields, filters, style...), not just this one.
             layout.insert(
@@ -372,21 +530,23 @@ class DashboardReportModal(ModelFormModal):
                     css_class='mb-3 d-flex align-items-center',
                 ),
             )
-        form.add_trigger(
-            'top',
-            'onchange',
-            [
-                {
-                    'selector': '#div_id_display_option',
-                    'values': {'checked': 'hide'},
-                    'default': 'show',
-                },
-            ],
-        )
+        if 'top' in form.fields:
+            form.add_trigger(
+                'top',
+                'onchange',
+                [
+                    {
+                        'selector': '#div_id_display_option',
+                        'values': {'checked': 'hide'},
+                        'default': 'show',
+                    },
+                ],
+            )
         form.fields[
             'name_override'
         ].help_text = f'Original report name "{self.object.report.name}". Leave blank to keep this name.'
         self.add_font_size_fields(form=form, layout=layout)
+        layout.append(Fieldset('Link at the foot of the card', 'link_text', 'link_url'))
         report_obj = getattr(self.object.report, self.object.report.instance_type)
         report_obj.dashboard_fields(form=form, dashboard_report=self.object, layout=layout)
         if report_obj.show_dashboard_query():
@@ -456,6 +616,14 @@ class DashboardReportModal(ModelFormModal):
         elif size_type and size_type != FontSize.CUSTOM:
             options['font_size_type'] = size_type
         instance.options = options
+
+    def clean(self, form, cleaned_data):
+        # The card's link shows only with both: say so, rather than save half of one that never shows.
+        text, url = cleaned_data.get('link_text'), cleaned_data.get('link_url')
+        if text and not url and 'link_url' not in form.errors:
+            form.add_error('link_url', 'Add the address the link goes to, or clear its text.')
+        elif url and not text:
+            form.add_error('link_text', 'Add the text the link shows, or clear its address.')
 
     def form_valid(self, form):
         instance = form.save(commit=False)

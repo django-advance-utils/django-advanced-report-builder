@@ -11,13 +11,22 @@ from playwright.sync_api import expect
 
 @pytest.fixture(scope='module', autouse=True)
 def sample_dashboards(reset_database):
-    """The two sample commands' dashboards: "Sales & Traffic" and "Tile styles" (Modern) / "Tile styles (Classic)"."""
-    for command in ('create_sample_dashboard', 'create_tile_styles_dashboard'):
+    """The sample commands' dashboards: "Sales & Traffic", "Tile styles" (Modern) / "Tile styles (Classic)" and
+    "Every report type"."""
+    for command in ('create_sample_dashboard', 'create_tile_styles_dashboard', 'create_report_types_dashboard'):
         subprocess.run(
             [*_get_compose_cmd(), 'exec', '-T', 'django_report_builder', 'python', 'manage.py', command],
             check=True,
             capture_output=True,
         )
+
+
+def manage_shell(code):
+    subprocess.run(
+        [*_get_compose_cmd(), 'exec', '-T', 'django_report_builder', 'python', 'manage.py', 'shell', '-c', code],
+        check=True,
+        capture_output=True,
+    )
 
 
 def open_page(page, path):
@@ -166,3 +175,63 @@ def test_the_theme_menu_gives_every_page_its_theme(authenticated_page):
     page.get_by_text('Each dashboard chooses').click()
     page.wait_for_load_state('networkidle')
     expect(page.locator('.arb-dashboard')).to_have_class('arb-dashboard arb-theme-classic')
+
+
+def test_a_cards_link_is_at_the_foot_of_its_own_card(authenticated_page):
+    page = authenticated_page
+    # The sample's temperature chart links to its board; a top tile (which has no card) gets one here.
+    manage_shell(
+        'from advanced_report_builder.models import DashboardReport as D; '
+        "D.objects.filter(dashboard__slug='tile_styles').order_by('order').filter(pk__in=D.objects.filter("
+        "dashboard__slug='tile_styles').order_by('order').values('pk')[:1]).update("
+        "top=True, link_text='Open the tile list', link_url='/')"
+    )
+    open_page(page, '/dashboards/every_report_type/')
+    link = page.get_by_role('link', name='Open the contracts board')
+    expect(link).to_be_visible()
+    assert link.evaluate("a => !!a.closest('.card.report-card') && a.closest('.card').contains(a)")
+    assert link.evaluate("a => a.closest('.card.report-card').lastElementChild === a.closest('.arb-card-link')")
+    open_page(page, '/dashboards/tile_styles/')
+    tile_link = page.get_by_role('link', name='Open the tile list')
+    expect(tile_link).to_be_visible()
+    assert tile_link.evaluate("a => !!a.closest('.dashboard-tile')")
+
+
+def test_a_grid_dashboards_boxes_are_resized_in_edit_mode_and_kept(authenticated_page):
+    page = authenticated_page
+    # A Grid copy of "Every report type", so the sample's own stays in Rows.
+    manage_shell(
+        'from advanced_report_builder.models import Dashboard, DashboardReport as D; '
+        "src = Dashboard.objects.get(slug='every_report_type'); "
+        "d = Dashboard.objects.create(name='Grid test', slug='grid_test', layout=2, theme=src.theme); "
+        '[D.objects.create(dashboard=d, report=r.report, order=r.order, size=r.size) '
+        "for r in src.dashboardreport_set.order_by('order')]"
+    )
+    open_page(page, '/dashboards/grid_test/')
+    assert page.evaluate("() => document.querySelector('.arb-grid').gridstack.opts.staticGrid")
+    # The funnel, drawn once to the width it finds, is redrawn to its box's once the grid has sized it.
+    funnel = page.locator('.grid-stack-item:has(svg)').first
+    assert funnel.locator('svg').bounding_box()['width'] > 0.9 * funnel.locator('.content').bounding_box()['width']
+    # ...and as tall: its card fills the box, and the funnel its card (not d3-funnel's own 400px).
+    assert funnel.locator('.card').bounding_box()['height'] > 0.95 * funnel.bounding_box()['height']
+    assert funnel.locator('svg').bounding_box()['height'] > 0.9 * funnel.locator('.content').bounding_box()['height']
+    open_page(page, '/dashboards/edit/grid_test/')
+    item = page.locator('.grid-stack-item').first
+    height = int(item.get_attribute('gs-h'))
+    item.hover()
+    handle = item.locator('.ui-resizable-se').bounding_box()
+    page.mouse.move(handle['x'] + handle['width'] / 2, handle['y'] + handle['height'] / 2)
+    page.mouse.down()
+    page.mouse.move(handle['x'], handle['y'] + 160, steps=15)
+    page.mouse.up()
+    page.wait_for_load_state('networkidle')
+    page.wait_for_timeout(500)
+    resized = int(item.get_attribute('gs-h'))
+    assert resized > height
+    # A chart redraws to fill its box.
+    canvas = item.locator('canvas')
+    if canvas.count():
+        assert canvas.bounding_box()['height'] > 0.6 * item.bounding_box()['height']
+    item_id = item.get_attribute('gs-id')
+    open_page(page, '/dashboards/grid_test/')
+    assert int(page.locator(f'.grid-stack-item[gs-id="{item_id}"]').get_attribute('gs-h')) == resized

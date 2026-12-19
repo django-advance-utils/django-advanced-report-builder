@@ -30,6 +30,31 @@ The `display_option` field controls how reports are arranged:
 
 Each dashboard report can also override the dashboard-level display option with its own `display_option` setting.
 
+## Grid layout
+
+A dashboard's **Layout** is **Rows** (the default, as dashboards have always been) or **Grid**.
+
+- **Grid:** the reports sit on a 12-column grid. In edit mode, drag a report to move it and drag its bottom-right
+  corner to resize it. The others move up to fill gaps. Each move or resize is saved straight away, on that report's
+  place on the dashboard (`DashboardReport.grid_x`, `grid_y`, `grid_w`, `grid_h`).
+- **Fixed in view mode:** outside edit mode the grid can't be changed.
+- **First switch to Grid:** a report that hasn't been moved yet is placed as it is in Rows. That is its share of a
+  row, Large is double, and top reports sit in a row along the top.
+- **Charts** fill their box and redraw when it's resized. Anything taller than its box scrolls inside it.
+- **Narrow screens:** below 768px the grid is one column, and nothing is saved there.
+- **Back to Rows:** the grid positions are kept, so switching back to Grid restores them.
+
+It uses [gridstack.js](https://gridstackjs.com/) (MIT), which is included in the `dashboard` lib include. A dashboard
+template shows a Grid dashboard with the library's template:
+
+```django
+{% if dashboard_grid %}
+    {% include 'advanced_report_builder/dashboard/grid.html' %}
+{% else %}
+    ... the rows, as before ...
+{% endif %}
+```
+
 ## Themes
 
 A dashboard's **Theme** is Classic (the look dashboards have always had, and the default) or Modern: white rounded
@@ -94,6 +119,8 @@ Each report within a dashboard supports:
 | `report_query` | Use a specific query version |
 | `show_options` | Show options selector |
 | `options` | Pre-selected option |
+| `grid_x`, `grid_y`, `grid_w`, `grid_h` | Its box on a Grid dashboard (blank until it's moved or resized) |
+| `link_text`, `link_url` | A link at the foot of the report's card, such as "Open the lead board" to the page its numbers come from. Shown only when both are set. The address is a page on this site (starting with `/`) or a web address (starting with `https://` or `http://`) |
 
 ## Settings
 

@@ -22,6 +22,14 @@ class QueryBuilder(SourceBase):
     js_filename = ['query-builder.min.js', 'known-rules.js']
 
 
+class GridStack(SourceBase):
+    """gridstack.js 14.1.1 (MIT, see its LICENSE): a Grid dashboard's boxes, moved and resized in edit mode."""
+
+    static_path = 'advanced_report_builder/gridstack/'
+    js_filename = 'gridstack-all.js'
+    css_filename = 'gridstack.min.css'
+
+
 class DashboardInclude(SourceBase):
     static_path = 'advanced_report_builder/dashboard/'
     js_filename = 'dashboard.js'
@@ -78,7 +86,7 @@ class FullCalendarYearView(SourceBase):
 packages = {
     'query_builder': [JQueryExtendext, Dot, QueryBuilder],
     'full_calendar': [Moment, FullCalendar, FullCalendarYearView],
-    'dashboard': [DashboardInclude],
+    'dashboard': [GridStack, DashboardInclude],
     'funnel': [D3, D3Funnel],
     'record_nav': [RecordNavInclude],
 }
