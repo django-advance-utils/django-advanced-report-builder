@@ -28,7 +28,14 @@ class DraftFlowMixin(EditReportsPermissionMixin):
     def get_then_buttons(self):
         return (*self.then_buttons, *self.child_editors)
 
+    # {then button: url name of the editor it opens}, for a then button that isn't a child editor's: checked as a
+    # child editor's is, before a draft's made for it.
+    then_editors = {}
+
     def save_then(self, button):
+        url_name = self.child_editors[button][0] if button in self.child_editors else self.then_editors.get(button)
+        if url_name and not modal_permitted(self.request, url_name):
+            raise PermissionDenied  # before a draft's made for it
         form = self.get_form()
         # A name isn't needed yet: a draft not given one is called "New <its type>" (shown as it reopens, to change).
         if 'name' in form.fields:

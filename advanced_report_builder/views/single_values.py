@@ -471,6 +471,10 @@ class SingleValueView(ValueBaseView):
 
 class SingleValueModal(ReportPreviewMixin, DashboardReportFlowMixin, MultiQueryModalMixin, QueryBuilderModalBase):
     then_buttons = ('add_query', 'add_option')
+    then_editors = {
+        'add_query': 'advanced_report_builder:query_modal',
+        'add_option': 'advanced_report_builder:single_value_option_modal',
+    }
     template_name = 'advanced_report_builder/single_values/modal.html'
     process = PROCESS_EDIT_DELETE
     permission_delete = PERMISSION_OFF

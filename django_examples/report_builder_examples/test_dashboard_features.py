@@ -82,10 +82,16 @@ def deny_edit_reports(request, kind, name, obj=None):
 
 
 def deny_lanes_and_bar_charts(request, kind, name, obj=None):
-    """A DJANGO_ADVANCED_PERMISSION_CHECK that refuses two editors, by name: a kanban's lanes, and a bar chart."""
+    """A DJANGO_ADVANCED_PERMISSION_CHECK that refuses three editors, by name: a kanban's lanes, a bar chart, and
+    a version."""
     return not (
         kind == 'modal'
-        and name in {'advanced_report_builder:kanban_lane_modal', 'advanced_report_builder:bar_chart_modal'}
+        and name
+        in {
+            'advanced_report_builder:kanban_lane_modal',
+            'advanced_report_builder:bar_chart_modal',
+            'advanced_report_builder:query_modal',
+        }
     )
 
 
@@ -1320,6 +1326,59 @@ class EditReportsPermissionTests(DashboardTestData):
         self.client.post(url, {'name': 'not made', 'notes': '', 'button': 'add_lane'}, **AJAX)
         self.assertEqual(Report.objects.count(), reports)
 
+    # The modals that don't make or change a report: the dashboard's quick edits, a breakdown, picking an option.
+    # Targets are kept apart from reports (their own page), so ask their own names.
+    NOT_EDITORS = {
+        'DashboardModal',
+        'DashboardReportModal',
+        'DashboardAddReportModal',
+        'BarChartShowBreakdownModal',
+        'MultiValueShowBreakdownModal',
+        'SingleValueShowBreakdownModal',
+        'SelectOptionModal',
+        'TargetModal',
+        'TargetColourModal',
+    }
+
+    def test_every_modal_but_the_quick_edits_asks_it(self):
+        from advanced_report_builder.urls import urlpatterns
+
+        views = {getattr(pattern.callback, 'view_class', None) for pattern in urlpatterns}
+        modals = {view for view in views if hasattr(view, 'modal_permission')}
+        self.assertGreater(len(modals), 30)
+        for modal in modals:
+            with self.subTest(modal.__name__):
+                self.assertEqual(getattr(modal, 'edits_reports', False), modal.__name__ not in self.NOT_EDITORS)
+
+    @override_settings(
+        DJANGO_ADVANCED_PERMISSION_CHECK='report_builder_examples.test_dashboard_features.deny_edit_reports'
+    )
+    def test_the_quick_edits_save(self):
+        dashboard = self.dashboard()
+        report = self.single_value(shared=False)
+        dashboard_report = self.on(dashboard, report)
+        response = self.client.post(
+            self.tile_url(dashboard_report),
+            {
+                'name_override': 'Renamed',
+                'size': str(dashboard_report.size),
+                'display_option': str(dashboard_report.display_option),
+            },
+            **AJAX,
+        )
+        self.assertEqual(response.status_code, 200)
+        dashboard_report.refresh_from_db()
+        self.assertEqual(dashboard_report.name_override, 'Renamed')
+        url = reverse('advanced_report_builder:add_dashboard_report', kwargs={'slug': str(dashboard.pk)})
+        self.client.post(url, {'report': str(report.pk)}, **AJAX)
+        self.assertEqual(DashboardReport.objects.filter(dashboard=dashboard, report=report).count(), 2)
+        # Taken off: only taken off, even unshared and off its last dashboard, by someone who may not edit reports.
+        DashboardReport.objects.filter(dashboard=dashboard, report=report).exclude(pk=dashboard_report.pk).delete()
+        self.client.post(self.tile_url(dashboard_report), {'button': 'delete'}, **AJAX)
+        self.client.post(self.tile_url(dashboard_report), {'button': 'confirm_delete'}, **AJAX)
+        self.assertFalse(DashboardReport.objects.filter(pk=dashboard_report.pk).exists())
+        self.assertTrue(Report.objects.filter(pk=report.pk).exists())
+
     @override_settings(
         DJANGO_ADVANCED_PERMISSION_CHECK='report_builder_examples.test_dashboard_features.deny_lanes_and_bar_charts'
     )
@@ -1338,5 +1397,10 @@ class EditReportsPermissionTests(DashboardTestData):
         reports = Report.objects.count()
         url = reverse('advanced_report_builder:kanban_modal', kwargs={'slug': '-'})
         response = self.client.post(url, {'name': '', 'notes': '', 'button': 'add_lane'}, **AJAX)
+        self.assertEqual(response.status_code, 403)
+        self.assertEqual(Report.objects.count(), reports)
+        # Add Query Version on a new line chart, with versions refused: no draft either.
+        url = reverse('advanced_report_builder:line_chart_modal', kwargs={'slug': '-'})
+        response = self.client.post(url, {'name': '', 'notes': '', 'button': 'add_query'}, **AJAX)
         self.assertEqual(response.status_code, 403)
         self.assertEqual(Report.objects.count(), reports)

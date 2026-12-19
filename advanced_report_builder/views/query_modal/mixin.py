@@ -75,6 +75,7 @@ class MultiQueryModalMixin(DraftFlowMixin):
     # first as a draft, and opens the version's editor on top of it.
 
     then_buttons = ('add_query',)
+    then_editors = {'add_query': 'advanced_report_builder:query_modal'}
 
     def save_then_add_query(self):
         return self.save_then('add_query')

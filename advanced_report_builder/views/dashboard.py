@@ -48,7 +48,7 @@ from advanced_report_builder.models import (
     Report,
     ReportQuery,
 )
-from advanced_report_builder.permissions import EditReportsPermissionMixin, modal_permitted
+from advanced_report_builder.permissions import EditReportsPermissionMixin, may_edit_reports, modal_permitted
 from advanced_report_builder.restrict import restrict_queryset
 from advanced_report_builder.utils import (
     get_forced_theme,
@@ -456,6 +456,8 @@ class DashboardReportModal(ModelFormModal):
         report = report or self.object.report
         if report.shared or DashboardReport.objects.filter(report=report).exclude(pk=self.object.pk).exists():
             return False
+        if not may_edit_reports(self.request):
+            return False  # any report, a custom one (with no editor of its own) too
         # A type with an editor: only someone who may open it. One without (a custom report) has no such check.
         return REPORT_EDIT_MODALS.get(report.instance_type) is None or self.report_edit_modal() is not None
 

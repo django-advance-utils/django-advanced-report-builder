@@ -38,8 +38,10 @@ def modal_permitted(request, url_name):
     own permission and, for one that edits reports, EDIT_REPORTS_PERMISSION."""
     try:
         view_class = resolve(reverse(url_name, kwargs={'slug': '-'})).func.view_class
-    except (NoReverseMatch, AttributeError):
-        return True
+    except NoReverseMatch:
+        return False  # a name that isn't a modal here (mistyped, say): not offered
+    except AttributeError:
+        return True  # a function view: no permission of its own to ask
     if getattr(view_class, 'edits_reports', False) and not may_edit_reports(request):
         return False
     permission_checked = getattr(view_class, 'permission_checked', None)
