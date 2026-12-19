@@ -41,6 +41,9 @@ $(document).ready(function () {
             // Chart.js redraws to its box's new width on a window resize.
             window.dispatchEvent(new Event('resize'));
         };
+        // Charts drawn before the grid sized their boxes (a funnel draws once, to the width it finds) are redrawn to
+        // their box now.
+        redraw_charts();
 
         if (!edit) return;
         var save = function () {

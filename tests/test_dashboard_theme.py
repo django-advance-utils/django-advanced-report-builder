@@ -172,6 +172,9 @@ def test_a_grid_dashboards_boxes_are_resized_in_edit_mode_and_kept(authenticated
     )
     open_page(page, '/dashboards/grid_test/')
     assert page.evaluate("() => document.querySelector('.arb-grid').gridstack.opts.staticGrid")
+    # The funnel, drawn once to the width it finds, is redrawn to its box's once the grid has sized it.
+    funnel = page.locator('.grid-stack-item:has(svg)').first
+    assert funnel.locator('svg').bounding_box()['width'] > 0.9 * funnel.locator('.content').bounding_box()['width']
     open_page(page, '/dashboards/edit/grid_test/')
     item = page.locator('.grid-stack-item').first
     height = int(item.get_attribute('gs-h'))
