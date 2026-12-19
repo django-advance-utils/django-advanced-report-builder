@@ -250,6 +250,16 @@ def test_a_grid_dashboards_boxes_are_resized_in_edit_mode_and_kept(authenticated
     item_id = item.get_attribute('gs-id')
     open_page(page, '/dashboards/grid_test/')
     assert int(page.locator(f'.grid-stack-item[gs-id="{item_id}"]').get_attribute('gs-h')) == resized
+    # Reset layout, in the dashboard's settings: asked, then every box back where Rows would have it.
+    open_page(page, '/dashboards/edit/grid_test/')
+    page.locator('.btn-group').first.get_by_text('Edit', exact=True).click()
+    page.wait_for_timeout(1000)
+    page.locator('.modal.show').last.get_by_text('Reset layout').click()
+    page.wait_for_timeout(1000)
+    with page.expect_navigation():  # the page reloads
+        page.locator('.modal.show button', has_text='Yes').click()
+    page.wait_for_load_state('networkidle')
+    assert int(page.locator(f'.grid-stack-item[gs-id="{item_id}"]').get_attribute('gs-h')) == height
 
 
 def test_a_charts_preview_is_drawn_on_a_page_without_chart_js(authenticated_page):
