@@ -272,3 +272,27 @@ def test_a_charts_preview_is_drawn_on_a_page_without_chart_js(authenticated_page
     assert page.evaluate(
         "() => Chart.getChart(document.querySelector('#arb-report-preview-body canvas')) !== undefined"
     )
+
+
+def test_a_new_kanbans_lane_is_added_before_saving_and_cancel_throws_it_away(authenticated_page):
+    """A kanban's lanes need a saved kanban: Add Lane saves it as a draft and opens the lane's editor on top. Closing
+    both with Cancel leaves nothing behind."""
+    page = authenticated_page
+    errors = []
+    page.on('pageerror', lambda error: errors.append(str(error)))
+    open_page(page, '/')
+    page.evaluate("() => django_modal.show_modal('/advanced-report-builder/kanban/modal/-/')")
+    modal_ready(page, 'Kanban')
+    page.fill('.modal.show #id_name', 'Lanes before saving')
+    page.locator('.modal.show').get_by_role('button', name='Add Lane').click()
+    modal_ready(page, 'New Kanban Report Lane')
+    expect(page.locator('.modal.show')).to_have_count(2)
+    page.locator('.modal.show').last.locator('.modal-cancel').click()
+    expect(page.locator('.modal.show')).to_have_count(1)
+    page.wait_for_load_state('networkidle')
+    page.locator('.modal.show .modal-cancel').click()
+    expect(page.locator('.modal.show')).to_have_count(0)
+    page.wait_for_load_state('networkidle')
+    assert errors == []
+    open_page(page, '/')
+    expect(page.get_by_text('Lanes before saving')).to_have_count(0)

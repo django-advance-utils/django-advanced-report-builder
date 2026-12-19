@@ -18,6 +18,7 @@ from django.utils import timezone
 from advanced_report_builder.globals import (
     ANNOTATION_CHOICE_COUNT,
     ANNOTATION_VALUE_MONTH,
+    CALENDAR_VIEW_TYPE_MONTH,
     NEW_REPORT_TYPES,
     DashboardLayout,
     DashboardTheme,
@@ -44,6 +45,7 @@ from advanced_report_builder.utils import (
 )
 from advanced_report_builder.variable_date import VariableDate
 from advanced_report_builder.views.dashboard import DashboardModal
+from advanced_report_builder.views.draft import DraftFlowMixin
 from advanced_report_builder.views.modals_base import DashboardReportFlowMixin
 from advanced_report_builder.views.query_modal.mixin import MultiQueryModalMixin
 from advanced_report_builder.views.single_values import SingleValueModal
@@ -1183,5 +1185,68 @@ class NewReportFlowTests(DashboardTestData):
         report = Report.objects.get(name='Kept')
         draft = MultiQueryModalMixin.draft_check(report.pk, self.user.pk)
         commands = post_new_single_value(self, slug=f'pk-{report.pk}-new-True-draft-{draft}', name='Kept')
+        self.assertIn(reverse('report_builder_examples:view_report', args=[report.slug]), commands)
+        self.assertTrue(Report.objects.filter(pk=report.pk).exists())
+
+
+class NewReportWithPartsTests(DashboardTestData):
+    """Kanban, calendar and multi value: their parts (lanes, data sets, cell styles...) added before the first Save,
+    each saving the report as a draft first; or one Save that finishes."""
+
+    EDITORS = {
+        'kanban': ('advanced_report_builder:kanban_modal', {}, ('add_lane', 'add_description')),
+        'calendar': (
+            'advanced_report_builder:calendar_modal',
+            {'height': 600, 'view_type': CALENDAR_VIEW_TYPE_MONTH},
+            ('add_data_set', 'add_description'),
+        ),
+        'multi value': (
+            'advanced_report_builder:multi_value_modal',
+            {'rows': 2, 'columns': 2},
+            ('add_cell_style', 'add_held_query', 'edit_cells'),
+        ),
+    }
+
+    def post(self, url_name, slug='-', **data):
+        url = reverse(url_name, kwargs={'slug': slug})
+        response = self.client.post(url, {'notes': '', **data}, **AJAX)
+        self.assertEqual(response.status_code, 200)
+        return json.dumps(response.json())
+
+    def test_a_new_one_offers_its_parts_and_one_save_finishes_on_its_page(self):
+        for kind, (url_name, fields, buttons) in self.EDITORS.items():
+            with self.subTest(kind):
+                html = json.dumps(self.modal_html(url_name, '-'))
+                for button in buttons:
+                    self.assertIn(f'\\"button\\": \\"{button}\\"', html)
+                commands = self.post(url_name, name=f'one save {kind}', **fields)
+                report = Report.objects.get(name=f'one save {kind}')
+                self.assertIn(reverse('report_builder_examples:view_report', args=[report.slug]), commands)
+
+    def test_adding_a_part_saves_a_draft_and_opens_the_parts_editor(self):
+        for kind, (url_name, fields, buttons) in self.EDITORS.items():
+            for button in buttons:
+                with self.subTest(kind=kind, button=button):
+                    commands = self.post(url_name, name='', button=button, **fields)
+                    report = Report.objects.order_by('-pk').first()
+                    self.assertTrue(report.name.startswith('New '), report.name)
+                    draft = DraftFlowMixin.draft_check(report.pk, self.user.pk)
+                    slug = f'pk-{report.pk}-new-True-draft-{draft}'
+                    self.assertIn(f'{slug}-then-{button}', commands)
+                    # Reopened as a draft: Cancel throws it away, and it posts the button to open the part's editor.
+                    html = self.modal_html(url_name, f'{slug}-then-{button}')
+                    self.assertIn('arb-draft-marker', html)
+                    self.assertIn(f'\\"button\\": \\"{button}\\"', json.dumps(html))
+                    # Posted on the saved draft: the part's editor, for this report.
+                    self.assertIn(f'_report_id-{report.pk}/', self.post(url_name, slug, button=button, **fields))
+                    self.post(url_name, slug, button='discard_draft', **fields)
+                    self.assertFalse(Report.objects.filter(pk=report.pk).exists())
+
+    def test_save_on_a_draft_keeps_it_and_goes_to_its_page(self):
+        url_name, fields, _buttons = self.EDITORS['kanban']
+        self.post(url_name, name='kept', button='add_lane', **fields)
+        report = Report.objects.get(name='kept')
+        draft = DraftFlowMixin.draft_check(report.pk, self.user.pk)
+        commands = self.post(url_name, f'pk-{report.pk}-new-True-draft-{draft}', name='kept', **fields)
         self.assertIn(reverse('report_builder_examples:view_report', args=[report.slug]), commands)
         self.assertTrue(Report.objects.filter(pk=report.pk).exists())
