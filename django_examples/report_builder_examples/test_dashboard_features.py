@@ -27,7 +27,13 @@ from advanced_report_builder.models import (
     ReportType,
     SingleValueReport,
 )
-from advanced_report_builder.utils import get_forced_theme, get_single_value_icons
+from advanced_report_builder.utils import (
+    contrast_ratio,
+    get_forced_theme,
+    get_single_value_icons,
+    parse_hex_colour,
+    tile_text_colours,
+)
 from advanced_report_builder.views.dashboard import DashboardModal
 from advanced_report_builder.views.modals_base import DashboardReportFlowMixin
 from advanced_report_builder.views.single_values import SingleValueModal
@@ -236,6 +242,41 @@ class TileColourAndFillTests(DashboardTestData):
         modern_report.options = {'tile_fill': TileFill.SOLID.value}
         modern_report.save()
         self.assertIn('arb-tile-solid', self.tile_style(modern))
+
+    def test_the_text_shows_up_on_any_colour_unless_one_is_chosen(self):
+        dashboard = self.dashboard()
+        dashboard_report = self.on(dashboard, self.single_value(), options={'tile_colour': '23527c'})
+        # Dark: white text on it, and the number in the colour itself on its pale wash.
+        self.assertIn('--arb-tile-text: #ffffff; --arb-tile-ink: #23527c;', self.tile_style(dashboard))
+        # White: dark text on it, and the number in a grey that reads on the wash (not white on white).
+        dashboard_report.options = {'tile_colour': 'ffffff'}
+        dashboard_report.save()
+        style = self.tile_style(dashboard)
+        self.assertIn('--arb-tile-text: #26222b;', style)
+        self.assertNotIn('--arb-tile-ink: #ffffff', style)
+        dashboard_report.options = {'tile_colour': 'ffffff', 'tile_text_colour': 'aa0000'}
+        dashboard_report.save()
+        self.assertIn('--arb-tile-text: #aa0000; --arb-tile-ink: #aa0000;', self.tile_style(dashboard))
+
+    def test_a_shade_too_light_to_read_is_darkened_until_it_can_be(self):
+        white = (255, 255, 255)
+        for colour in ('ffffff', 'ffeb3b', '8bc34a', '23527c', '000000'):
+            text, ink = tile_text_colours(colour)
+            self.assertGreaterEqual(contrast_ratio(parse_hex_colour(ink), white), 4.5, colour)
+            self.assertGreaterEqual(contrast_ratio(parse_hex_colour(text), parse_hex_colour(colour)), 4.5, colour)
+        self.assertEqual(tile_text_colours('23527c'), ('ffffff', '23527c'))
+        self.assertEqual(tile_text_colours('nonsense'), ('ffffff', '26222b'))
+
+    def test_the_text_colour_is_in_the_dashboard_report_editor_and_kept_only_if_chosen(self):
+        dashboard_report = self.on(self.dashboard(), self.single_value())
+        form = SimpleNamespace(fields={}, cleaned_data={'tile_colour': '', 'tile_text_colour': '#AA0000'})
+        dashboard_report.report.singlevaluereport.dashboard_fields(form, dashboard_report, layout=[])
+        self.assertIn('tile_text_colour', form.fields)
+        dashboard_report.report.singlevaluereport.save_extra_dashboard_fields(form, dashboard_report)
+        self.assertEqual(dashboard_report.options, {'tile_text_colour': 'AA0000'})
+        form.cleaned_data['tile_text_colour'] = ''
+        dashboard_report.report.singlevaluereport.save_extra_dashboard_fields(form, dashboard_report)
+        self.assertEqual(dashboard_report.options, {})
 
 
 class IconTests(DashboardTestData):

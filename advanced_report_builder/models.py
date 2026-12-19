@@ -518,7 +518,8 @@ class SingleValueReport(Report):
         return self.SingleValueType.is_percentage(self.single_value_type)
 
     def dashboard_fields(self, form, dashboard_report, layout):
-        """Its colour on this dashboard, over its version's and its own, and how the colour fills the tile."""
+        """Its colour on this dashboard, over its version's and its own, its text colour (worked out from the colour,
+        unless one is chosen) and how the colour fills the tile."""
         options = dashboard_report.options or {}
         form.fields['tile_colour'] = CharField(
             required=False,
@@ -530,16 +531,27 @@ class SingleValueReport(Report):
         form.fields['tile_fill'] = ChoiceField(
             required=False, choices=TileFill.choices, initial=options.get('tile_fill', TileFill.THEME), label='Fill'
         )
-        layout += ['tile_colour', 'tile_fill']
+        form.fields['tile_text_colour'] = CharField(
+            required=False,
+            widget=ColourPickerWidget,
+            initial=options.get('tile_text_colour'),
+            label='Text colour',
+            help_text='Leave blank for one that shows up on the colour.',
+        )
+        layout += ['tile_colour', 'tile_text_colour', 'tile_fill']
 
     def save_extra_dashboard_fields(self, form, dashboard_report):
         options = dashboard_report.options or {}
         colour = (form.cleaned_data.get('tile_colour') or '').lstrip('#')
         fill = int(form.cleaned_data.get('tile_fill') or TileFill.THEME)
+        text_colour = (form.cleaned_data.get('tile_text_colour') or '').lstrip('#')
         options.pop('tile_colour', None)
+        options.pop('tile_text_colour', None)
         options.pop('tile_fill', None)
         if colour:
             options['tile_colour'] = colour
+        if text_colour:
+            options['tile_text_colour'] = text_colour
         if fill != TileFill.THEME:
             options['tile_fill'] = fill
         dashboard_report.options = options

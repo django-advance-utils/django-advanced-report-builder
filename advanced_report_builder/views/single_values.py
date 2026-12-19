@@ -43,6 +43,7 @@ from advanced_report_builder.utils import (
     get_report_builder_class,
     get_single_value_icons,
     get_template_type_class,
+    tile_text_colours,
 )
 from advanced_report_builder.variable_date import VariableDate
 from advanced_report_builder.views.datatables.modal import (
@@ -209,6 +210,9 @@ class SingleValueView(ValueBaseView):
         # editing does not change what the dashboard looks like.
         context['tile_edit'] = bool(self.enable_edit and self.dashboard_report and self.dashboard_report.top)
         context['tile_colour'], context['tile_fill'] = self.get_tile_colour_and_fill()
+        context['tile_text'], context['tile_ink'] = tile_text_colours(
+            context['tile_colour'], text_colour=self.get_tile_text_colour()
+        )
         context['tile_icon'] = self.get_tile_icon()
         context['tile_style'] = self.chart_report.template_style or ''
         context['tile_extras'] = self.get_style_extras(context['tile_style'])
@@ -374,6 +378,12 @@ class SingleValueView(ValueBaseView):
                 theme = get_forced_theme(self.request)
             fill = TileFill.PALE if theme == DashboardTheme.MODERN else TileFill.SOLID
         return colour, 'pale' if fill == TileFill.PALE else 'solid'
+
+    def get_tile_text_colour(self):
+        """The text colour chosen for the tile on this dashboard, if one was: else it's worked out from the tile's
+        colour (utils.tile_text_colours), so that it shows up on it."""
+        options = (self.dashboard_report.options if self.dashboard_report else None) or {}
+        return options.get('tile_text_colour')
 
     def get_target_data(self):
         report_query = self.get_report_query(report=self.chart_report)

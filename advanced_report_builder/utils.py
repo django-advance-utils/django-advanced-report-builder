@@ -207,3 +207,62 @@ def get_forced_theme(request=None):
                 f'REPORT_BUILDER_THEME gave {theme!r}: use one of {[t.name.lower() for t in DashboardTheme]}, or None.'
             ) from None
     return DashboardTheme(theme)
+
+
+# ---- a single value tile's text, readable on any colour ----
+
+TILE_DARK_TEXT = '26222b'
+TILE_LIGHT_TEXT = 'ffffff'
+
+
+def parse_hex_colour(colour):
+    """(r, g, b) from 'rrggbb' or 'rgb', with or without '#'; None if it isn't one."""
+    colour = (colour or '').strip().lstrip('#')
+    if len(colour) == 3:
+        colour = ''.join(c * 2 for c in colour)
+    if len(colour) != 6:
+        return None
+    try:
+        return tuple(int(colour[i : i + 2], 16) for i in (0, 2, 4))
+    except ValueError:
+        return None
+
+
+def hex_colour(rgb):
+    return ''.join(f'{value:02x}' for value in rgb)
+
+
+def relative_luminance(rgb):
+    def channel(value):
+        value /= 255
+        return value / 12.92 if value <= 0.03928 else ((value + 0.055) / 1.055) ** 2.4
+
+    r, g, b = (channel(v) for v in rgb)
+    return 0.2126 * r + 0.7152 * g + 0.0722 * b
+
+
+def contrast_ratio(first, second):
+    lighter, darker = sorted((relative_luminance(first), relative_luminance(second)), reverse=True)
+    return (lighter + 0.05) / (darker + 0.05)
+
+
+def tile_text_colours(colour, text_colour=None):
+    """A single value tile's text colours, as 'rrggbb': (text, ink). text: on the colour itself (a solid tile), white
+    or dark, whichever shows up better. ink: the number, icon and bar on a pale wash of the colour, near white: the
+    colour itself, or a darker shade of it if it's too light to read there (white, yellow...). A text colour chosen
+    for the tile (text_colour) is used for both."""
+    chosen = parse_hex_colour(text_colour)
+    if chosen is not None:
+        value = hex_colour(chosen)
+        return value, value
+    rgb = parse_hex_colour(colour)
+    if rgb is None:
+        return TILE_LIGHT_TEXT, TILE_DARK_TEXT
+    dark, white = parse_hex_colour(TILE_DARK_TEXT), (255, 255, 255)
+    text = TILE_LIGHT_TEXT if contrast_ratio(rgb, white) >= contrast_ratio(rgb, dark) else TILE_DARK_TEXT
+    ink = rgb
+    for step in range(1, 11):
+        if contrast_ratio(ink, white) >= 4.5:
+            break
+        ink = tuple(round(v * (1 - step / 10)) for v in rgb)
+    return text, hex_colour(ink)
