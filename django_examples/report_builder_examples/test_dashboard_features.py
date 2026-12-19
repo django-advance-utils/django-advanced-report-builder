@@ -502,6 +502,35 @@ class DeleteFromTheDashboardTests(DashboardTestData):
             self.assertTrue(Report.objects.filter(pk=report.pk).exists())
             other.delete()
 
+    @override_settings(
+        DJANGO_ADVANCED_PERMISSION_CHECK='report_builder_examples.test_dashboard_features.deny_report_editors'
+    )
+    def test_someone_who_may_not_edit_the_report_only_takes_it_off(self):
+        report = self.single_value(shared=False)
+        question = self.delete(self.on(self.dashboard(), report))
+        self.assertIn('The report itself is kept', question)
+        self.assertTrue(Report.objects.filter(pk=report.pk).exists())
+
+    def test_it_is_decided_again_as_it_is_deleted(self):
+        report = self.single_value(shared=False)
+        dashboard_report = self.on(self.dashboard(), report)
+        self.assertIn('deletes it completely', self.post(dashboard_report, 'delete'))
+        Report.objects.filter(pk=report.pk).update(shared=True)  # made shared since the question
+        self.post(dashboard_report, 'confirm_delete')
+        self.assertTrue(Report.objects.filter(pk=report.pk).exists())
+
+    def test_a_multi_value_report_with_its_own_default_style_is_deleted(self):
+        from advanced_report_builder.models import MultiCellStyle, MultiValueReport
+
+        report = MultiValueReport.objects.create(name='grid', report_type=self.contract_type, rows=1, columns=1)
+        style = MultiCellStyle.objects.create(multi_value_report=report, name='plain')
+        MultiValueReport.objects.filter(pk=report.pk).update(default_multi_cell_style=style)
+        report = MultiValueReport.objects.get(pk=report.pk)
+        report.shared = False
+        report.save()
+        self.delete(self.on(self.dashboard(), report))
+        self.assertFalse(Report.objects.filter(pk=report.pk).exists())
+
     def test_cancel_keeps_both(self):
         report = self.single_value(shared=False)
         dashboard_report = self.on(self.dashboard(), report)

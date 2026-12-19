@@ -21,6 +21,7 @@ from django_modals.permissions import is_permitted
 from django_modals.processes import (
     PERMISSION_DISABLE,
     PERMISSION_OFF,
+    PROCESS_DELETE,
     PROCESS_EDIT_DELETE,
 )
 from django_modals.widgets.select2 import Select2
@@ -39,6 +40,7 @@ from advanced_report_builder.globals import (
 from advanced_report_builder.models import (
     Dashboard,
     DashboardReport,
+    MultiValueReport,
     Report,
     ReportQuery,
 )
@@ -330,13 +332,15 @@ class DashboardReportModal(ModelFormModal):
     # ---- Delete: takes the report off this dashboard, and an unshared one off its last dashboard deletes it ----
     # A report that isn't shared is only on its dashboards: not in the list of reports, not offered to another
     # dashboard's Add Report. Taken off the last of them, nothing could reach it again, so it goes too (its versions
-    # and all). A shared one, or one still on a dashboard (this one, with another version, say), is only taken off.
+    # and all). A shared one, or one still on a dashboard (this one, with another version, say), is only taken off;
+    # so is one this user may not edit (its editor's permission), which isn't theirs to delete.
 
-    def deletes_report(self):
-        report = self.object.report
-        return (
-            not report.shared and not DashboardReport.objects.filter(report=report).exclude(pk=self.object.pk).exists()
-        )
+    def deletes_report(self, report=None):
+        report = report or self.object.report
+        if report.shared or DashboardReport.objects.filter(report=report).exclude(pk=self.object.pk).exists():
+            return False
+        # A type with an editor: only someone who may open it. One without (a custom report) has no such check.
+        return REPORT_EDIT_MODALS.get(report.instance_type) is None or self.report_edit_modal() is not None
 
     def button_delete(self, **_kwargs):
         if self.deletes_report():
@@ -351,11 +355,15 @@ class DashboardReportModal(ModelFormModal):
         )
 
     def button_confirm_delete(self, **kwargs):
-        report = self.object.report
         with transaction.atomic():
-            deletes_report = self.deletes_report()
+            # Decided again as it's deleted, on the report locked: not on what the question said, which may be stale
+            # (made shared, or put on another dashboard, since).
+            report = Report.objects.select_for_update().get(pk=self.object.report_id)
+            deletes_report = self.process in (PROCESS_DELETE, PROCESS_EDIT_DELETE) and self.deletes_report(report)
             response = super().button_confirm_delete(**kwargs)
             if deletes_report:
+                # Its default cell style is one of its own, and protected: let go of it first.
+                MultiValueReport.objects.filter(pk=report.pk).update(default_multi_cell_style=None)
                 report.delete()
         return response
 
