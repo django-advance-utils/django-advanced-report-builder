@@ -394,6 +394,8 @@ body:has(.arb-theme-modern) {
 
 .arb-grid .grid-stack-item-content > .arb-report,
 .arb-grid .grid-stack-item-content > .arb-report > .card,
+.arb-grid .grid-stack-item-content > .arb-report > div:has(> .card.report-card),
+.arb-grid .grid-stack-item-content > .arb-report > div > .card.report-card,
 .arb-grid .grid-stack-item-content > .arb-report > .dashboard-tile,
 .arb-grid .grid-stack-item-content > .arb-report > div:has(> .dashboard-tile),
 .arb-grid .grid-stack-item-content > .arb-report > div > .dashboard-tile:only-child {
@@ -403,12 +405,23 @@ body:has(.arb-theme-modern) {
 
 /* A chart fills its box: its card is a column, and the part with the canvas takes the height left under the header
    (Chart.js sizes to it, and redraws when the box is resized). Anything else scrolls in its box. */
-.arb-grid .grid-stack-item-content > .arb-report > .card {
+.arb-grid .grid-stack-item-content > .arb-report > .card,
+.arb-grid .grid-stack-item-content > .arb-report > div > .card.report-card {
     display: flex;
     flex-direction: column;
 }
 
-.arb-grid .card > .dashboard-tile.detail:has(canvas) {
+/* A card in a wrapper of its own (a funnel's col-12): the wrapper is just the box, no gutter. */
+.arb-grid .grid-stack-item-content > .arb-report > div:has(> .card.report-card) {
+    padding: 0;
+    float: none;
+}
+
+/* A funnel (d3-funnel) is drawn as tall as the element it's drawn in: that fills the box too, and the funnel is
+   redrawn to it when the box is resized (its script redraws on a window resize). Known by its tile's class, not its
+   svg: a redraw takes the svg away first, and the element mustn't collapse while it's gone. */
+.arb-grid .card > .dashboard-tile.detail:has(canvas),
+.arb-grid .card > .dashboard-tile.detail.arb-funnel {
     flex: 1 1 0;
     min-height: 0;
     display: flex;
@@ -416,15 +429,21 @@ body:has(.arb-theme-modern) {
     margin-bottom: 0;
 }
 
-.arb-grid .card > .dashboard-tile.detail:has(canvas) > .content {
+.arb-grid .card > .dashboard-tile.detail:has(canvas) > .content,
+.arb-grid .card > .dashboard-tile.detail.arb-funnel > .content {
     flex: 1 1 0;
     min-height: 0;
     position: relative;
 }
 
 .arb-grid .card > .dashboard-tile.detail:has(canvas) > .content > *:has(canvas),
-.arb-grid .card > .dashboard-tile.detail:has(canvas) canvas {
+.arb-grid .card > .dashboard-tile.detail:has(canvas) canvas,
+.arb-grid .card > .dashboard-tile.detail.arb-funnel > .content > div {
     height: 100% !important;
+}
+
+.arb-grid .content > div > svg[id^="d3-funnel"] {
+    display: block;
 }
 
 .arb-grid-edit .grid-stack-item:not(.ui-draggable-disabled) > .grid-stack-item-content {

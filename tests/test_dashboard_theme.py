@@ -175,6 +175,9 @@ def test_a_grid_dashboards_boxes_are_resized_in_edit_mode_and_kept(authenticated
     # The funnel, drawn once to the width it finds, is redrawn to its box's once the grid has sized it.
     funnel = page.locator('.grid-stack-item:has(svg)').first
     assert funnel.locator('svg').bounding_box()['width'] > 0.9 * funnel.locator('.content').bounding_box()['width']
+    # ...and as tall: its card fills the box, and the funnel its card (not d3-funnel's own 400px).
+    assert funnel.locator('.card').bounding_box()['height'] > 0.95 * funnel.bounding_box()['height']
+    assert funnel.locator('svg').bounding_box()['height'] > 0.9 * funnel.locator('.content').bounding_box()['height']
     open_page(page, '/dashboards/edit/grid_test/')
     item = page.locator('.grid-stack-item').first
     height = int(item.get_attribute('gs-h'))
