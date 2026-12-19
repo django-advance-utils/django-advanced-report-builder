@@ -59,6 +59,7 @@ from advanced_report_builder.variable_date import VariableDate
 from advanced_report_builder.views.charts_base import ChartJSTable
 from advanced_report_builder.views.datatables.modal import TableFieldForm, TableFieldModal
 from advanced_report_builder.views.datatables.utils import TableUtilsMixin
+from advanced_report_builder.views.draft import DraftFlowMixin
 from advanced_report_builder.views.helpers import BreakdownModalSizeMixin, QueryBuilderModelForm
 from advanced_report_builder.views.modals_base import (
     DashboardReportFlowMixin,
@@ -138,7 +139,7 @@ def _and_rules(query_data, extra_group):
     return {'condition': 'AND', 'valid': True, 'rules': [deepcopy(query_data), extra_group]}
 
 
-class MultiValueModal(ReportPreviewMixin, DashboardReportFlowMixin, ModelFormModal):
+class MultiValueModal(ReportPreviewMixin, DashboardReportFlowMixin, DraftFlowMixin, ModelFormModal):
     size = 'xl'
     process = PROCESS_EDIT_DELETE
     permission_delete = PERMISSION_OFF
@@ -151,6 +152,22 @@ class MultiValueModal(ReportPreviewMixin, DashboardReportFlowMixin, ModelFormMod
     ajax_commands = ['datatable', 'button']
 
     form_fields = ['name', 'notes', 'report_tags', 'rows', 'columns']
+
+    # Its parts, added before its first Save too: each saves it as a draft first (DraftFlowMixin).
+    child_editors = {
+        'add_cell_style': ('advanced_report_builder:multi_value_cell_style_modal', 'multi_value_report_id'),
+        'add_held_query': ('advanced_report_builder:multi_value_query_modal', 'multi_value_report_id'),
+        'edit_cells': ('advanced_report_builder:multi_value_cells_modal', 'multi_value_report_id'),
+    }
+
+    def button_add_cell_style(self, **_kwargs):
+        return self.open_child_editor('add_cell_style')
+
+    def button_add_held_query(self, **_kwargs):
+        return self.open_child_editor('add_held_query')
+
+    def button_edit_cells(self, **_kwargs):
+        return self.open_child_editor('edit_cells')
 
     def form_setup(self, form, *_args, **_kwargs):
         org_id = self.object.id if hasattr(self, 'object') else None
@@ -216,7 +233,7 @@ class MultiValueModal(ReportPreviewMixin, DashboardReportFlowMixin, ModelFormMod
                 ),
             )
 
-            return [
+            fields = [
                 *self.form_fields,
                 crispy_modal_link_args(
                     'advanced_report_builder:multi_value_cell_style_modal',
@@ -251,6 +268,16 @@ class MultiValueModal(ReportPreviewMixin, DashboardReportFlowMixin, ModelFormMod
                     font_awesome='fas fa-edit',
                 ),
             ]
+            if self.is_draft():
+                fields.append(self.draft_script())
+            return fields
+        # New: its parts can be added now (each saves it as a draft first), or after its one Save.
+        return [
+            *self.form_fields,
+            self.child_editor_button('add_cell_style', 'Add Cell Style', 'fa fa-plus'),
+            self.child_editor_button('add_held_query', 'Add Held Query', 'fa fa-plus'),
+            self.child_editor_button('edit_cells', 'Edit Cells', 'fas fa-edit'),
+        ]
 
     def form_valid(self, form):
         org_id = self.object.pk if hasattr(self, 'object') else None
@@ -258,17 +285,7 @@ class MultiValueModal(ReportPreviewMixin, DashboardReportFlowMixin, ModelFormMod
         instance = form.save(commit=False)
         instance._current_user = self.request.user
         instance.save()
-
-        if created:
-            self.modal_redirect(
-                self.request.resolver_match.view_name,
-                slug=f'pk-{self.object.id}-new-True',
-            )
-        else:
-            url_name = getattr(settings, 'REPORT_BUILDER_DETAIL_URL_NAME', '')
-            if url_name and self.slug.get('new'):
-                url = reverse(url_name, kwargs={'slug': self.object.slug})
-                self.add_command('redirect', url=url)
+        self.finish_save(created)
         if not self.response_commands:
             self.add_command('reload')
 

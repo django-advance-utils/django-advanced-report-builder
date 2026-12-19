@@ -149,9 +149,20 @@ would reach the saved report.
 ## A new report: one Save
 
 **Save** on a new report saves it and goes on to its page (`REPORT_BUILDER_DETAIL_URL_NAME`), or reloads the dashboard
-it was added from. **Add Query Version** (and a single value's **Add Option**) can be used before it has been saved:
-as a version belongs to a saved report, the report is saved first, its form checked as Save would check it, as a
-*draft*. The editor reopens on it with the version's editor on top. Save keeps it; **Cancel** or the × throws the draft
-away, its versions with it, as if it had never been started. Only the request that made a draft can throw it away
-(its slug carries a check made from the report's id).
+it was added from. What belongs to a saved report can be added before it has been saved:
+
+- **Add Query Version**, and a single value's **Add Option**;
+- a kanban's **Add Lane** and **Add Description**;
+- a calendar's **Add Data Set** and **Add Description**;
+- a multi value's **Add Cell Style**, **Add Held Query** and **Edit Cells**.
+
+The report is saved first, its form checked as Save would check it, as a *draft*: one with no name yet is called
+"New <its type>". The editor reopens on it with the part's editor on top. Save keeps it; **Cancel** or the × throws the
+draft away, with everything added to it, as if it had never been started. While a draft's editor is open, leaving the
+page asks first. Only the user who made a draft can throw it away, within a day, and only while it is on no dashboard
+but the one it was made from: its slug carries a check made from the report's id and the user's.
+
+An editor gets this from `DraftFlowMixin` (`advanced_report_builder.views.draft`): `child_editors` names each part's
+editor (`{button: (url name, slug key)}`), `button_<button>` calls `open_child_editor(button)`, a new report's form
+shows `child_editor_button(...)` for each, and its save ends with `finish_save(created)`.
 

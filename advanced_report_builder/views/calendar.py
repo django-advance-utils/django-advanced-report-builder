@@ -2,11 +2,9 @@ import json
 from datetime import timedelta
 
 from ajax_helpers.utils import random_string
-from django.conf import settings
 from django.forms import CharField, IntegerField, ModelChoiceField, NumberInput
 from django.http import JsonResponse
 from django.shortcuts import get_object_or_404
-from django.urls import reverse
 from django.views.generic import TemplateView
 from django_datatables.columns import DateColumn, DateTimeColumn, MenuColumn
 from django_datatables.datatables import DatatableExcludedRow
@@ -35,6 +33,7 @@ from advanced_report_builder.restrict import restrict_queryset
 from advanced_report_builder.utils import crispy_modal_link_args, get_report_builder_class
 from advanced_report_builder.views.charts_base import ChartJSTable
 from advanced_report_builder.views.datatables.utils import DescriptionColumn
+from advanced_report_builder.views.draft import DraftFlowMixin
 from advanced_report_builder.views.helpers import QueryBuilderModelForm
 from advanced_report_builder.views.modals_base import (
     DashboardReportFlowMixin,
@@ -308,7 +307,7 @@ class CalendarView(DataMergeUtils, ReportBase, FilterQueryMixin, TemplateView):
         return []
 
 
-class CalendarModal(ReportPreviewMixin, DashboardReportFlowMixin, ModelFormModal):
+class CalendarModal(ReportPreviewMixin, DashboardReportFlowMixin, DraftFlowMixin, ModelFormModal):
     size = 'xl'
     process = PROCESS_EDIT_DELETE
     permission_delete = PERMISSION_OFF
@@ -317,6 +316,18 @@ class CalendarModal(ReportPreviewMixin, DashboardReportFlowMixin, ModelFormModal
     ajax_commands = ['datatable', 'button']
 
     form_fields = ['name', 'notes', 'report_tags', 'height', 'view_type']
+
+    # Its parts, added before its first Save too: each saves it as a draft first (DraftFlowMixin).
+    child_editors = {
+        'add_data_set': ('advanced_report_builder:calendar_data_set_modal', 'calendar_report_id'),
+        'add_description': ('advanced_report_builder:calendar_description_modal', 'calendar_report_id'),
+    }
+
+    def button_add_data_set(self, **_kwargs):
+        return self.open_child_editor('add_data_set')
+
+    def button_add_description(self, **_kwargs):
+        return self.open_child_editor('add_description')
 
     def form_setup(self, form, *_args, **_kwargs):
         org_id = self.object.id if hasattr(self, 'object') else None
@@ -397,7 +408,7 @@ class CalendarModal(ReportPreviewMixin, DashboardReportFlowMixin, ModelFormModal
 
             modal_button('Custom Close', 'close', 'btn-warning')
 
-            return [
+            fields = [
                 *self.form_fields,
                 crispy_modal_link_args(
                     'advanced_report_builder:calendar_data_set_modal',
@@ -422,6 +433,15 @@ class CalendarModal(ReportPreviewMixin, DashboardReportFlowMixin, ModelFormModal
                 ),
                 'descriptions',
             ]
+            if self.is_draft():
+                fields.append(self.draft_script())
+            return fields
+        # New: its parts can be added now (each saves it as a draft first), or after its one Save.
+        return [
+            *self.form_fields,
+            self.child_editor_button('add_data_set', 'Add Data Set', 'fa fa-plus'),
+            self.child_editor_button('add_description', 'Add Description', 'fa fa-plus'),
+        ]
 
     def datatable_sort(self, **kwargs):
         form = self.get_form()
@@ -436,13 +456,7 @@ class CalendarModal(ReportPreviewMixin, DashboardReportFlowMixin, ModelFormModal
         return self.command_response('')
 
     def post_save(self, created, form):
-        if created:
-            self.modal_redirect(self.request.resolver_match.view_name, slug=f'pk-{self.object.id}-new-True')
-        else:
-            url_name = getattr(settings, 'REPORT_BUILDER_DETAIL_URL_NAME', '')
-            if url_name and self.slug.get('new'):
-                url = reverse(url_name, kwargs={'slug': self.object.slug})
-                self.command_response('redirect', url=url)
+        self.finish_save(created)
 
 
 class CalendarDataSetForm(QueryBuilderModelForm):
