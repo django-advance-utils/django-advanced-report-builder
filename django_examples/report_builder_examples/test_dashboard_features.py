@@ -273,8 +273,14 @@ class TileColourAndFillTests(DashboardTestData):
         for colour in ('ffffff', 'ffeb3b', '8bc34a', '23527c', '000000'):
             text, ink = tile_text_colours(colour)
             self.assertGreaterEqual(contrast_ratio(parse_hex_colour(ink), white), 4.5, colour)
-            self.assertGreaterEqual(contrast_ratio(parse_hex_colour(text), parse_hex_colour(colour)), 4.5, colour)
+            self.assertGreaterEqual(contrast_ratio(parse_hex_colour(text), parse_hex_colour(colour)), 3, colour)
         self.assertEqual(tile_text_colours('23527c'), ('ffffff', '23527c'))
+        # Mid-tones keep their white text (3:1 or more, as large text); only light colours get dark.
+        for colour in ('28a745', '17a2b8', '2196f3', 'dc3545'):
+            self.assertEqual(tile_text_colours(colour)[0], 'ffffff', colour)
+        # Orange fd7e14 is lighter than it looks: white on it is 2.6:1.
+        for colour in ('ffffff', 'ffeb3b', '8bc34a', 'ffc107', 'fd7e14'):
+            self.assertEqual(tile_text_colours(colour)[0], '26222b', colour)
         self.assertEqual(tile_text_colours('nonsense'), ('ffffff', '26222b'))
         # Only hex: not signed pairs that int() would take.
         for odd in ('-f-f-f', '+f+f+f', 'ffffff80', ' 0x0f0 '):

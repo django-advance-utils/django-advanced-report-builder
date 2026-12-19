@@ -214,6 +214,8 @@ def get_forced_theme(request=None):
 
 TILE_DARK_TEXT = '26222b'
 TILE_LIGHT_TEXT = 'ffffff'
+# The contrast white needs with a tile's colour to be its text: WCAG's for large text.
+TILE_LIGHT_TEXT_CONTRAST = 3
 
 
 def parse_hex_colour(colour):
@@ -257,16 +259,17 @@ def readable_on_white(rgb):
 
 def tile_text_colours(colour, text_colour=None):
     """A single value tile's text colours, as 'rrggbb': (text, ink). text: on the colour itself (a solid tile), white
-    or dark, whichever shows up better. ink: the number, icon and bar on a pale wash of the colour, near white: the
-    colour itself, or a darker shade of it if it's too light to read there (white, yellow...). A text colour chosen
-    for the tile (text_colour) is the text, and the ink too, darkened the same way if it's too light for the wash:
-    a tile can be solid for one viewer and pale for another (its fill can follow the theme)."""
+    wherever it reads (3:1, as large text), else dark. ink: the number, icon and bar on a pale wash of the colour,
+    near white: the colour itself, or a darker shade of it if it's too light to read there (white, yellow...). A text
+    colour chosen for the tile (text_colour) is the text, and the ink too, darkened the same way if it's too light for
+    the wash: a tile can be solid for one viewer and pale for another (its fill can follow the theme)."""
     chosen = parse_hex_colour(text_colour)
     if chosen is not None:
         return hex_colour(chosen), hex_colour(readable_on_white(chosen))
     rgb = parse_hex_colour(colour)
     if rgb is None:
         return TILE_LIGHT_TEXT, TILE_DARK_TEXT
-    dark, white = parse_hex_colour(TILE_DARK_TEXT), (255, 255, 255)
-    text = TILE_LIGHT_TEXT if contrast_ratio(rgb, white) >= contrast_ratio(rgb, dark) else TILE_DARK_TEXT
+    # White wherever it reads as large text does (3:1): the tile's number is large, and a mid-tone tile (green, teal,
+    # blue) keeps the white it has always had. Dark only on light colours (yellow, orange...), where white wouldn't.
+    text = TILE_LIGHT_TEXT if contrast_ratio(rgb, (255, 255, 255)) >= TILE_LIGHT_TEXT_CONTRAST else TILE_DARK_TEXT
     return text, hex_colour(readable_on_white(rgb))
