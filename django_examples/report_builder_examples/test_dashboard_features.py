@@ -761,6 +761,27 @@ class BarChartByFieldTests(DashboardTestData):
             self.assertIn(present, names)
             self.assertNotIn(absent, names)
 
+    def test_only_fields_the_report_type_offers(self):
+        from advanced_report_builder.views.bar_charts import category_field_choices
+
+        # Company's builder class shows its category as a column of its own, not the field.
+        company_type = ReportType.objects.get(content_type__model='company')
+        names = [name for name, _label in category_field_choices(company_type)]
+        self.assertIn('active', names)
+        self.assertNotIn('company_category', names)
+
+    def test_a_saved_fields_label_reaches_the_editor_quoted(self):
+        from unittest import mock
+
+        report = self.chart()
+        label = '50% "hot" `now` ${x} </script>'
+        with mock.patch(
+            'advanced_report_builder.views.bar_charts.category_field_choices', return_value=[('temperature', label)]
+        ):
+            html = self.modal_html('advanced_report_builder:bar_chart_modal', f'pk-{report.pk}')
+        self.assertIn('50%25%20%22hot%22%20%60now%60%20$%7Bx%7D%20%3C/script%3E', html)
+        self.assertNotIn(label, html)
+
 
 class CardLinkTests(DashboardTestData):
     def test_a_card_with_text_and_an_address_has_the_link_at_its_foot(self):

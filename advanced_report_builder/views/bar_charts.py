@@ -3,6 +3,7 @@ import json
 import operator
 from datetime import datetime, timedelta
 from functools import reduce
+from urllib.parse import quote
 
 from crispy_forms.bootstrap import StrictButton
 from crispy_forms.layout import Div
@@ -69,16 +70,23 @@ NO_CATEGORY_LABEL = '(None)'
 
 def category_field_choices(report_type, search=None):
     """The fields a bar chart's bars can be for, on a report type's model: those with choices, a related record (many
-    to one, or one to one) or yes/no. As (name, label), filtered by a search if one is given."""
+    to one, or one to one) or yes/no, and only those the report type offers (its report builder class's fields, or
+    its includes for a related record), as its other field lists do. As (name, label), filtered by a search if one
+    is given."""
     model = report_type.content_type.model_class() if report_type else None
     if model is None:
         return []
+    report_builder_class = get_report_builder_class(model=model, report_type=report_type)
+    offered = None
+    if report_builder_class is not None:
+        offered = {*report_builder_class.fields, *report_builder_class.includes}
     choices = [
         (f.name, str(f.verbose_name).capitalize())
         for f in model._meta.get_fields()
         if f.concrete
         and not f.many_to_many
         and (f.choices or f.many_to_one or f.one_to_one or f.get_internal_type() == 'BooleanField')
+        and (offered is None or f.name in offered)
     ]
     if search:
         choices = [c for c in choices if search.lower() in c[1].lower()]
@@ -482,8 +490,11 @@ class BarChartModal(ReportPreviewMixin, DashboardReportFlowMixin, MultiQueryModa
         form.fields['category_field'] = ChoiceField(required=False, choices=[('', '-'), *choices], label='Field')
         form.fields['category_field'].widget = Select2(attrs={'ajax': True})
         selected = form.instance.category_field if form.instance.report_type == report_type else None
+        # The Select2 widget's template puts these in a JavaScript string and reads each with decodeURI: quoted as
+        # decodeURI undoes (its reserved characters left as they are), a label with a %, a quote or a backtick in it
+        # still reads, and can't break out of the string.
         form.fields['category_field'].widget.select_data = [
-            {'id': name, 'text': label} for name, label in choices if name == selected
+            {'id': name, 'text': quote(label, safe=';/?:@&=+$,#')} for name, label in choices if name == selected
         ]
         for name in ('date_field', 'axis_scale'):
             form.fields[name].required = False
