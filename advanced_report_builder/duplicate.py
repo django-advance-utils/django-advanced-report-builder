@@ -4,6 +4,7 @@ from django.shortcuts import get_object_or_404
 
 from advanced_report_builder.models import (
     BarChartReport,
+    CalendarReport,
     CustomReport,
     FunnelChartReport,
     KanbanReport,
@@ -25,6 +26,7 @@ class DuplicateReport:
         'piechartreport': '_duplicate_pie_chart_report',
         'funnelchartreport': '_duplicate_funnel_chart_report',
         'kanbanreport': '_duplicate_kanban_report',
+        'calendarreport': '_duplicate_calendar_report',
         'customreport': '_duplicate_custom_report',
         'multivaluereport': '_duplicate_multi_value_report',
     }
@@ -123,6 +125,27 @@ class DuplicateReport:
             new_kanban_report_lane.kanban_report_description = descriptions_map.get(kanban_report_description_id)
             new_kanban_report_lane.save()
         return new_kanban_report
+
+    def _duplicate_calendar_report(self, report_id):
+        calendar_report = get_object_or_404(CalendarReport, pk=report_id)
+        new_calendar_report = self._duplicate_report(report=calendar_report, copy_queries=False)
+        descriptions_map = {}
+        for description in calendar_report.calendarreportdescription_set.all():
+            new_description = deepcopy(description)
+            new_description.id = None
+            new_description.pk = None
+            new_description.calendar_report = new_calendar_report
+            new_description.save()
+            descriptions_map[description.id] = new_description
+
+        for data_set in calendar_report.calendarreportdataset_set.all():
+            new_data_set = deepcopy(data_set)
+            new_data_set.id = None
+            new_data_set.pk = None
+            new_data_set.calendar_report = new_calendar_report
+            new_data_set.calendar_report_description = descriptions_map.get(data_set.calendar_report_description_id)
+            new_data_set.save()
+        return new_calendar_report
 
     def _duplicate_multi_value_report(self, report_id):
         multi_value_report = get_object_or_404(MultiValueReport, pk=report_id)
