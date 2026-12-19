@@ -20,6 +20,7 @@ from advanced_report_builder.field_types import FieldTypes
 from advanced_report_builder.field_utils import ReportBuilderFieldUtils
 from advanced_report_builder.globals import DashboardTheme, FieldType
 from advanced_report_builder.models import Dashboard, DashboardReport, ReportQuery, ReportType
+from advanced_report_builder.permissions import EditReportsPermissionMixin
 from advanced_report_builder.utils import (
     get_forced_theme,
     get_report_builder_class,
@@ -28,7 +29,7 @@ from advanced_report_builder.utils import (
 )
 
 
-class QueryBuilderModalBaseMixin(ReportBuilderFieldUtils):
+class QueryBuilderModalBaseMixin(EditReportsPermissionMixin, ReportBuilderFieldUtils):
     @staticmethod
     def get_report_builder_class(report_type_id):
         if not report_type_id:

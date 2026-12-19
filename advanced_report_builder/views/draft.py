@@ -1,14 +1,16 @@
 from crispy_forms.layout import HTML, Div
 from django.conf import settings
+from django.core.exceptions import PermissionDenied
 from django.urls import reverse
 from django.utils import timezone
 from django.utils.crypto import constant_time_compare, salted_hmac
 from django_modals.helper import modal_button_method
 
 from advanced_report_builder.models import DashboardReport
+from advanced_report_builder.permissions import EditReportsPermissionMixin, modal_permitted
 
 
-class DraftFlowMixin:
+class DraftFlowMixin(EditReportsPermissionMixin):
     """A new report's editor, with one Save. What belongs to a saved report (a version, a single value's option, a
     kanban's lane, a calendar's data set, a multi value's cell style...) can be added before it has been: its Add
     button saves the report first, just as Save would (its form checked, its errors shown if it has any), as a draft.
@@ -26,7 +28,14 @@ class DraftFlowMixin:
     def get_then_buttons(self):
         return (*self.then_buttons, *self.child_editors)
 
+    # {then button: url name of the editor it opens}, for a then button that isn't a child editor's: checked as a
+    # child editor's is, before a draft's made for it.
+    then_editors = {}
+
     def save_then(self, button):
+        url_name = self.child_editors[button][0] if button in self.child_editors else self.then_editors.get(button)
+        if url_name and not modal_permitted(self.request, url_name):
+            raise PermissionDenied  # before a draft's made for it
         form = self.get_form()
         # A name isn't needed yet: a draft not given one is called "New <its type>" (shown as it reopens, to change).
         if 'name' in form.fields:
@@ -119,6 +128,8 @@ class DraftFlowMixin:
 
     def open_child_editor(self, button):
         """The editor for one of its parts (child_editors), on top of this one: saved as a draft first if it's new."""
+        if not modal_permitted(self.request, self.child_editors[button][0]):
+            raise PermissionDenied  # before a draft's made for it
         if not self.object.id:
             return self.save_then(button)
         url_name, slug_key = self.child_editors[button]
@@ -126,9 +137,11 @@ class DraftFlowMixin:
             'show_modal', modal=reverse(url_name, kwargs={'slug': f'{slug_key}-{self.object.id}'})
         )
 
-    @staticmethod
-    def child_editor_button(button, text, font_awesome='fa fa-plus'):
-        """On a new report, in place of a link to the part's editor (there's no report for it yet): posts button."""
+    def child_editor_button(self, button, text, font_awesome='fa fa-plus'):
+        """On a new report, in place of a link to the part's editor (there's no report for it yet): posts button. Not
+        shown to someone who may not open that editor."""
+        if not modal_permitted(self.request, self.child_editors[button][0]):
+            return HTML('')
         return Div(HTML(modal_button_method(text, button, 'btn-primary', font_awesome)), css_class='form-buttons')
 
     def finish_save(self, created):

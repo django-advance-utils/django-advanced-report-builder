@@ -51,6 +51,7 @@ from advanced_report_builder.models import (
     MultiValueReportRow,
     ReportType,
 )
+from advanced_report_builder.permissions import EditReportsPermissionMixin
 from advanced_report_builder.record_nav import RecordNavPlugin
 from advanced_report_builder.restrict import restrict_queryset, restricted
 from advanced_report_builder.toggle import RBToggle
@@ -292,7 +293,7 @@ class MultiValueModal(ReportPreviewMixin, DashboardReportFlowMixin, DraftFlowMix
         return self.command_response()
 
 
-class MultiValueCellStyleModal(ModelFormModal):
+class MultiValueCellStyleModal(EditReportsPermissionMixin, ModelFormModal):
     size = 'xl'
     process = PROCESS_EDIT_DELETE
     permission_delete = PERMISSION_OFF
@@ -308,7 +309,7 @@ class MultiValueCellStyleModal(ModelFormModal):
     form_fields = ['name', 'align_type', 'bold', 'italic', 'font_size', 'font_colour', 'background_colour']
 
 
-class MultiValueReportColumnModal(ModelFormModal):
+class MultiValueReportColumnModal(EditReportsPermissionMixin, ModelFormModal):
     process = PROCESS_EDIT_DELETE
     permission_delete = PERMISSION_OFF
     model = MultiValueReportColumn
@@ -933,7 +934,7 @@ class MultiValueReportCellModal(MultiQueryModalMixin, QueryBuilderModalBase):
         return self.command_response('reload')
 
 
-class MultiValueReportCellsModal(Modal):
+class MultiValueReportCellsModal(EditReportsPermissionMixin, Modal):
     button_container_class = 'text-center'
     modal_title = 'Edit Cells'
     size = 'xl'
@@ -1781,7 +1782,7 @@ class MultiValueShowBreakdownModal(BreakdownModalSizeMixin, TableUtilsMixin, Mod
         return self.get_multi_value_report_cell()
 
 
-class MultiValueCellCopyFromModal(FormModal):
+class MultiValueCellCopyFromModal(EditReportsPermissionMixin, FormModal):
     form_class = CrispyForm
     modal_title = 'Copy Cell From'
 
