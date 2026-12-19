@@ -42,7 +42,7 @@ class DuplicateReport:
         new_report.id = None
         new_report.pk = None
         new_report.slug = None
-        new_report.name = f'Copy {new_report.name}'
+        new_report.name = f'Copy {new_report.name}'[: type(report)._meta.get_field('name').max_length]
         new_report.save()
         if copy_queries:
             self._duplicate_queries(report=report, new_report=new_report)
@@ -120,7 +120,7 @@ class DuplicateReport:
             new_kanban_report_lane.pk = None
             new_kanban_report_lane.kanban_report = new_kanban_report
             kanban_report_description_id = kanban_report_lane.kanban_report_description_id
-            new_kanban_report_lane.kanban_report_description = descriptions_map[kanban_report_description_id]
+            new_kanban_report_lane.kanban_report_description = descriptions_map.get(kanban_report_description_id)
             new_kanban_report_lane.save()
         return new_kanban_report
 
@@ -136,6 +136,14 @@ class DuplicateReport:
             new_multi_cell_style.multi_value_report = new_multi_value_report
             new_multi_cell_style.save()
             multi_cell_styles_map[multi_cell_style.id] = new_multi_cell_style
+        # Its default style is one of its own: the copy's, not the original's (which it would otherwise hold on to,
+        # protected, so the original couldn't be deleted).
+        MultiValueReport.objects.filter(pk=new_multi_value_report.pk).update(
+            default_multi_cell_style=multi_cell_styles_map.get(multi_value_report.default_multi_cell_style_id)
+        )
+        new_multi_value_report.default_multi_cell_style = multi_cell_styles_map.get(
+            multi_value_report.default_multi_cell_style_id
+        )
 
         multi_value_held_queries = multi_value_report.multivalueheldquery_set.all()
         multi_value_helds_map = {}
@@ -154,7 +162,7 @@ class DuplicateReport:
             new_multi_value_report_cell.pk = None
             new_multi_value_report_cell.multi_value_report = new_multi_value_report
             new_multi_cell_style_id = multi_value_report_cell.multi_cell_style_id
-            new_multi_value_report_cell.multi_cell_style = multi_cell_styles_map[new_multi_cell_style_id]
+            new_multi_value_report_cell.multi_cell_style = multi_cell_styles_map.get(new_multi_cell_style_id)
             if multi_value_report_cell.multi_value_held_query is not None:
                 multi_value_held_query_id = multi_value_report_cell.multi_value_held_query_id
                 new_multi_value_report_cell.multi_value_held_query = multi_value_helds_map[multi_value_held_query_id]

@@ -1444,6 +1444,33 @@ class DuplicateOnTheDashboardTests(DashboardTestData):
         self.assertEqual(copy.report_query.report_id, copy.report_id)
         self.assertEqual(copy.report_query.name, query.name)
 
+    def test_a_multi_value_copy_has_its_own_default_style_and_the_original_can_go(self):
+        from advanced_report_builder.models import MultiCellStyle, MultiValueReport, MultiValueReportCell
+
+        original = MultiValueReport.objects.create(
+            name='grid', report_type=self.contract_type, rows=1, columns=1, shared=False
+        )
+        style = MultiCellStyle.objects.create(multi_value_report=original, name='plain')
+        MultiValueReport.objects.filter(pk=original.pk).update(default_multi_cell_style=style)
+        MultiValueReportCell.objects.create(multi_value_report=original, row=1, column=1)  # no style of its own
+        dashboard_report = self.on(self.dashboard(), Report.objects.get(pk=original.pk), options={'option9': 3})
+        self.client.post(self.url(dashboard_report), {'button': 'confirm_duplicate_report'}, **AJAX)
+        copy = DashboardReport.objects.exclude(pk=dashboard_report.pk).get()
+        copy_style = MultiValueReport.objects.get(pk=copy.report_id).default_multi_cell_style
+        self.assertEqual(copy_style.multi_value_report_id, copy.report_id)
+        self.assertFalse(copy.options)  # the original's option, which the copy hasn't got, left behind
+        # The original, off its last dashboard, deleted: its style isn't held by the copy.
+        self.client.post(self.url(dashboard_report), {'button': 'confirm_delete'}, **AJAX)
+        self.assertFalse(Report.objects.filter(pk=original.pk).exists())
+        self.assertTrue(MultiCellStyle.objects.filter(pk=copy_style.pk).exists())
+
+    def test_a_long_name_stays_within_its_field(self):
+        dashboard_report = self.on(self.dashboard(), self.single_value('n' * 200), name_override='o' * 200)
+        self.client.post(self.url(dashboard_report), {'button': 'confirm_duplicate_report'}, **AJAX)
+        copy = DashboardReport.objects.exclude(pk=dashboard_report.pk).get()
+        self.assertEqual(len(copy.name_override), 200)
+        self.assertTrue(copy.report.name.startswith('Copy n'))
+
     @override_settings(
         DJANGO_ADVANCED_PERMISSION_CHECK='report_builder_examples.test_dashboard_features.deny_edit_reports'
     )
@@ -1454,3 +1481,46 @@ class DuplicateOnTheDashboardTests(DashboardTestData):
             response = self.client.post(self.url(dashboard_report), {'button': button}, **AJAX)
             self.assertEqual(response.status_code, 403)
         self.assertEqual(Report.objects.count(), 1)
+
+
+class ResetLayoutTests(DashboardTestData):
+    """A Grid dashboard's settings offer Reset layout once a box has been moved or resized: every box back where Rows
+    would have it."""
+
+    def url(self, dashboard):
+        return reverse('advanced_report_builder:dashboard_modal', kwargs={'slug': str(dashboard.pk)})
+
+    def test_it_is_offered_only_on_a_grid_with_a_box_moved(self):
+        grid = self.dashboard(layout=DashboardLayout.GRID)
+        dashboard_report = self.on(grid, self.single_value())
+        self.assertNotIn('Reset layout', self.modal_html('advanced_report_builder:dashboard_modal', str(grid.pk)))
+        DashboardReport.objects.filter(pk=dashboard_report.pk).update(grid_x=3, grid_y=2, grid_w=4, grid_h=3)
+        self.assertIn('Reset layout', self.modal_html('advanced_report_builder:dashboard_modal', str(grid.pk)))
+        rows = self.dashboard('Rows')
+        self.on(rows, self.single_value(), grid_x=3, grid_y=2, grid_w=4, grid_h=3)
+        self.assertNotIn('Reset layout', self.modal_html('advanced_report_builder:dashboard_modal', str(rows.pk)))
+
+    def test_it_asks_then_puts_every_box_back(self):
+        grid = self.dashboard(layout=DashboardLayout.GRID)
+        moved = [self.on(grid, self.single_value(), grid_x=6, grid_y=4, grid_w=6, grid_h=5) for _ in range(2)]
+        other = self.on(self.dashboard('Other', layout=DashboardLayout.GRID), self.single_value(), grid_w=6)
+        question = self.client.post(self.url(grid), {'button': 'reset_layout'}, **AJAX)
+        self.assertIn('confirm_reset_layout', json.dumps(question.json()))
+        self.assertTrue(DashboardReport.objects.filter(pk=moved[0].pk, grid_w=6).exists())  # not yet
+        # Asked from on top of the settings: back to the dashboard's page (where it was asked from), reloaded.
+        url = self.url(grid) + '?modal_page_url=/dashboards/edit/board/&modal_querystring=%3Fquery1%3D2'
+        response = self.client.post(url, {'button': 'confirm_reset_layout'}, **AJAX)
+        self.assertIn('"redirect"', json.dumps(response.json()))
+        self.assertIn('/dashboards/edit/board/?query1=2', json.dumps(response.json()))
+        response = self.client.post(
+            self.url(grid) + '?modal_page_url=https://elsewhere.example/', {'button': 'confirm_reset_layout'}, **AJAX
+        )
+        self.assertNotIn('elsewhere', json.dumps(response.json()))
+        for dashboard_report in moved:
+            dashboard_report.refresh_from_db()
+            self.assertEqual(
+                (dashboard_report.grid_x, dashboard_report.grid_y, dashboard_report.grid_w, dashboard_report.grid_h),
+                (None, None, None, None),
+            )
+        other.refresh_from_db()
+        self.assertEqual(other.grid_w, 6)  # another dashboard's left alone

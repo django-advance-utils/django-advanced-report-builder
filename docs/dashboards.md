@@ -43,6 +43,9 @@ A dashboard's **Layout** is **Rows** (the default, as dashboards have always bee
 - **Charts** fill their box and redraw when it's resized. Anything taller than its box scrolls inside it.
 - **Narrow screens:** below 768px the grid is one column, and nothing is saved there.
 - **Back to Rows:** the grid positions are kept, so switching back to Grid restores them.
+- **Reset layout:** in the dashboard's settings (`advanced_report_builder:dashboard_modal`), once a report has been
+  moved or resized. After asking, it clears every report's grid position, so each goes back to where Rows would put
+  it.
 
 It uses [gridstack.js](https://gridstackjs.com/) (MIT), which is included in the `dashboard` lib include. A dashboard
 template shows a Grid dashboard with the library's template:

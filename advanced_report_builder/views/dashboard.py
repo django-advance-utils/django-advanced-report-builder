@@ -391,6 +391,19 @@ def add_font_size_trigger(form):
     )
 
 
+def reload_page(modal):
+    """The response that reloads the page a modal was opened on, from a question asked on top of another modal, where
+    'reload' would only close the question: back to the page (its address and query, as django_modals sends them),
+    if it's on this site."""
+    page_url = modal.request.GET.get('modal_page_url', '')
+    query = modal.request.GET.get('modal_querystring', '')
+    if page_url and query.startswith('?'):
+        page_url += query
+    if page_url and url_has_allowed_host_and_scheme(page_url, allowed_hosts={modal.request.get_host()}):
+        return modal.command_response('redirect', url=page_url)
+    return modal.command_response('reload')
+
+
 class DashboardModal(ModelFormModal):
     model = Dashboard
 
@@ -406,7 +419,48 @@ class DashboardModal(ModelFormModal):
 
     def form_setup(self, form, *_args, **_kwargs):
         add_font_size_trigger(form)
-        return self.form_fields
+        layout = list(self.form_fields)
+        if self.has_grid_layout_to_reset():
+            layout.append(
+                Div(
+                    HTML(
+                        modal_button_method(
+                            'Reset layout', 'reset_layout', 'btn-outline-secondary btn-sm', font_awesome='fas fa-undo'
+                        )
+                    ),
+                    HTML(
+                        '<small class="text-muted ml-2">Put every report back where Rows would have it, '
+                        'undoing moves and resizes.</small>'
+                    ),
+                    css_class='d-flex align-items-center',
+                )
+            )
+        return layout
+
+    # ---- Reset layout: a Grid dashboard's boxes back to where Rows would have them ----
+    # A box that's been moved or resized keeps its own place (DashboardReport.grid_x...); one that hasn't is placed as
+    # in Rows (DashboardView.place_on_grid). Clearing them all puts every box back.
+
+    def has_grid_layout_to_reset(self):
+        return bool(
+            self.object.pk
+            and self.object.layout == DashboardLayout.GRID
+            and self.object.dashboardreport_set.filter(grid_w__isnull=False).exists()
+        )
+
+    def button_reset_layout(self, **_kwargs):
+        return self.confirm(
+            'Put every report back where Rows would have it? Where you’ve moved them and the sizes you’ve given them '
+            'are lost.',
+            'Reset layout',
+            button_function='confirm_reset_layout',
+            button_group_type='yes_cancel',
+            size='md',
+        )
+
+    def button_confirm_reset_layout(self, **_kwargs):
+        self.object.dashboardreport_set.update(grid_x=None, grid_y=None, grid_w=None, grid_h=None)
+        return reload_page(self)
 
     def post_save(self, created, form):
         if created:
@@ -534,7 +588,13 @@ class DashboardReportModal(ModelFormModal):
             copy = DashboardReport.objects.get(pk=original.pk)
             copy.pk = copy.id = None
             copy.report_id = report.pk
-            copy.name_override = f'Copy {original.name_override}' if original.name_override else None
+            if original.name_override:
+                copy.name_override = f'Copy {original.name_override}'[
+                    : DashboardReport._meta.get_field('name_override').max_length
+                ]
+            # Options picked here are the original's report options, which a copy hasn't got (ReportOption isn't
+            # copied): left behind, keeping the rest (font size...).
+            copy.options = {key: value for key, value in (copy.options or {}).items() if not key.startswith('option')}
             copy.grid_x = copy.grid_y = copy.grid_w = copy.grid_h = None
             if original.report_query_id:
                 # The copy's own version of the one shown here.
@@ -547,10 +607,7 @@ class DashboardReportModal(ModelFormModal):
             ).update(order=F('order') + 1)
             copy.order = original.order + 1
             copy.save()
-        page_url = self.request.GET.get('modal_page_url', '')
-        if url_has_allowed_host_and_scheme(page_url, allowed_hosts={self.request.get_host()}):
-            return self.command_response('redirect', url=page_url)
-        return self.command_response('reload')
+        return reload_page(self)
 
     def button_edit_report(self, **_kwargs):
         """Swap this for the report's own editor, which brings the dashboard along (DashboardReportFlowMixin): it
