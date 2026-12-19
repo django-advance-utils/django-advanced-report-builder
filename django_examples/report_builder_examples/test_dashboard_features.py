@@ -559,8 +559,20 @@ class ReportPreviewTests(DashboardTestData):
 
     def test_a_form_with_errors_says_so_instead(self):
         report = self.single_value()
-        commands = self.post_preview(report, name='')
-        self.assertIn('The preview shows once the form has no errors', commands)
+        commands = self.post_preview(report, decimal_places='lots')
+        self.assertIn('The preview shows once the form has no errors (decimal_places', commands)
+
+    def test_it_needs_no_name(self):
+        reports = Report.objects.count()
+        for commands in (
+            post_new_single_value(self, ajax='preview', name=''),
+            self.post_preview(self.single_value(), name=''),
+        ):
+            self.assertIn('arb-report-page', commands)
+            self.assertNotIn('no errors', commands)
+        self.assertEqual(Report.objects.count(), reports + 1)  # only the saved one made above
+        # Saving still needs one.
+        self.assertIn('This field is required', post_new_single_value(self, name=''))
 
     @override_settings(REPORT_BUILDER_THEME='modern')
     def test_it_is_drawn_in_the_theme_it_will_be_seen_in(self):

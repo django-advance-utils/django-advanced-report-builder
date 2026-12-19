@@ -225,6 +225,9 @@ class ReportPreviewMixin:
     def preview_html(self, version_id=None):
         """The report's own view, given the form's unsaved report: nothing is written."""
         form = self.get_form()
+        if 'name' in form.fields:
+            # Drawn as it will look, name or not: a report is named when it's saved, not to be previewed.
+            form.fields['name'].required = False
         if not form.is_valid():
             problems = '; '.join(f'{name}: {" ".join(errors)}' for name, errors in form.errors.items())
             return format_html(
@@ -240,7 +243,10 @@ class ReportPreviewMixin:
                     # rolled back with everything else below. Not announced (model_report_save): it isn't saved.
                     report._current_user = self.request.user
                     report._preview_only = True
+                    name = report.name
+                    report.name = name or 'preview'  # its slug is made from its name
                     report.save()
+                    report.name = name
                     form.save_m2m()
                 html = self.render_preview(request, report, version_id)
                 transaction.set_rollback(True)  # in case anything the view does would write
