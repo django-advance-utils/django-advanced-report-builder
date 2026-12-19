@@ -775,6 +775,21 @@ class BarChartByFieldTests(DashboardTestData):
         names = [name for name, _label in category_field_choices(company_type)]
         self.assertIn('active', names)
         self.assertNotIn('company_category', names)
+        # A chart's own field is kept, so its editor still shows it and can save it.
+        names = [name for name, _label in category_field_choices(company_type, keep='company_category')]
+        self.assertIn('company_category', names)
+        chart = BarChartReport.objects.create(
+            name='by category',
+            report_type=company_type,
+            axis_type=BarChartReport.AxisType.FIELD,
+            category_field='company_category',
+            axis_value_type=ANNOTATION_CHOICE_COUNT,
+            axis_scale=ANNOTATION_VALUE_MONTH,
+            date_field='',
+            fields=[],
+        )
+        html = self.modal_html('advanced_report_builder:bar_chart_modal', f'pk-{chart.pk}')
+        self.assertIn('"id": "company_category", "text": "Company%20category"', html)
 
     def test_a_saved_fields_label_reaches_the_editor_quoted(self):
         from unittest import mock
