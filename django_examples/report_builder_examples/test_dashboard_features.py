@@ -758,6 +758,26 @@ class DashboardGridTests(DashboardTestData):
         self.assertEqual((self.large.grid_x, self.large.grid_y, self.large.grid_w, self.large.grid_h), (0, 0, 12, 50))
         self.assertIsNone(other.grid_w)
 
+    def test_a_report_this_user_may_not_see_is_given_a_box_too(self):
+        from report_builder_examples.models import ReportPermission
+
+        board = self.grid_board()
+        ReportPermission.objects.create(report=self.large.report, requires_superuser=True)
+        DashboardReport.objects.filter(pk=self.third.pk).update(grid_x=0, grid_y=0, grid_w=4, grid_h=3)
+        self.client.force_login(UserProfile.objects.create_user('plain', 'plain@example.com', 'secret'))
+        html = self.dashboard_html(board)
+        self.assertIn('No permission to view', html)
+        boxes = self.boxes(html)
+        self.assertEqual(len(boxes), 4)
+        self.assertEqual(boxes[self.large.pk][2:], (12, 2))  # its own box, found by its id
+
+    def test_odd_saves_are_ignored(self):
+        board = self.grid_board()
+        for items in (5, 'x', [5], [{'id': self.first.pk, 'x': 1e999}]):
+            self.assertEqual(self.save(board, items).status_code, 200)
+        self.first.refresh_from_db()
+        self.assertIsNone(self.first.grid_w)
+
     def test_view_mode_saves_nothing(self):
         board = self.grid_board()
         self.save(board, [{'id': self.first.pk, 'x': 6, 'y': 1, 'w': 6, 'h': 3}], edit=False)

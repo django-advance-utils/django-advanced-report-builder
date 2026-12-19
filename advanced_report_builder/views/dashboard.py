@@ -203,11 +203,31 @@ class ViewDashboardBase(AjaxHelpers, MenuMixin, TemplateView):
             )
         }
         top_width = top_class_width.get(self.get_top_report_class(top_reports), 4)
-        placed = [r for r in top_reports + reports if r['dashboard_report'].grid_w]
-        bottom = max((r['dashboard_report'].grid_y + r['dashboard_report'].grid_h for r in placed), default=0)
+        # A report this user may not see is shown by the host's report_no_permission, which may not have given its
+        # entry the DashboardReport: found by its id if it has one; else it takes the default box.
+        by_id = {dashboard_report.id: dashboard_report for dashboard_report in self.dashboard.dashboardreport_set.all()}
+        for report in top_reports + reports:
+            if report.get('dashboard_report') is None:
+                report['dashboard_report'] = by_id.get(report.get('id'))
+        placed = [r for r in top_reports + reports if r['dashboard_report'] and r['dashboard_report'].grid_w]
+        bottom = max(
+            (
+                (r['dashboard_report'].grid_y or 0) + (r['dashboard_report'].grid_h or GRID_DEFAULT_HEIGHT)
+                for r in placed
+            ),
+            default=0,
+        )
         x, y, row_height = 0, bottom, 0
         for report in top_reports + reports:
             dashboard_report = report['dashboard_report']
+            if dashboard_report is None:
+                width, height = GRID_COLUMNS // 2, GRID_DEFAULT_HEIGHT
+                if x + width > GRID_COLUMNS:
+                    x, y, row_height = 0, y + row_height, 0
+                report['grid'] = {'x': x, 'y': y, 'w': width, 'h': height}
+                x += width
+                row_height = max(row_height, height)
+                continue
             if dashboard_report.grid_w:
                 report['grid'] = {
                     'x': dashboard_report.grid_x or 0,
@@ -237,10 +257,11 @@ class ViewDashboardBase(AjaxHelpers, MenuMixin, TemplateView):
         if not self.enable_edit:
             raise PermissionDenied
         items = {}
-        for item in kwargs.get('items') or []:
+        given = kwargs.get('items')
+        for item in given if isinstance(given, list) else []:
             try:
                 items[int(item['id'])] = [int(item.get(key) or 0) for key in ('x', 'y', 'w', 'h')]
-            except (KeyError, TypeError, ValueError):
+            except (AttributeError, KeyError, OverflowError, TypeError, ValueError):
                 continue
         changed = []
         for dashboard_report in self.dashboard.dashboardreport_set.filter(id__in=items):
