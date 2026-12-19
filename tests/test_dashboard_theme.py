@@ -215,6 +215,21 @@ def test_a_grid_dashboards_boxes_are_resized_in_edit_mode_and_kept(authenticated
     # ...and as tall: its card fills the box, and the funnel its card (not d3-funnel's own 400px).
     assert funnel.locator('.card').bounding_box()['height'] > 0.95 * funnel.bounding_box()['height']
     assert funnel.locator('svg').bounding_box()['height'] > 0.9 * funnel.locator('.content').bounding_box()['height']
+    # A box that scrolls (a table, a kanban) scrolls over its card, white to the foot, not past it onto the dashboard;
+    # and a chart's box doesn't scroll at all, its chart drawn to fit.
+    boxes = page.evaluate(
+        """() => [...document.querySelectorAll('.grid-stack-item-content')].map(box => {
+            const card = box.querySelector('.card.report-card');
+            return {scroll: box.scrollHeight, height: box.clientHeight, card: card ? card.offsetHeight : null,
+                    chart: !!box.querySelector('canvas')};
+        })"""
+    )
+    assert any(box['scroll'] > box['height'] + 50 for box in boxes)  # something does scroll
+    for box in boxes:
+        if box['card'] is not None:
+            assert box['card'] >= box['scroll'] - 1, box
+        if box['chart']:
+            assert box['scroll'] <= box['height'] + 1, box
     open_page(page, '/dashboards/edit/grid_test/')
     item = page.locator('.grid-stack-item').first
     height = int(item.get_attribute('gs-h'))
