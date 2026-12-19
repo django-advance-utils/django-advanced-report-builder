@@ -2,17 +2,16 @@ from crispy_forms.layout import HTML, Div
 from django.conf import settings
 from django.forms import CharField
 from django.urls import reverse
-from django.utils import timezone
-from django.utils.crypto import constant_time_compare, salted_hmac
 from django_datatables.columns import MenuColumn
 from django_datatables.widgets import DataTableReorderWidget
 from django_menus.menu import HtmlMenu, MenuItem
 
-from advanced_report_builder.models import DashboardReport, ReportQuery
+from advanced_report_builder.models import ReportQuery
 from advanced_report_builder.utils import get_query_js
+from advanced_report_builder.views.draft import DraftFlowMixin
 
 
-class MultiQueryModalMixin:
+class MultiQueryModalMixin(DraftFlowMixin):
     show_order_by = True
     show_target = False
 
@@ -71,108 +70,14 @@ class MultiQueryModalMixin:
         )
         return self.command_response('show_modal', modal=url)
 
-    # ---- A new report: versions added before it's saved, and one Save ----
+    # ---- A new report: versions added before it's saved, and one Save (DraftFlowMixin) ----
     # A version (or a single value's option) belongs to a saved report. So on a new report, Add Query Version saves it
-    # first, just as Save would (its form checked, its errors shown if it has any), as a draft: the editor reopens on
-    # it (draft-<check> in its slug) and opens the version's editor on top (then-add_query). Save there keeps it; Cancel
-    # or the x throws the draft away (button_discard_draft), as if it had never been started. Save on a new report
-    # that has had nothing added finishes in one go.
+    # first as a draft, and opens the version's editor on top of it.
 
     then_buttons = ('add_query',)
 
-    def save_then(self, button):
-        form = self.get_form()
-        # A name isn't needed yet: a draft not given one is called "New <its type>" (shown as it reopens, to change).
-        if 'name' in form.fields:
-            form.fields['name'].required = False
-        if not form.is_valid():
-            return self.form_invalid(form)
-        if 'name' in form.fields and not form.cleaned_data.get('name'):
-            form.instance.name = f'New {form.instance.report_type_label}'
-        self._then = button
-        return self.form_valid(form)
-
     def save_then_add_query(self):
         return self.save_then('add_query')
-
-    # How long a draft can be thrown away for: a draft's editor is open for minutes, not days.
-    draft_lifetime = timezone.timedelta(days=1)
-
-    @staticmethod
-    def draft_check(report_id, user_id):
-        """In a draft's slug: only the user who made the draft can throw it away, not a slug made up for any
-        report."""
-        return salted_hmac('advanced_report_builder.draft', f'{report_id}:{user_id}').hexdigest()[:20]
-
-    def is_draft(self):
-        report_id = getattr(getattr(self, 'object', None), 'id', None)
-        draft = self.slug.get('draft')
-        return bool(report_id and draft) and constant_time_compare(
-            draft, self.draft_check(report_id, self.request.user.pk)
-        )
-
-    def may_discard_draft(self):
-        """Still a draft: made by this user (is_draft), lately, and on no dashboard but the one it was made from. Not a
-        report since saved and put to use, whose old draft slug turns up again (say from the browser's history)."""
-        if not self.is_draft():
-            return False
-        created = getattr(self.object, 'created', None)
-        if created and created < timezone.now() - self.draft_lifetime:
-            return False
-        elsewhere = DashboardReport.objects.filter(report_id=self.object.id)
-        if self.slug.get('dashboard'):
-            elsewhere = elsewhere.exclude(dashboard_id=self.slug['dashboard'])
-        return not elsewhere.exists()
-
-    def modal_redirect(self, modal_name, slug='-'):
-        then = getattr(self, '_then', None)
-        if then and self.object.id and 'draft-' not in slug:
-            extra = f'draft-{self.draft_check(self.object.id, self.request.user.pk)}-then-{then}'
-            slug = f'{slug}-{extra}' if slug != '-' else extra
-        return super().modal_redirect(modal_name, slug=slug)
-
-    def get_page_commands(self):
-        commands = super().get_page_commands()
-        # Only as it first opens: not when it's redrawn by a post of its own.
-        if self.request.method == 'GET' and self.is_draft() and self.slug.get('then') in self.then_buttons:
-            commands.append({'function': 'post_modal', 'button': {'button': self.slug['then']}})
-        return commands
-
-    def draft_script(self):
-        """Cancel and the x on a draft's editor throw it away, before the editor closes (its only ways to close). Its
-        script finds the editor by the marker beside it: jQuery runs a modal's scripts from the page's head.
-
-        Reloading or leaving the page while a draft's editor is open would keep the draft without a word: the browser
-        asks first (beforeunload), until its Save, Cancel or x is clicked. A failed Save redraws the form, marker and
-        all, so the question is asked again after it."""
-        return HTML(
-            '<span class="arb-draft-marker d-none"></span><script>(function () {'
-            "var marker = $('.arb-draft-marker').last();"
-            "var modal = marker.closest('.modal');"
-            'if (!window.arbDraftLeaveWarning) {'
-            'window.arbDraftLeaveWarning = true;'
-            "window.addEventListener('beforeunload', function (e) {"
-            "var open = $('.arb-draft-marker').filter(function () { return !$(this).data('leaving'); });"
-            "if (open.length) { e.preventDefault(); e.returnValue = ''; }"
-            '});'
-            '}'
-            "modal.find('.modal-submit').on('click', function () { marker.data('leaving', true); });"
-            # Cancel closes by its onclick, the x by data-dismiss: both taken off, so that it closes once discarded.
-            "modal.find('.modal-cancel, [data-dismiss=\"modal\"]').removeAttr('onclick').removeAttr('data-dismiss')"
-            ".on('click', function (e) {"
-            'e.preventDefault();'
-            "marker.data('leaving', true);"
-            "django_modal.process_commands_lock([{function: 'post_modal', button: {button: 'discard_draft'}}]);"
-            '});'
-            '})();</script>'
-        )
-
-    def button_discard_draft(self, **_kwargs):
-        if self.may_discard_draft():
-            self.object.delete()
-            if self.slug.get('dashboard'):
-                return self.command_response('reload')
-        return self.command_response('close')
 
     def button_edit_query(self, **_kwargs):
         query_id = _kwargs['query_id'][1:]

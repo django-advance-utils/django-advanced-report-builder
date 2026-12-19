@@ -2,13 +2,11 @@ import json
 from calendar import monthrange
 from datetime import date, datetime, timedelta
 
-from django.conf import settings
 from django.db.models import Q
 from django.forms import CharField, ChoiceField
 from django.http import JsonResponse
 from django.shortcuts import get_object_or_404
 from django.template import Context, Template, TemplateSyntaxError
-from django.urls import reverse
 from django.utils.html import conditional_escape
 from django.views.generic import TemplateView
 from django_datatables.columns import ColumnBase, MenuColumn
@@ -47,6 +45,7 @@ from advanced_report_builder.utils import (
 )
 from advanced_report_builder.variable_date import VariableDate
 from advanced_report_builder.views.charts_base import ChartJSTable
+from advanced_report_builder.views.draft import DraftFlowMixin
 from advanced_report_builder.views.helpers import QueryBuilderModelForm
 from advanced_report_builder.views.modals_base import (
     DashboardReportFlowMixin,
@@ -429,7 +428,7 @@ class KanbanView(DataMergeUtils, ReportBase, FilterQueryMixin, TemplateView):
         return []
 
 
-class KanbanModal(ReportPreviewMixin, DashboardReportFlowMixin, ModelFormModal):
+class KanbanModal(ReportPreviewMixin, DashboardReportFlowMixin, DraftFlowMixin, ModelFormModal):
     size = 'xl'
     process = PROCESS_EDIT_DELETE
     permission_delete = PERMISSION_OFF
@@ -438,6 +437,18 @@ class KanbanModal(ReportPreviewMixin, DashboardReportFlowMixin, ModelFormModal):
     ajax_commands = ['datatable', 'button']
 
     form_fields = ['name', 'notes', 'report_tags']
+
+    # Its parts, added before its first Save too: each saves it as a draft first (DraftFlowMixin).
+    child_editors = {
+        'add_lane': ('advanced_report_builder:kanban_lane_modal', 'kanban_report_id'),
+        'add_description': ('advanced_report_builder:kanban_description_modal', 'kanban_report_id'),
+    }
+
+    def button_add_lane(self, **_kwargs):
+        return self.open_child_editor('add_lane')
+
+    def button_add_description(self, **_kwargs):
+        return self.open_child_editor('add_description')
 
     def form_setup(self, form, *_args, **_kwargs):
         org_id = self.object.id if hasattr(self, 'object') else None
@@ -517,7 +528,7 @@ class KanbanModal(ReportPreviewMixin, DashboardReportFlowMixin, ModelFormModal):
 
             modal_button('Custom Close', 'close', 'btn-warning')
 
-            return [
+            fields = [
                 *self.form_fields,
                 crispy_modal_link_args(
                     'advanced_report_builder:kanban_lane_modal',
@@ -542,6 +553,15 @@ class KanbanModal(ReportPreviewMixin, DashboardReportFlowMixin, ModelFormModal):
                 ),
                 'descriptions',
             ]
+            if self.is_draft():
+                fields.append(self.draft_script())
+            return fields
+        # New: its parts can be added now (each saves it as a draft first), or after its one Save.
+        return [
+            *self.form_fields,
+            self.child_editor_button('add_lane', 'Add Lane', 'fa fa-plus'),
+            self.child_editor_button('add_description', 'Add Description', 'fa fa-plus'),
+        ]
 
     def datatable_sort(self, **kwargs):
         form = self.get_form()
@@ -561,16 +581,7 @@ class KanbanModal(ReportPreviewMixin, DashboardReportFlowMixin, ModelFormModal):
         instance = form.save(commit=False)
         instance._current_user = self.request.user
         instance.save()
-        if created:
-            self.modal_redirect(
-                self.request.resolver_match.view_name,
-                slug=f'pk-{self.object.id}-new-True',
-            )
-        else:
-            url_name = getattr(settings, 'REPORT_BUILDER_DETAIL_URL_NAME', '')
-            if url_name and self.slug.get('new'):
-                url = reverse(url_name, kwargs={'slug': self.object.slug})
-                self.add_command('redirect', url=url)
+        self.finish_save(created)
         if not self.response_commands:
             self.add_command('reload')
         return self.command_response()
