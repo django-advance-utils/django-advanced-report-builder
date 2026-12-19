@@ -131,6 +131,7 @@ Refuse it for someone who may look at reports and lay out dashboards, but not ed
 # settings.py
 DJANGO_ADVANCED_PERMISSION_CHECK = 'myapp.permissions.check'
 
+
 # myapp/permissions.py
 def check(request, kind, name, obj=None):
     if name == 'advanced_report_builder:edit_reports':
