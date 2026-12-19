@@ -1406,6 +1406,83 @@ class EditReportsPermissionTests(DashboardTestData):
         self.assertEqual(Report.objects.count(), reports)
 
 
+class DuplicateOnTheDashboardTests(DashboardTestData):
+    """A report's dashboard settings offer Duplicate: a copy of the report, the dashboard's own, right after it."""
+
+    def url(self, dashboard_report, page=''):
+        url = reverse('advanced_report_builder:dashboard_report_modal', kwargs={'slug': f'pk-{dashboard_report.pk}'})
+        return url + (f'?modal_page_url={page}' if page else '')
+
+    def test_it_asks_then_puts_a_copy_right_after_it(self):
+        board = self.dashboard()
+        report = self.single_value('contracts', shared=True)
+        first = self.on(board, report, size=DisplaySizeOption.LARGE, name_override='Signed', grid_w=6, grid_x=6)
+        last = self.on(board, self.single_value('last'))
+        self.assertIn('Duplicate', self.client.get(self.url(first), **AJAX).content.decode())
+        question = self.client.post(self.url(first), {'button': 'duplicate_report'}, **AJAX)
+        self.assertIn('confirm_duplicate_report', json.dumps(question.json()))
+        response = self.client.post(
+            self.url(first, '/dashboards/edit/board/'), {'button': 'confirm_duplicate_report'}, **AJAX
+        )
+        self.assertIn('/dashboards/edit/board/', json.dumps(response.json()))
+        order = list(board.dashboardreport_set.order_by('order'))
+        self.assertEqual(len(order), 3)
+        self.assertEqual((order[0].pk, order[2].pk), (first.pk, last.pk))
+        copy = order[1]
+        self.assertNotEqual(copy.report_id, report.pk)
+        self.assertEqual(copy.report.name, 'Copy contracts')
+        self.assertFalse(copy.report.shared)  # the dashboard's own
+        self.assertEqual((copy.size, copy.name_override, copy.grid_w), (DisplaySizeOption.LARGE, 'Copy Signed', None))
+        self.assertEqual(copy.report.reportquery_set.count(), 1)
+
+    def test_the_version_shown_is_the_copys_own(self):
+        report = self.single_value()
+        query = report.reportquery_set.get()
+        dashboard_report = self.on(self.dashboard(), report, report_query=query)
+        self.client.post(self.url(dashboard_report), {'button': 'confirm_duplicate_report'}, **AJAX)
+        copy = DashboardReport.objects.exclude(pk=dashboard_report.pk).get()
+        self.assertEqual(copy.report_query.report_id, copy.report_id)
+        self.assertEqual(copy.report_query.name, query.name)
+
+    def test_a_multi_value_copy_has_its_own_default_style_and_the_original_can_go(self):
+        from advanced_report_builder.models import MultiCellStyle, MultiValueReport, MultiValueReportCell
+
+        original = MultiValueReport.objects.create(
+            name='grid', report_type=self.contract_type, rows=1, columns=1, shared=False
+        )
+        style = MultiCellStyle.objects.create(multi_value_report=original, name='plain')
+        MultiValueReport.objects.filter(pk=original.pk).update(default_multi_cell_style=style)
+        MultiValueReportCell.objects.create(multi_value_report=original, row=1, column=1)  # no style of its own
+        dashboard_report = self.on(self.dashboard(), Report.objects.get(pk=original.pk), options={'option9': 3})
+        self.client.post(self.url(dashboard_report), {'button': 'confirm_duplicate_report'}, **AJAX)
+        copy = DashboardReport.objects.exclude(pk=dashboard_report.pk).get()
+        copy_style = MultiValueReport.objects.get(pk=copy.report_id).default_multi_cell_style
+        self.assertEqual(copy_style.multi_value_report_id, copy.report_id)
+        self.assertFalse(copy.options)  # the original's option, which the copy hasn't got, left behind
+        # The original, off its last dashboard, deleted: its style isn't held by the copy.
+        self.client.post(self.url(dashboard_report), {'button': 'confirm_delete'}, **AJAX)
+        self.assertFalse(Report.objects.filter(pk=original.pk).exists())
+        self.assertTrue(MultiCellStyle.objects.filter(pk=copy_style.pk).exists())
+
+    def test_a_long_name_stays_within_its_field(self):
+        dashboard_report = self.on(self.dashboard(), self.single_value('n' * 200), name_override='o' * 200)
+        self.client.post(self.url(dashboard_report), {'button': 'confirm_duplicate_report'}, **AJAX)
+        copy = DashboardReport.objects.exclude(pk=dashboard_report.pk).get()
+        self.assertEqual(len(copy.name_override), 200)
+        self.assertTrue(copy.report.name.startswith('Copy n'))
+
+    @override_settings(
+        DJANGO_ADVANCED_PERMISSION_CHECK='report_builder_examples.test_dashboard_features.deny_edit_reports'
+    )
+    def test_not_for_someone_who_may_not_edit_reports(self):
+        dashboard_report = self.on(self.dashboard(), self.single_value())
+        self.assertNotIn('Duplicate', self.client.get(self.url(dashboard_report), **AJAX).content.decode())
+        for button in ('duplicate_report', 'confirm_duplicate_report'):
+            response = self.client.post(self.url(dashboard_report), {'button': button}, **AJAX)
+            self.assertEqual(response.status_code, 403)
+        self.assertEqual(Report.objects.count(), 1)
+
+
 class ResetLayoutTests(DashboardTestData):
     """A Grid dashboard's settings offer Reset layout once a box has been moved or resized: every box back where Rows
     would have it."""
