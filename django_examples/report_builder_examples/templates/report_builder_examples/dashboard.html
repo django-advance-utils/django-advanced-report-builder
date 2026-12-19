@@ -12,6 +12,9 @@
 
     {% block dashboard_buttons %}{{ menus.dashboard_buttons.render }}{% endblock %}
 
+    {% if dashboard_grid %}
+        {% include 'advanced_report_builder/dashboard/grid.html' %}
+    {% else %}
     {% if top_reports %}
 
         <div class="col-sm-12 float-left" style="padding-bottom: 50px">
@@ -38,5 +41,6 @@
         </div>
     {% endfor %}
     </div>
+    {% endif %}
     </div>
 {% endblock %}

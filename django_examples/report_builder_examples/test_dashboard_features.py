@@ -18,7 +18,10 @@ from advanced_report_builder.globals import (
     ANNOTATION_CHOICE_COUNT,
     ANNOTATION_VALUE_MONTH,
     NEW_REPORT_TYPES,
+    DashboardLayout,
     DashboardTheme,
+    DisplayOption,
+    DisplaySizeOption,
     FontSize,
     TileFill,
 )
@@ -689,6 +692,134 @@ class CardLinkTests(DashboardTestData):
         self.assertEqual(board.dashboardreport_set.count(), 10)
         html = self.dashboard_html(board)
         self.assertIn('Open the contracts board', html)
+
+
+# ---- a Grid dashboard ----
+
+
+class DashboardGridTests(DashboardTestData):
+    def grid_board(self, **fields):
+        board = self.dashboard(layout=DashboardLayout.GRID, display_option=DisplayOption.TWO_PER_ROW, **fields)
+        self.top = self.on(board, self.single_value('top'), order=1, top=True)
+        self.first = self.on(board, self.single_value('first'), order=1)
+        self.large = self.on(board, self.single_value('large'), order=2, size=DisplaySizeOption.LARGE)
+        self.third = self.on(board, self.single_value('third'), order=3)
+        return board
+
+    def boxes(self, html):
+        """Each box on the page: {dashboard report id: (x, y, w, h)}."""
+        found = re.findall(r'gs-id="(\d+)" gs-x="(\d+)" gs-y="(\d+)"\s+gs-w="(\d+)" gs-h="(\d+)"', html)
+        return {int(i): tuple(int(v) for v in rest) for i, *rest in found}
+
+    def save(self, board, items, edit=True):
+        name = 'edit_dashboard' if edit else 'view_dashboard'
+        url = reverse(f'report_builder_examples:{name}', args=[board.slug])
+        body = {'ajax': 'save_grid', 'items': items}
+        return self.client.post(url, json.dumps(body), content_type='application/json', **AJAX)
+
+    def test_rows_is_the_default_and_draws_no_grid(self):
+        board = self.dashboard()
+        self.on(board, self.single_value(), order=1)
+        self.assertEqual(board.layout, DashboardLayout.ROWS)
+        html = self.dashboard_html(board)
+        self.assertNotIn('grid-stack-item', html)
+        self.assertIn('dashboard_item', html)
+
+    def test_a_new_grid_is_laid_out_as_its_rows_were(self):
+        board = self.grid_board()
+        boxes = self.boxes(self.dashboard_html(board))
+        self.assertEqual(boxes[self.top.pk], (0, 0, 12, 2))
+        self.assertEqual(boxes[self.first.pk], (0, 2, 6, 2))
+        # Large is double: a whole row of two per row, so it starts the next row.
+        self.assertEqual(boxes[self.large.pk], (0, 4, 12, 2))
+        self.assertEqual(boxes[self.third.pk], (0, 6, 6, 2))
+
+    def test_a_box_moved_or_resized_keeps_its_place_and_the_rest_go_below(self):
+        board = self.grid_board()
+        DashboardReport.objects.filter(pk=self.third.pk).update(grid_x=3, grid_y=0, grid_w=9, grid_h=4)
+        boxes = self.boxes(self.dashboard_html(board))
+        self.assertEqual(boxes[self.third.pk], (3, 0, 9, 4))
+        self.assertEqual(boxes[self.top.pk], (0, 4, 12, 2))
+
+    def test_edit_mode_saves_where_the_boxes_are_kept_within_the_grid(self):
+        board = self.grid_board()
+        other = self.on(self.dashboard('other'), self.single_value('elsewhere'), order=1)
+        items = [
+            {'id': self.first.pk, 'x': 6, 'y': 1, 'w': 6, 'h': 3},
+            {'id': self.large.pk, 'x': 10, 'y': -4, 'w': 40, 'h': 999},
+            {'id': other.pk, 'x': 1, 'y': 1, 'w': 1, 'h': 1},
+            {'id': 'nonsense'},
+        ]
+        self.assertEqual(self.save(board, items).status_code, 200)
+        self.first.refresh_from_db()
+        self.large.refresh_from_db()
+        other.refresh_from_db()
+        self.assertEqual((self.first.grid_x, self.first.grid_y, self.first.grid_w, self.first.grid_h), (6, 1, 6, 3))
+        self.assertEqual((self.large.grid_x, self.large.grid_y, self.large.grid_w, self.large.grid_h), (0, 0, 12, 50))
+        self.assertIsNone(other.grid_w)
+
+    def test_a_report_this_user_may_not_see_is_given_a_box_too(self):
+        from report_builder_examples.models import ReportPermission
+
+        board = self.grid_board()
+        ReportPermission.objects.create(report=self.large.report, requires_superuser=True)
+        DashboardReport.objects.filter(pk=self.third.pk).update(grid_x=0, grid_y=0, grid_w=4, grid_h=3)
+        self.client.force_login(UserProfile.objects.create_user('plain', 'plain@example.com', 'secret'))
+        html = self.dashboard_html(board)
+        self.assertIn('No permission to view', html)
+        boxes = self.boxes(html)
+        self.assertEqual(len(boxes), 4)
+        self.assertEqual(boxes[self.large.pk][2:], (12, 2))  # its own box, found by its id
+
+    def test_odd_saves_are_ignored(self):
+        board = self.grid_board()
+        for items in (5, 'x', [5], [{'id': self.first.pk, 'x': 1e999}]):
+            self.assertEqual(self.save(board, items).status_code, 200)
+        self.first.refresh_from_db()
+        self.assertIsNone(self.first.grid_w)
+
+    def test_view_mode_saves_nothing(self):
+        board = self.grid_board()
+        self.save(board, [{'id': self.first.pk, 'x': 6, 'y': 1, 'w': 6, 'h': 3}], edit=False)
+        self.first.refresh_from_db()
+        self.assertIsNone(self.first.grid_w)
+
+    def test_layout_is_in_the_dashboards_editor(self):
+        self.assertIn('layout', dashboard_modal_fields())
+
+    def test_a_grid_has_no_top_every_single_value_is_a_tile_and_the_rest_keep_their_cards(self):
+        board = self.grid_board()
+        chart = self.on(board, BarChartByFieldTests.chart(self), order=4, top=True)
+        self.assertTrue(self.first.shown_as_tile())
+        self.assertTrue(self.top.shown_as_tile())
+        self.assertFalse(chart.shown_as_tile())
+        html = self.dashboard_html(board)
+        self.assertEqual(html.count('<div class="card report-card">'), 1)
+        self.assertNotIn('id="top_reports"', html)
+
+        rows = self.dashboard('rows')
+        self.assertTrue(self.on(rows, self.single_value('a top one'), order=1, top=True).shown_as_tile())
+        self.assertFalse(self.on(rows, self.single_value('in a row'), order=1).shown_as_tile())
+
+    def test_a_grids_report_editor_has_no_top_switch(self):
+        from advanced_report_builder.views.dashboard import DashboardReportModal
+
+        def fields(dashboard_report):
+            modal = DashboardReportModal()
+            modal.object = dashboard_report
+            return modal.form_fields
+
+        self.grid_board()
+        self.assertNotIn('top', fields(self.first))
+        self.assertIn('top', fields(self.on(self.dashboard('rows'), self.single_value('in a row'), order=1)))
+
+    def test_back_to_rows_keeps_the_grid_for_next_time(self):
+        board = self.grid_board()
+        self.save(board, [{'id': self.first.pk, 'x': 6, 'y': 1, 'w': 6, 'h': 3}])
+        Dashboard.objects.filter(pk=board.pk).update(layout=DashboardLayout.ROWS)
+        self.assertNotIn('grid-stack-item', self.dashboard_html(Dashboard.objects.get(pk=board.pk)))
+        self.first.refresh_from_db()
+        self.assertEqual(self.first.grid_w, 6)
 
 
 # ---- the live preview beside a report's editor ----

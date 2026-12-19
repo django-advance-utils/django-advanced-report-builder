@@ -205,9 +205,11 @@ class SingleValueView(ValueBaseView):
         self.table.datatable_template = self.get_report_template()
         self.table.breakdown_url = self.get_breakdown_url()
         context['single_value_report'] = self.chart_report
-        # A top tile on a dashboard being edited is drawn as it is viewed, its buttons in its corner, so that
-        # editing does not change what the dashboard looks like.
-        context['tile_edit'] = bool(self.enable_edit and self.dashboard_report and self.dashboard_report.top)
+        # A tile (a top report, or any single value on a Grid dashboard) on a dashboard being edited is drawn as it is
+        # viewed, its buttons in its corner, so that editing does not change what the dashboard looks like.
+        context['tile_edit'] = bool(
+            self.enable_edit and self.dashboard_report and self.dashboard_report.shown_as_tile()
+        )
         context['tile_colour'], context['tile_fill'] = self.get_tile_colour_and_fill()
         context['tile_icon'] = self.get_tile_icon()
         context['tile_style'] = self.chart_report.template_style or ''

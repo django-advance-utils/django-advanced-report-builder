@@ -1,0 +1,18 @@
+{% comment %}
+A Grid dashboard's reports (ViewDashboardBase: dashboard_grid, grid_reports): each a box on a 12-column grid, the top
+reports first. In edit mode (enable_edit) each can be dragged to move it and resized from its corner, and its place is
+saved as soon as it's dropped (dashboard.js: ajax save_grid). Needs the 'dashboard' lib include, as the rows do.
+
+    {% if dashboard_grid %}{% include 'advanced_report_builder/dashboard/grid.html' %}{% else %}...rows...{% endif %}
+{% endcomment %}
+<div class="grid-stack arb-grid{% if enable_edit %} arb-grid-edit{% endif %}" data-arb-grid-edit="{{ enable_edit|yesno:'1,0' }}">
+    {% for report in grid_reports %}
+        <div class="grid-stack-item" gs-id="{{ report.id }}" gs-x="{{ report.grid.x }}" gs-y="{{ report.grid.y }}"
+             gs-w="{{ report.grid.w }}" gs-h="{{ report.grid.h }}">
+            <div class="grid-stack-item-content arb-grid-item dashboard_item" id="content_{{ report.id }}"
+                 data-id="{{ report.id }}">
+                {{ report.render }}
+            </div>
+        </div>
+    {% endfor %}
+</div>

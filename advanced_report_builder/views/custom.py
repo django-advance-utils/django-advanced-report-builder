@@ -36,7 +36,11 @@ class CustomBaseView(ReportBase, FilterQueryMixin, TemplateView):
             self.slug = {}
         self.enable_edit = kwargs.get('enable_edit')
         self.dashboard_report = kwargs.get('dashboard_report')
-        if self.enable_edit or (self.dashboard_report and not self.dashboard_report.top) or not self.dashboard_report:
+        if (
+            self.enable_edit
+            or (self.dashboard_report and not self.dashboard_report.shown_as_tile())
+            or not self.dashboard_report
+        ):
             self.show_toolbar = True
         self.extra_kwargs = kwargs.get('extra_kwargs', {})
         return super().dispatch(request, *args, **kwargs)
