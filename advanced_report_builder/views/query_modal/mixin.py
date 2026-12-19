@@ -116,14 +116,28 @@ class MultiQueryModalMixin:
 
     def draft_script(self):
         """Cancel and the x on a draft's editor throw it away, before the editor closes (its only ways to close). Its
-        script finds the editor by the marker beside it: jQuery runs a modal's scripts from the page's head."""
+        script finds the editor by the marker beside it: jQuery runs a modal's scripts from the page's head.
+
+        Reloading or leaving the page while a draft's editor is open would keep the draft without a word: the browser
+        asks first (beforeunload), until its Save, Cancel or x is clicked. A failed Save redraws the form, marker and
+        all, so the question is asked again after it."""
         return HTML(
             '<span class="arb-draft-marker d-none"></span><script>(function () {'
-            "var modal = $('.arb-draft-marker').last().closest('.modal');"
+            "var marker = $('.arb-draft-marker').last();"
+            "var modal = marker.closest('.modal');"
+            'if (!window.arbDraftLeaveWarning) {'
+            'window.arbDraftLeaveWarning = true;'
+            "window.addEventListener('beforeunload', function (e) {"
+            "var open = $('.arb-draft-marker').filter(function () { return !$(this).data('leaving'); });"
+            "if (open.length) { e.preventDefault(); e.returnValue = ''; }"
+            '});'
+            '}'
+            "modal.find('.modal-submit').on('click', function () { marker.data('leaving', true); });"
             # Cancel closes by its onclick, the x by data-dismiss: both taken off, so that it closes once discarded.
             "modal.find('.modal-cancel, [data-dismiss=\"modal\"]').removeAttr('onclick').removeAttr('data-dismiss')"
             ".on('click', function (e) {"
             'e.preventDefault();'
+            "marker.data('leaving', true);"
             "django_modal.process_commands_lock([{function: 'post_modal', button: {button: 'discard_draft'}}]);"
             '});'
             '})();</script>'

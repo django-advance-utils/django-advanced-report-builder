@@ -135,10 +135,21 @@ def test_a_new_report_is_previewed_and_given_a_version_before_saving_and_cancel_
     page.wait_for_load_state('networkidle')
     expect(page.locator('.modal.show')).to_have_count(1)
     expect(page.locator('.modal.show')).to_contain_text('Its version')
+    # Reloading or leaving now would keep the draft: the browser asks first.
+    asks = (
+        "() => { var e = new Event('beforeunload', {cancelable: true});"
+        ' window.dispatchEvent(e); return e.defaultPrevented; }'
+    )
+    assert page.evaluate(asks)
+    dialogs = []
+    page.on('dialog', lambda dialog: (dialogs.append(dialog.type), dialog.accept()))
     # Cancel: the draft (saved only so the version could be added) is thrown away, and so is its tile.
     page.locator('.modal.show .modal-cancel').click()
     page.wait_for_load_state('networkidle')
     expect(page.locator('.modal.show')).to_have_count(0)
+    # Once it's been thrown away (the dashboard reloads), nothing is asked.
+    assert 'beforeunload' not in dialogs
+    assert not page.evaluate(asks)
     open_page(page, '/dashboards/edit/tile_styles/')
     expect(page.locator('.dashboard_item', has_text='Drafted on the dashboard')).to_have_count(0)
 
