@@ -3,6 +3,7 @@ import json
 import operator
 from datetime import datetime, timedelta
 from functools import reduce
+from urllib.parse import quote
 
 from crispy_forms.bootstrap import StrictButton
 from crispy_forms.layout import Div
@@ -14,7 +15,7 @@ from django.forms import BooleanField, CharField, ChoiceField
 from django.http import JsonResponse
 from django.shortcuts import get_object_or_404
 from django.urls import reverse
-from django_datatables.columns import LambdaColumn
+from django_datatables.columns import ColumnBase, LambdaColumn
 from django_datatables.datatables import DatatableTable
 from django_menus.menu import MenuItem
 from django_modals.fields import FieldEx
@@ -67,18 +68,29 @@ from advanced_report_builder.views.query_modal.mixin import MultiQueryModalMixin
 NO_CATEGORY_LABEL = '(None)'
 
 
-def category_field_choices(report_type, search=None):
+def category_field_choices(report_type, search=None, keep=None):
     """The fields a bar chart's bars can be for, on a report type's model: those with choices, a related record (many
-    to one, or one to one) or yes/no. As (name, label), filtered by a search if one is given."""
+    to one, or one to one) or yes/no, and only those the report type offers (its report builder class's fields, or
+    its includes for a related record), as its other field lists do. As (name, label), filtered by a search if one
+    is given. keep: a chart's own field, offered even if the report type no longer does (it was saved before it was
+    left out, say): otherwise its editor would show none, and refuse to save it."""
     model = report_type.content_type.model_class() if report_type else None
     if model is None:
         return []
+    report_builder_class = get_report_builder_class(model=model, report_type=report_type)
+    offered = None
+    if report_builder_class is not None:
+        # Its fields as named, without the options a name can start with ('.active': hidden). A column given as a
+        # class or a (name, options) pair names no model field here.
+        offered = {ColumnBase.extract_options(name)[0] for name in report_builder_class.fields if isinstance(name, str)}
+        offered.update(name for name in report_builder_class.includes if isinstance(name, str))
     choices = [
         (f.name, str(f.verbose_name).capitalize())
         for f in model._meta.get_fields()
         if f.concrete
         and not f.many_to_many
         and (f.choices or f.many_to_one or f.one_to_one or f.get_internal_type() == 'BooleanField')
+        and (offered is None or f.name in offered or (keep and f.name == keep))
     ]
     if search:
         choices = [c for c in choices if search.lower() in c[1].lower()]
@@ -471,19 +483,26 @@ class BarChartModal(ReportPreviewMixin, DashboardReportFlowMixin, MultiQueryModa
     def select2_category_field(self, **kwargs):
         """The Field list, for the report type chosen in the form now (a new chart has none until one is picked)."""
         report_type = ReportType.objects.filter(pk=kwargs.get('report_type') or None).first()
-        choices = category_field_choices(report_type, kwargs.get('search'))
+        own = getattr(self, 'object', None)
+        keep = own.category_field if own is not None and own.pk and own.report_type == report_type else None
+        choices = category_field_choices(report_type, kwargs.get('search'), keep=keep)
         return JsonResponse({'results': [{'id': name, 'text': label} for name, label in choices]})
 
     def setup_category_field(self, form, report_type):
         """Bars for a field: which one (a field of the report type's model with choices, a related record or yes/no).
         Its list is fetched for the report type chosen at the time, as the date field's is. With it, the date's
         settings are hidden and not needed."""
-        choices = category_field_choices(report_type)
+        selected = form.instance.category_field if form.instance.report_type == report_type else None
+        choices = category_field_choices(report_type, keep=selected)
         form.fields['category_field'] = ChoiceField(required=False, choices=[('', '-'), *choices], label='Field')
         form.fields['category_field'].widget = Select2(attrs={'ajax': True})
-        selected = form.instance.category_field if form.instance.report_type == report_type else None
+        # The Select2 widget's template puts these in a JavaScript string and reads each with decodeURI: quoted as
+        # decodeURI undoes (its reserved characters left as they are), a label with a %, a quote or a backtick in it
+        # still reads, and can't break out of the string.
         form.fields['category_field'].widget.select_data = [
-            {'id': name, 'text': label} for name, label in choices if name == selected
+            {'id': name, 'text': quote(label, safe=';/?:@&=+$,#', errors='replace')}
+            for name, label in choices
+            if name == selected
         ]
         for name in ('date_field', 'axis_scale'):
             form.fields[name].required = False

@@ -273,8 +273,14 @@ class TileColourAndFillTests(DashboardTestData):
         for colour in ('ffffff', 'ffeb3b', '8bc34a', '23527c', '000000'):
             text, ink = tile_text_colours(colour)
             self.assertGreaterEqual(contrast_ratio(parse_hex_colour(ink), white), 4.5, colour)
-            self.assertGreaterEqual(contrast_ratio(parse_hex_colour(text), parse_hex_colour(colour)), 4.5, colour)
+            self.assertGreaterEqual(contrast_ratio(parse_hex_colour(text), parse_hex_colour(colour)), 3, colour)
         self.assertEqual(tile_text_colours('23527c'), ('ffffff', '23527c'))
+        # Mid-tones keep their white text (3:1 or more, as large text); only light colours get dark.
+        for colour in ('28a745', '17a2b8', '2196f3', 'dc3545'):
+            self.assertEqual(tile_text_colours(colour)[0], 'ffffff', colour)
+        # Orange fd7e14 is lighter than it looks: white on it is 2.6:1.
+        for colour in ('ffffff', 'ffeb3b', '8bc34a', 'ffc107', 'fd7e14'):
+            self.assertEqual(tile_text_colours(colour)[0], '26222b', colour)
         self.assertEqual(tile_text_colours('nonsense'), ('ffffff', '26222b'))
         # Only hex: not signed pairs that int() would take.
         for odd in ('-f-f-f', '+f+f+f', 'ffffff80', ' 0x0f0 '):
@@ -760,6 +766,42 @@ class BarChartByFieldTests(DashboardTestData):
             names = [r['id'] for r in response.json()['results']]
             self.assertIn(present, names)
             self.assertNotIn(absent, names)
+
+    def test_only_fields_the_report_type_offers(self):
+        from advanced_report_builder.views.bar_charts import category_field_choices
+
+        # Company's builder class shows its category as a column of its own, not the field.
+        company_type = ReportType.objects.get(content_type__model='company')
+        names = [name for name, _label in category_field_choices(company_type)]
+        self.assertIn('active', names)
+        self.assertNotIn('company_category', names)
+        # A chart's own field is kept, so its editor still shows it and can save it.
+        names = [name for name, _label in category_field_choices(company_type, keep='company_category')]
+        self.assertIn('company_category', names)
+        chart = BarChartReport.objects.create(
+            name='by category',
+            report_type=company_type,
+            axis_type=BarChartReport.AxisType.FIELD,
+            category_field='company_category',
+            axis_value_type=ANNOTATION_CHOICE_COUNT,
+            axis_scale=ANNOTATION_VALUE_MONTH,
+            date_field='',
+            fields=[],
+        )
+        html = self.modal_html('advanced_report_builder:bar_chart_modal', f'pk-{chart.pk}')
+        self.assertIn('"id": "company_category", "text": "Company%20category"', html)
+
+    def test_a_saved_fields_label_reaches_the_editor_quoted(self):
+        from unittest import mock
+
+        report = self.chart()
+        label = '50% "hot" `now` ${x} </script>'
+        with mock.patch(
+            'advanced_report_builder.views.bar_charts.category_field_choices', return_value=[('temperature', label)]
+        ):
+            html = self.modal_html('advanced_report_builder:bar_chart_modal', f'pk-{report.pk}')
+        self.assertIn('50%25%20%22hot%22%20%60now%60%20$%7Bx%7D%20%3C/script%3E', html)
+        self.assertNotIn(label, html)
 
 
 class CardLinkTests(DashboardTestData):
