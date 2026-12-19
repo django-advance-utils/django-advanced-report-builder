@@ -13,6 +13,7 @@ from django.core.exceptions import ImproperlyConfigured, ValidationError
 from django.core.management import call_command
 from django.test import TestCase, override_settings
 from django.urls import reverse
+from django.utils import timezone
 
 from advanced_report_builder.globals import (
     ANNOTATION_CHOICE_COUNT,
@@ -41,8 +42,10 @@ from advanced_report_builder.utils import (
     parse_hex_colour,
     tile_text_colours,
 )
+from advanced_report_builder.variable_date import VariableDate
 from advanced_report_builder.views.dashboard import DashboardModal
 from advanced_report_builder.views.modals_base import DashboardReportFlowMixin
+from advanced_report_builder.views.query_modal.mixin import MultiQueryModalMixin
 from advanced_report_builder.views.single_values import SingleValueModal
 from report_builder_examples.import_data import import_report_types
 from report_builder_examples.models import Company, Contract, Payment, UserProfile
@@ -950,6 +953,30 @@ class DashboardGridTests(DashboardTestData):
 # ---- the live preview beside a report's editor ----
 
 
+def post_new_single_value(test, slug='-', **changes):
+    """The editor of a new single value posted with the form filled in: its commands back, as text."""
+    data = {
+        'name': 'brand new',
+        'report_type': test.contract_type.pk,
+        'single_value_type': SingleValueReport.SingleValueType.COUNT,
+        'prefix_type': 1,
+        'prefix': '',
+        'tile_colour': '',
+        'decimal_places': 0,
+        'icon_type': SingleValueReport.IconType.NONE,
+        'record_nav': 'on',
+        'item_order_ascending': 'on',
+        # As the browser posts them: its selects always have one chosen.
+        'average_start_period': VariableDate.RANGE_TYPE_CHOICES[0][0],
+        'average_end_period': VariableDate.RANGE_TYPE_CHOICES[0][0],
+        **changes,
+    }
+    url = reverse('advanced_report_builder:single_value_modal', kwargs={'slug': slug})
+    response = test.client.post(url, data, **AJAX)
+    test.assertEqual(response.status_code, 200)
+    return json.dumps(response.json())
+
+
 class ReportPreviewTests(DashboardTestData):
     def post_preview(self, report, **changes):
         data = {
@@ -971,12 +998,12 @@ class ReportPreviewTests(DashboardTestData):
         self.assertEqual(response.status_code, 200)
         return json.dumps(response.json())
 
-    def test_the_editor_of_a_saved_report_has_a_preview(self):
+    def test_the_editor_has_a_preview_saved_or_new(self):
         report = self.single_value()
         self.assertIn(
             'arb-report-preview', self.modal_html('advanced_report_builder:single_value_modal', f'pk-{report.pk}')
         )
-        self.assertNotIn('arb-report-preview', self.modal_html('advanced_report_builder:single_value_modal', '-'))
+        self.assertIn('arb-report-preview', self.modal_html('advanced_report_builder:single_value_modal', '-'))
 
     def test_it_draws_the_form_as_it_is_and_saves_nothing(self):
         report = self.single_value(tile_colour='111111')
@@ -986,10 +1013,29 @@ class ReportPreviewTests(DashboardTestData):
         report.refresh_from_db()
         self.assertEqual((report.name, report.tile_colour), ('contracts', '111111'))
 
+    def test_a_new_report_is_drawn_from_its_form_and_nothing_is_kept(self):
+        reports = Report.objects.count()
+        commands = post_new_single_value(self, ajax='preview', name='Not saved yet')
+        self.assertIn('Not saved yet', commands)
+        self.assertIn('arb-report-page', commands)
+        self.assertEqual(Report.objects.count(), reports)
+
     def test_a_form_with_errors_says_so_instead(self):
         report = self.single_value()
-        commands = self.post_preview(report, name='')
-        self.assertIn('The preview shows once the form has no errors', commands)
+        commands = self.post_preview(report, decimal_places='lots')
+        self.assertIn('The preview shows once the form has no errors (decimal_places', commands)
+
+    def test_it_needs_no_name(self):
+        reports = Report.objects.count()
+        for commands in (
+            post_new_single_value(self, ajax='preview', name=''),
+            self.post_preview(self.single_value(), name=''),
+        ):
+            self.assertIn('arb-report-page', commands)
+            self.assertNotIn('no errors', commands)
+        self.assertEqual(Report.objects.count(), reports + 1)  # only the saved one made above
+        # Saving still needs one.
+        self.assertIn('This field is required', post_new_single_value(self, name=''))
 
     @override_settings(REPORT_BUILDER_THEME='modern')
     def test_it_is_drawn_in_the_theme_it_will_be_seen_in(self):
@@ -1010,3 +1056,90 @@ class ReportPreviewTests(DashboardTestData):
         # A version that isn't the report's own is ignored.
         other = ReportQuery.objects.create(report=self.single_value('other'), name='Elsewhere', order=1)
         self.assertIn('contracts (Signed)', self.post_preview(report, preview_version=str(other.pk)))
+
+
+# ---- a new report: versions added before it's saved, and one Save ----
+
+
+class NewReportFlowTests(DashboardTestData):
+    def test_one_save_finishes_on_the_reports_page(self):
+        commands = post_new_single_value(self, name='Saved once')
+        report = Report.objects.get(name='Saved once')
+        self.assertIn(reverse('report_builder_examples:view_report', args=[report.slug]), commands)
+        self.assertNotIn('show_modal', commands)
+
+    def test_add_query_version_saves_it_as_a_draft_and_opens_the_versions_editor(self):
+        commands = post_new_single_value(self, name='With a version', button='add_query')
+        report = Report.objects.get(name='With a version')
+        draft = MultiQueryModalMixin.draft_check(report.pk, self.user.pk)
+        self.assertIn(f'pk-{report.pk}-new-True-draft-{draft}-then-add_query', commands)
+        html = self.modal_html(
+            'advanced_report_builder:single_value_modal', f'pk-{report.pk}-new-True-draft-{draft}-then-add_query'
+        )
+        self.assertIn('arb-draft-marker', html)
+        self.assertIn('\\"button\\": \\"add_query\\"', json.dumps(html))
+
+    def test_a_form_with_errors_is_not_saved_for_a_version(self):
+        reports = Report.objects.count()
+        post_new_single_value(self, decimal_places='lots', button='add_query')
+        self.assertEqual(Report.objects.count(), reports)
+
+    def test_a_version_needs_no_name_on_the_report_yet(self):
+        commands = post_new_single_value(self, name='', button='add_query')
+        report = Report.objects.get(name='New Single Value')
+        self.assertIn(f'pk-{report.pk}-new-True-draft-', commands)
+        # Shown as it reopens, to be changed.
+        draft = MultiQueryModalMixin.draft_check(report.pk, self.user.pk)
+        html = self.modal_html('advanced_report_builder:single_value_modal', f'pk-{report.pk}-new-True-draft-{draft}')
+        self.assertIn('value="New Single Value"', html)
+
+    def test_cancel_throws_a_draft_away_but_not_a_report_given_a_made_up_draft(self):
+        report = self.single_value('a draft')
+        ReportQuery.objects.filter(report=report).update(name='its version')
+        url = reverse(
+            'advanced_report_builder:single_value_modal',
+            kwargs={'slug': f'pk-{report.pk}-new-True-draft-0123456789abcdef0123'},
+        )
+        self.client.post(url, {'button': 'discard_draft'}, **AJAX)
+        self.assertTrue(Report.objects.filter(pk=report.pk).exists())
+        draft = MultiQueryModalMixin.draft_check(report.pk, self.user.pk)
+        url = reverse(
+            'advanced_report_builder:single_value_modal', kwargs={'slug': f'pk-{report.pk}-new-True-draft-{draft}'}
+        )
+        self.client.post(url, {'button': 'discard_draft'}, **AJAX)
+        self.assertFalse(Report.objects.filter(pk=report.pk).exists())
+        self.assertFalse(ReportQuery.objects.filter(name='its version').exists())
+
+    def test_an_old_draft_slug_cannot_throw_away_a_report_since_put_to_use(self):
+        def discard(report, user=None, extra=''):
+            draft = MultiQueryModalMixin.draft_check(report.pk, (user or self.user).pk)
+            slug = f'pk-{report.pk}-new-True-draft-{draft}{extra}'
+            url = reverse('advanced_report_builder:single_value_modal', kwargs={'slug': slug})
+            self.client.post(url, {'button': 'discard_draft'}, **AJAX)
+            return Report.objects.filter(pk=report.pk).exists()
+
+        # Another user's draft check.
+        other = UserProfile.objects.create_superuser('other', 'other@example.com', 'secret')
+        self.assertTrue(discard(self.single_value('theirs'), user=other))
+        # Made more than a day ago.
+        old = self.single_value('old')
+        Report.objects.filter(pk=old.pk).update(created=timezone.now() - timezone.timedelta(days=2))
+        self.assertTrue(discard(old))
+        # On another dashboard since.
+        used = self.single_value('used')
+        board = self.dashboard()
+        self.on(self.dashboard('Elsewhere'), used)
+        self.on(board, used)
+        self.assertTrue(discard(used, extra=f'-dashboard-{board.pk}'))
+        # Only on the dashboard it was made from: still a draft.
+        fresh = self.single_value('fresh')
+        self.on(board, fresh)
+        self.assertFalse(discard(fresh, extra=f'-dashboard-{board.pk}'))
+
+    def test_save_on_a_draft_keeps_it_and_goes_to_its_page(self):
+        commands = post_new_single_value(self, name='Kept', button='add_query')
+        report = Report.objects.get(name='Kept')
+        draft = MultiQueryModalMixin.draft_check(report.pk, self.user.pk)
+        commands = post_new_single_value(self, slug=f'pk-{report.pk}-new-True-draft-{draft}', name='Kept')
+        self.assertIn(reverse('report_builder_examples:view_report', args=[report.slug]), commands)
+        self.assertTrue(Report.objects.filter(pk=report.pk).exists())

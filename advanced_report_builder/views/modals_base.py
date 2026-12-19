@@ -193,8 +193,8 @@ class QueryBuilderModalBaseMixin(ReportBuilderFieldUtils):
 
 class ReportPreviewMixin:
     """A live preview beside a report's editor (report_preview.html): the report drawn by its own view from what is in
-    the form now, without saving it, redrawn a moment after each change. A report that hasn't been saved yet has no
-    query versions to draw from, so it gets its preview once it has been.
+    the form now, without saving it, redrawn a moment after each change. A report that hasn't been saved yet has one
+    too: it's saved for the preview inside a transaction that's rolled back, so its view has a report to draw.
 
     It goes first in a report modal's bases, beside DashboardReportFlowMixin."""
 
@@ -204,9 +204,11 @@ class ReportPreviewMixin:
 
         def setup_with_preview(form, *args, **setup_kwargs):
             layout = form_setup(form, *args, **setup_kwargs) if form_setup else None
-            if layout is None or not form.instance.pk:
+            if layout is None:
                 return layout
-            versions = list(ReportQuery.objects.filter(report_id=form.instance.pk).order_by('order', 'pk'))
+            versions = []
+            if form.instance.pk:
+                versions = list(ReportQuery.objects.filter(report_id=form.instance.pk).order_by('order', 'pk'))
             html = render_to_string('advanced_report_builder/report_preview.html', {'versions': versions})
             return [HTML(html), *layout]
 
@@ -223,39 +225,55 @@ class ReportPreviewMixin:
     def preview_html(self, version_id=None):
         """The report's own view, given the form's unsaved report: nothing is written."""
         form = self.get_form()
+        if 'name' in form.fields:
+            # Drawn as it will look, name or not: a report is named when it's saved, not to be previewed.
+            form.fields['name'].required = False
         if not form.is_valid():
             problems = '; '.join(f'{name}: {" ".join(errors)}' for name, errors in form.errors.items())
             return format_html(
                 '<p class="text-muted">The preview shows once the form has no errors ({}).</p>', problems
             )
         report = form.save(commit=False)
-        if not report.pk:
-            return '<p class="text-muted">The preview shows once the report has been saved.</p>'
+        request = copy.copy(self.request)
+        request.method = 'GET'
+        try:
+            with transaction.atomic():
+                if not report.pk:
+                    # A new report: saved only so that its view has a report to draw (its id, slug and type), and
+                    # rolled back with everything else below. Not announced (model_report_save): it isn't saved.
+                    report._current_user = self.request.user
+                    report._preview_only = True
+                    name = report.name
+                    report.name = name or 'preview'  # its slug is made from its name
+                    report.save()
+                    report.name = name
+                    form.save_m2m()
+                html = self.render_preview(request, report, version_id)
+                transaction.set_rollback(True)  # in case anything the view does would write
+        except Exception as e:  # a preview never gets in the way of editing
+            return format_html('<p class="text-muted">No preview: {}</p>', getattr(e, 'value', None) or e)
+        if html is None:
+            return ''
+        return format_html('<div class="arb-report-page {}">{}</div>', self.preview_theme_class(), mark_safe(html))
+
+    def render_preview(self, request, report, version_id):
         # Every report view reaches its report through the parent's link to it (report.barchartreport): point that
         # link at this unsaved copy, rather than the saved one it would load.
         setattr(report, report.instance_type, report)
         view = get_view_type_class().views.get(report.instance_type)
         if view is None:
-            return ''
+            return None
         template = get_template_type_class().get_template_name_from_instance_type(
             instance_type=report.instance_type, template_style=report.template_style
         )
-        request = copy.copy(self.request)
-        request.method = 'GET'
-        try:
-            with transaction.atomic():
-                html = view.as_view()(
-                    request,
-                    slug=self.preview_slug(report, version_id),
-                    report=report,
-                    enable_links=False,
-                    output_type_template=template,
-                    preview=True,
-                ).rendered_content
-                transaction.set_rollback(True)  # in case anything the view does would write
-        except Exception as e:  # a preview never gets in the way of editing
-            return format_html('<p class="text-muted">No preview: {}</p>', getattr(e, 'value', None) or e)
-        return format_html('<div class="arb-report-page {}">{}</div>', self.preview_theme_class(), mark_safe(html))
+        return view.as_view()(
+            request,
+            slug=self.preview_slug(report, version_id),
+            report=report,
+            enable_links=False,
+            output_type_template=template,
+            preview=True,
+        ).rendered_content
 
     @staticmethod
     def preview_slug(report, version_id):

@@ -113,10 +113,7 @@ def test_other_makes_a_new_report_on_the_dashboard(authenticated_page):
     expect(page.locator('#id_shared')).not_to_be_checked()  # made for a dashboard: not shared until said
     page.fill('#id_name', 'Made on the dashboard')
     page.locator('#id_report_type').select_option(label='Contract')
-    page.locator('.modal-submit').click()
-    page.wait_for_load_state('networkidle')
-    modal_ready(page, 'Edit Single Value Report')  # its second step, on the saved report
-    page.locator('.modal.show .modal-submit').click()
+    page.locator('.modal-submit').click()  # one Save: there's no second step
     page.wait_for_load_state('networkidle')
     expect(page).to_have_url(f'{BASE_URL}/dashboards/edit/tile_styles/')
     expect(page.locator('.dashboard_item', has_text='Made on the dashboard')).to_be_visible()
@@ -124,6 +121,46 @@ def test_other_makes_a_new_report_on_the_dashboard(authenticated_page):
     open_page(page, '/')
     expect(page.locator('.dataTable').first).to_be_visible()
     expect(page.get_by_text('Made on the dashboard')).to_have_count(0)
+
+
+def test_a_new_report_is_previewed_and_given_a_version_before_saving_and_cancel_throws_it_away(authenticated_page):
+    page = authenticated_page
+    open_page(page, '/dashboards/edit/tile_styles/')
+    page.get_by_role('link', name='Add Report').click()
+    modal_ready(page, 'Other…')
+    page.get_by_text('Other…').click()
+    modal_ready(page, 'What kind of report?')
+    page.locator('.modal.show').get_by_role('button', name='Single Value').click()
+    modal_ready(page, 'Shared')
+    page.fill('#id_name', 'Drafted on the dashboard')
+    page.locator('#id_report_type').select_option(label='Contract')
+    # Its preview, before it has been saved.
+    expect(page.locator('#arb-report-preview-body')).to_contain_text('Drafted on the dashboard', timeout=10000)
+    page.locator('.modal.show').get_by_text('Add Query Version').click()
+    modal_ready(page, 'New Report Query')
+    version = page.locator('.modal.show').last
+    version.locator('#id_name').fill('Its version')
+    version.locator('.modal-submit').click()
+    page.wait_for_load_state('networkidle')
+    expect(page.locator('.modal.show')).to_have_count(1)
+    expect(page.locator('.modal.show')).to_contain_text('Its version')
+    # Reloading or leaving now would keep the draft: the browser asks first.
+    asks = (
+        "() => { var e = new Event('beforeunload', {cancelable: true});"
+        ' window.dispatchEvent(e); return e.defaultPrevented; }'
+    )
+    assert page.evaluate(asks)
+    dialogs = []
+    page.on('dialog', lambda dialog: (dialogs.append(dialog.type), dialog.accept()))
+    # Cancel: the draft (saved only so the version could be added) is thrown away, and so is its tile.
+    page.locator('.modal.show .modal-cancel').click()
+    page.wait_for_load_state('networkidle')
+    expect(page.locator('.modal.show')).to_have_count(0)
+    # Once it's been thrown away (the dashboard reloads), nothing is asked.
+    assert 'beforeunload' not in dialogs
+    assert not page.evaluate(asks)
+    open_page(page, '/dashboards/edit/tile_styles/')
+    expect(page.locator('.dashboard_item', has_text='Drafted on the dashboard')).to_have_count(0)
 
 
 def test_the_theme_menu_gives_every_page_its_theme(authenticated_page):

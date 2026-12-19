@@ -470,6 +470,7 @@ class SingleValueView(ValueBaseView):
 
 
 class SingleValueModal(ReportPreviewMixin, DashboardReportFlowMixin, MultiQueryModalMixin, QueryBuilderModalBase):
+    then_buttons = ('add_query', 'add_option')
     template_name = 'advanced_report_builder/single_values/modal.html'
     process = PROCESS_EDIT_DELETE
     permission_delete = PERMISSION_OFF
@@ -741,9 +742,9 @@ class SingleValueModal(ReportPreviewMixin, DashboardReportFlowMixin, MultiQueryM
                 template='django_modals/fields/label_checkbox.html',
             ),
         ]
+        self.add_extra_queries(form=form, fields=fields)
+        self.add_options(form=form, fields=fields)
         if self.object.id:
-            self.add_extra_queries(form=form, fields=fields)
-            self.add_options(form=form, fields=fields)
             if self.object.single_value_type in [
                 SingleValueReport.SingleValueType.PERCENT,
                 SingleValueReport.SingleValueType.PERCENT_FROM_COUNT,
@@ -974,6 +975,9 @@ class SingleValueModal(ReportPreviewMixin, DashboardReportFlowMixin, MultiQueryM
             *description_add_menu_items
         )
         fields.append(Div(HTML(menu.render()), css_class='form-buttons'))
+        if not self.object.id:
+            # Not saved yet: no options to list. Adding one saves it first (MultiQueryModalMixin.save_then).
+            return
         description_edit_menu_items = self.query_option_menu()
 
         form.fields['options'] = CharField(
@@ -1002,6 +1006,8 @@ class SingleValueModal(ReportPreviewMixin, DashboardReportFlowMixin, MultiQueryM
         fields.append('options')
 
     def button_add_option(self, **_kwargs):
+        if not self.object.id:
+            return self.save_then('add_option')
         slug = self.get_query_slug(f'report_id-{self.object.id}', **_kwargs)
         url = reverse(
             'advanced_report_builder:single_value_option_modal',
@@ -1034,6 +1040,8 @@ class SingleValueModal(ReportPreviewMixin, DashboardReportFlowMixin, MultiQueryM
         return description_edit_menu_items
 
     def button_add_query(self, **_kwargs):
+        if not self.object.id:
+            return self.save_then_add_query()
         single_value_type = _kwargs['single_value_type']
         if single_value_type == '' or int(single_value_type) not in [
             SingleValueReport.SingleValueType.PERCENT,
@@ -1074,16 +1082,16 @@ class SingleValueModal(ReportPreviewMixin, DashboardReportFlowMixin, MultiQueryM
         instance._current_user = self.request.user
         instance.save()
 
-        if created:
+        url_name = getattr(settings, 'REPORT_BUILDER_DETAIL_URL_NAME', '')
+        if created and getattr(self, '_then', None):
+            # Saved so that a version or an option can be added: reopened on it, as a draft (save_then).
             self.modal_redirect(
                 self.request.resolver_match.view_name,
                 slug=f'pk-{self.object.id}-new-True',
             )
-        else:
-            url_name = getattr(settings, 'REPORT_BUILDER_DETAIL_URL_NAME', '')
-            if url_name and self.slug.get('new'):
-                url = reverse(url_name, kwargs={'slug': self.object.slug})
-                self.add_command('redirect', url=url)
+        elif url_name and (created or self.slug.get('new')):
+            url = reverse(url_name, kwargs={'slug': self.object.slug})
+            self.add_command('redirect', url=url)
         if not self.response_commands:
             self.add_command('reload')
 

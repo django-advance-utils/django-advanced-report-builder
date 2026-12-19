@@ -107,8 +107,7 @@ class PieChartModal(ReportPreviewMixin, DashboardReportFlowMixin, MultiQueryModa
                 extra_context={'select_column_url': url, 'command_prefix': ''},
             ),
         ]
-        if self.object.id:
-            self.add_extra_queries(form=form, fields=fields)
+        self.add_extra_queries(form=form, fields=fields)
         return fields
 
 

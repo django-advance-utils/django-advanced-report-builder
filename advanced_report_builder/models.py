@@ -285,7 +285,8 @@ class Report(TimeStampedModel):
             else:
                 self.instance_type = self._meta.label_lower
         result = super().save(*args, **kwargs)
-        model_report_save.send(sender=self.__class__, instance=self, created=is_new, user=current_user)
+        if not getattr(self, '_preview_only', False):  # a new report saved for its preview, and rolled back
+            model_report_save.send(sender=self.__class__, instance=self, created=is_new, user=current_user)
         return result
 
     def get_base_model(self):
