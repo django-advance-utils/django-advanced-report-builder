@@ -466,6 +466,50 @@ class EditTheReportTests(DashboardTestData):
         self.assertEqual(response.status_code, 403)
 
 
+class DeleteFromTheDashboardTests(DashboardTestData):
+    def post(self, dashboard_report, button):
+        url = reverse('advanced_report_builder:dashboard_report_modal', kwargs={'slug': f'pk-{dashboard_report.pk}'})
+        response = self.client.post(url, {'button': button}, **AJAX)
+        self.assertEqual(response.status_code, 200)
+        return json.dumps(response.json())
+
+    def delete(self, dashboard_report):
+        """The question asked, then the answer Yes: the question back."""
+        question = self.post(dashboard_report, 'delete')
+        self.post(dashboard_report, 'confirm_delete')
+        self.assertFalse(DashboardReport.objects.filter(pk=dashboard_report.pk).exists())
+        return question
+
+    def test_an_unshared_report_off_its_last_dashboard_is_deleted_with_its_versions(self):
+        report = self.single_value(shared=False)
+        question = self.delete(self.on(self.dashboard(), report))
+        self.assertIn('deletes it completely', question)
+        self.assertFalse(Report.objects.filter(pk=report.pk).exists())
+        self.assertFalse(ReportQuery.objects.filter(report_id=report.pk).exists())
+
+    def test_a_shared_report_is_only_taken_off(self):
+        report = self.single_value(shared=True)
+        question = self.delete(self.on(self.dashboard(), report))
+        self.assertIn('The report itself is kept', question)
+        self.assertTrue(Report.objects.filter(pk=report.pk).exists())
+
+    def test_an_unshared_report_still_on_a_dashboard_is_only_taken_off(self):
+        report = self.single_value(shared=False)
+        board = self.dashboard()
+        for other in (self.on(self.dashboard('Other'), report), self.on(board, report)):  # elsewhere, or here again
+            question = self.delete(self.on(board, report))
+            self.assertIn('The report itself is kept', question)
+            self.assertTrue(Report.objects.filter(pk=report.pk).exists())
+            other.delete()
+
+    def test_cancel_keeps_both(self):
+        report = self.single_value(shared=False)
+        dashboard_report = self.on(self.dashboard(), report)
+        self.post(dashboard_report, 'delete')
+        self.assertTrue(DashboardReport.objects.filter(pk=dashboard_report.pk).exists())
+        self.assertTrue(Report.objects.filter(pk=report.pk).exists())
+
+
 # ---- the sample commands ----
 
 
