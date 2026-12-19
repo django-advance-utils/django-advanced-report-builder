@@ -1184,6 +1184,17 @@ class DashboardReport(TimeStampedModel):
             return False
         return True
 
+    def in_grid(self):
+        return self.dashboard.layout == DashboardLayout.GRID
+
+    def shown_as_tile(self):
+        """Drawn bare, without its card's header (title and buttons): a report along the top of a Rows dashboard. A
+        Grid dashboard has no top (its Top switch is hidden): there every single value is a tile, its title beside
+        its number, and everything else keeps its card."""
+        if self.in_grid():
+            return self.report.instance_type == 'singlevaluereport'
+        return self.top
+
     def font_size(self):
         """The size of this report's text, as a percentage: its own if it has one, or the dashboard's."""
         options = self.options or {}

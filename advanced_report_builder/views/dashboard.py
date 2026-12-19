@@ -33,7 +33,6 @@ from advanced_report_builder.globals import (
     GRID_COLUMNS,
     GRID_DEFAULT_HEIGHT,
     GRID_DEFAULT_HEIGHTS,
-    GRID_TOP_HEIGHT,
     NEW_REPORT_TYPES,
     REPORT_EDIT_MODALS,
     DashboardLayout,
@@ -191,8 +190,9 @@ class ViewDashboardBase(AjaxHelpers, MenuMixin, TemplateView):
 
     def place_on_grid(self, top_reports, reports):
         """Each report's box on the grid, as report['grid'] (x, y, w, h). One that has been moved or resized keeps its
-        own; the rest are placed as they are in Rows (each its share of a row, Large double, top reports in a row
-        along the top), after the ones with their own. gridstack moves boxes up to fill gaps, as in Rows."""
+        own; the rest are placed as they are in Rows (each its share of a row, Large double, reports that were along
+        the top in a row first), after the ones with their own, each as tall as what it shows needs. gridstack moves
+        boxes up to fill gaps, as in Rows."""
         top_class_width = {
             DisplayOption.css_class(value): GRID_COLUMNS // value
             for value in (
@@ -217,13 +217,13 @@ class ViewDashboardBase(AjaxHelpers, MenuMixin, TemplateView):
                 }
                 continue
             if dashboard_report.top:
-                width, height = top_width, GRID_TOP_HEIGHT
+                width = top_width
             else:
                 per_row = dashboard_report.display_option or self.dashboard.display_option
                 width = GRID_COLUMNS // per_row if per_row else GRID_COLUMNS // 2
                 if dashboard_report.size == DisplaySizeOption.LARGE:
                     width = min(GRID_COLUMNS, width * 2)
-                height = GRID_DEFAULT_HEIGHTS.get(dashboard_report.report.instance_type, GRID_DEFAULT_HEIGHT)
+            height = GRID_DEFAULT_HEIGHTS.get(dashboard_report.report.instance_type, GRID_DEFAULT_HEIGHT)
             if x + width > GRID_COLUMNS:
                 x, y, row_height = 0, y + row_height, 0
             report['grid'] = {'x': x, 'y': y, 'w': width, 'h': height}
@@ -403,6 +403,9 @@ class DashboardReportModal(ModelFormModal):
     @property
     def form_fields(self):
         fields = ['name_override', 'top', 'display_option', 'size', 'link_text', 'link_url']
+        if self.object.in_grid():
+            # A Grid dashboard has no top: each report goes where it's dragged (DashboardReport.shown_as_tile).
+            fields.remove('top')
         report_obj = getattr(self.object.report, self.object.report.instance_type)
         if report_obj.show_dashboard_query():
             fields += [
@@ -447,7 +450,7 @@ class DashboardReportModal(ModelFormModal):
         return self.modal_redirect(url_name, slug=f'pk-{self.object.report_id}-dashboard-{self.object.dashboard_id}')
 
     def form_setup(self, form, *_args, **_kwargs):
-        layout = ['name_override', 'top', 'display_option', 'size']
+        layout = [field for field in ('name_override', 'top', 'display_option', 'size') if field in form.fields]
         if self.report_edit_modal():
             # Its own settings for every dashboard and page it's on (fields, filters, style...), not just this one.
             layout.insert(
@@ -465,17 +468,18 @@ class DashboardReportModal(ModelFormModal):
                     css_class='mb-3 d-flex align-items-center',
                 ),
             )
-        form.add_trigger(
-            'top',
-            'onchange',
-            [
-                {
-                    'selector': '#div_id_display_option',
-                    'values': {'checked': 'hide'},
-                    'default': 'show',
-                },
-            ],
-        )
+        if 'top' in form.fields:
+            form.add_trigger(
+                'top',
+                'onchange',
+                [
+                    {
+                        'selector': '#div_id_display_option',
+                        'values': {'checked': 'hide'},
+                        'default': 'show',
+                    },
+                ],
+            )
         form.fields[
             'name_override'
         ].help_text = f'Original report name "{self.object.report.name}". Leave blank to keep this name.'
