@@ -266,6 +266,17 @@ class TileColourAndFillTests(DashboardTestData):
             self.assertGreaterEqual(contrast_ratio(parse_hex_colour(text), parse_hex_colour(colour)), 4.5, colour)
         self.assertEqual(tile_text_colours('23527c'), ('ffffff', '23527c'))
         self.assertEqual(tile_text_colours('nonsense'), ('ffffff', '26222b'))
+        # Only hex: not signed pairs that int() would take.
+        for odd in ('-f-f-f', '+f+f+f', 'ffffff80', ' 0x0f0 '):
+            self.assertIsNone(parse_hex_colour(odd), odd)
+        self.assertEqual(parse_hex_colour(' #FFF '), (255, 255, 255))
+
+    def test_a_light_text_colour_chosen_is_darkened_for_a_pale_tile(self):
+        # White chosen for a dark solid tile: white text on it, but a grey that reads on its pale wash.
+        text, ink = tile_text_colours('23527c', 'ffffff')
+        self.assertEqual(text, 'ffffff')
+        self.assertGreaterEqual(contrast_ratio(parse_hex_colour(ink), (255, 255, 255)), 4.5)
+        self.assertEqual(tile_text_colours('ffffff', 'aa0000'), ('aa0000', 'aa0000'))
 
     def test_the_text_colour_is_in_the_dashboard_report_editor_and_kept_only_if_chosen(self):
         dashboard_report = self.on(self.dashboard(), self.single_value())
