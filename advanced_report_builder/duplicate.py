@@ -16,19 +16,25 @@ from advanced_report_builder.models import (
 
 
 class DuplicateReport:
+    # The kinds of report it can copy (Report.instance_type), and how.
+    duplicate_methods = {
+        'tablereport': '_duplicate_table_report',
+        'singlevaluereport': '_duplicate_single_value_report',
+        'barchartreport': '_duplicate_bar_chart_report',
+        'linechartreport': '_duplicate_line_chart_report',
+        'piechartreport': '_duplicate_pie_chart_report',
+        'funnelchartreport': '_duplicate_funnel_chart_report',
+        'kanbanreport': '_duplicate_kanban_report',
+        'customreport': '_duplicate_custom_report',
+        'multivaluereport': '_duplicate_multi_value_report',
+    }
+
+    @classmethod
+    def can_duplicate(cls, report):
+        return report.instance_type in cls.duplicate_methods
+
     def duplicate(self, report):
-        duplicate_methods = {
-            'tablereport': self._duplicate_table_report,
-            'singlevaluereport': self._duplicate_single_value_report,
-            'barchartreport': self._duplicate_bar_chart_report,
-            'linechartreport': self._duplicate_line_chart_report,
-            'piechartreport': self._duplicate_pie_chart_report,
-            'funnelchartreport': self._duplicate_funnel_chart_report,
-            'kanbanreport': self._duplicate_kanban_report,
-            'customreport': self._duplicate_custom_report,
-            'multivaluereport': self._duplicate_multi_value_report,
-        }
-        new_report = duplicate_methods[report.instance_type](report_id=report.id)
+        new_report = getattr(self, self.duplicate_methods[report.instance_type])(report_id=report.id)
         return new_report
 
     def _duplicate_report(self, report, copy_queries=True):

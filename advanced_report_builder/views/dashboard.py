@@ -5,12 +5,13 @@ from crispy_forms.layout import HTML, Div, Fieldset
 from django.conf import settings
 from django.core.exceptions import PermissionDenied
 from django.db import transaction
-from django.db.models import Q
+from django.db.models import F, Q
 from django.forms import ChoiceField, IntegerField, ModelChoiceField
 from django.http import Http404
 from django.shortcuts import get_object_or_404
 from django.urls import reverse
 from django.utils.html import format_html
+from django.utils.http import url_has_allowed_host_and_scheme
 from django.views.generic import TemplateView
 from django_datatables.columns import ColumnNameError
 from django_menus.menu import MenuMixin
@@ -26,6 +27,7 @@ from django_modals.processes import (
 from django_modals.widgets.select2 import Select2
 from django_modals.widgets.widgets import Toggle
 
+from advanced_report_builder.duplicate import DuplicateReport
 from advanced_report_builder.exceptions import ReportError
 from advanced_report_builder.form_utils import PercentageWidget
 from advanced_report_builder.globals import (
@@ -499,6 +501,57 @@ class DashboardReportModal(ModelFormModal):
             return None
         return url_name
 
+    # ---- Duplicate: a copy of the report, next to it on this dashboard ----
+    # The copy is the dashboard's own (not shared), as a report made from the dashboard is, so trying another version
+    # of a report doesn't add to the list of reports; its place here copies this one's (size, version, font, link...),
+    # bar its box on a Grid, which it gets as an unmoved report does. It's making a report: for whoever may (the
+    # Duplicate editor's permission, so edit_reports too).
+
+    def may_duplicate_report(self):
+        return DuplicateReport.can_duplicate(self.object.report) and modal_permitted(
+            self.request, 'advanced_report_builder:duplicate_report_modal'
+        )
+
+    def button_duplicate_report(self, **_kwargs):
+        if not self.may_duplicate_report():
+            raise PermissionDenied
+        return self.confirm(
+            f'Make a copy of “{self.object.report.name}” next to it on this dashboard? Changes below that are not '
+            'saved yet are lost.',
+            'Duplicate',
+            button_function='confirm_duplicate_report',
+            button_group_type='yes_cancel',
+            size='md',
+        )
+
+    def button_confirm_duplicate_report(self, **_kwargs):
+        if not self.may_duplicate_report():
+            raise PermissionDenied
+        original = self.object
+        with transaction.atomic():
+            report = DuplicateReport().duplicate(report=original.report)
+            Report.objects.filter(pk=report.pk).update(shared=False)
+            copy = DashboardReport.objects.get(pk=original.pk)
+            copy.pk = copy.id = None
+            copy.report_id = report.pk
+            copy.name_override = f'Copy {original.name_override}' if original.name_override else None
+            copy.grid_x = copy.grid_y = copy.grid_w = copy.grid_h = None
+            if original.report_query_id:
+                # The copy's own version of the one shown here.
+                copy.report_query = report.reportquery_set.filter(
+                    name=original.report_query.name, order=original.report_query.order
+                ).first()
+            # Right after this one: the ones after it move along.
+            DashboardReport.objects.filter(
+                dashboard_id=original.dashboard_id, top=original.top, order__gt=original.order
+            ).update(order=F('order') + 1)
+            copy.order = original.order + 1
+            copy.save()
+        page_url = self.request.GET.get('modal_page_url', '')
+        if url_has_allowed_host_and_scheme(page_url, allowed_hosts={self.request.get_host()}):
+            return self.command_response('redirect', url=page_url)
+        return self.command_response('reload')
+
     def button_edit_report(self, **_kwargs):
         """Swap this for the report's own editor, which brings the dashboard along (DashboardReportFlowMixin): it
         offers Shared, and saving it reloads the dashboard."""
@@ -522,6 +575,22 @@ class DashboardReportModal(ModelFormModal):
                     HTML(
                         '<small class="text-muted ml-2">Its fields, filters and style, wherever it is shown. '
                         'Changes below that are not saved yet are lost.</small>'
+                    ),
+                    css_class='mb-3 d-flex align-items-center',
+                ),
+            )
+        if self.may_duplicate_report():
+            layout.insert(
+                1 if self.report_edit_modal() else 0,
+                Div(
+                    HTML(
+                        modal_button_method(
+                            'Duplicate', 'duplicate_report', 'btn-outline-secondary btn-sm', font_awesome='fas fa-copy'
+                        )
+                    ),
+                    HTML(
+                        '<small class="text-muted ml-2">A copy of the report, next to it on this dashboard only, '
+                        'to change without changing this one.</small>'
                     ),
                     css_class='mb-3 d-flex align-items-center',
                 ),

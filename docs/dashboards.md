@@ -105,6 +105,19 @@ different versions, say). **Other…** offers shared reports and this dashboard'
 anywhere else is shared and isn't offered the option; reports made before it existed are shared. Your list of reports
 shows the shared ones with `table.filter = {'shared': True}`.
 
+### Duplicate
+
+A report's dashboard **Edit** also offers **Duplicate**, for example to try another version of a report next to it.
+After asking, it does this:
+- copies the report (as the Reports list's Duplicate does, named "Copy …");
+- puts the copy right after the original, with the same settings on this dashboard: size, version shown, font, link
+  and so on;
+- reloads the page.
+
+The copy isn't shared: it's this dashboard's own, as a report made from the dashboard is. On a Grid it gets a box as
+an unmoved report does. It's offered to whoever may open `advanced_report_builder:duplicate_report_modal`, so not to
+someone refused `edit_reports`, and not for a calendar, which can't be duplicated yet.
+
 ## Who may edit reports
 
 Every editor asks your `DJANGO_ADVANCED_PERMISSION_CHECK` (a django_modals setting: a function
