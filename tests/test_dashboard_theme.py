@@ -11,13 +11,22 @@ from playwright.sync_api import expect
 
 @pytest.fixture(scope='module', autouse=True)
 def sample_dashboards(reset_database):
-    """The two sample commands' dashboards: "Sales & Traffic" and "Tile styles" (Modern) / "Tile styles (Classic)"."""
-    for command in ('create_sample_dashboard', 'create_tile_styles_dashboard'):
+    """The sample commands' dashboards: "Sales & Traffic", "Tile styles" (Modern) / "Tile styles (Classic)" and
+    "Every report type"."""
+    for command in ('create_sample_dashboard', 'create_tile_styles_dashboard', 'create_report_types_dashboard'):
         subprocess.run(
             [*_get_compose_cmd(), 'exec', '-T', 'django_report_builder', 'python', 'manage.py', command],
             check=True,
             capture_output=True,
         )
+
+
+def manage_shell(code):
+    subprocess.run(
+        [*_get_compose_cmd(), 'exec', '-T', 'django_report_builder', 'python', 'manage.py', 'shell', '-c', code],
+        check=True,
+        capture_output=True,
+    )
 
 
 def open_page(page, path):
@@ -129,3 +138,23 @@ def test_the_theme_menu_gives_every_page_its_theme(authenticated_page):
     page.get_by_text('Each dashboard chooses').click()
     page.wait_for_load_state('networkidle')
     expect(page.locator('.arb-dashboard')).to_have_class('arb-dashboard arb-theme-classic')
+
+
+def test_a_cards_link_is_at_the_foot_of_its_own_card(authenticated_page):
+    page = authenticated_page
+    # The sample's temperature chart links to its board; a top tile (which has no card) gets one here.
+    manage_shell(
+        'from advanced_report_builder.models import DashboardReport as D; '
+        "D.objects.filter(dashboard__slug='tile_styles').order_by('order').filter(pk__in=D.objects.filter("
+        "dashboard__slug='tile_styles').order_by('order').values('pk')[:1]).update("
+        "top=True, link_text='Open the tile list', link_url='/')"
+    )
+    open_page(page, '/dashboards/every_report_type/')
+    link = page.get_by_role('link', name='Open the contracts board')
+    expect(link).to_be_visible()
+    assert link.evaluate("a => !!a.closest('.card.report-card') && a.closest('.card').contains(a)")
+    assert link.evaluate("a => a.closest('.card.report-card').lastElementChild === a.closest('.arb-card-link')")
+    open_page(page, '/dashboards/tile_styles/')
+    tile_link = page.get_by_role('link', name='Open the tile list')
+    expect(tile_link).to_be_visible()
+    assert tile_link.evaluate("a => !!a.closest('.dashboard-tile')")

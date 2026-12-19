@@ -45,8 +45,12 @@ Renders data as a bar chart using Chart.js.
 
 - **Orientation** -- vertical or horizontal
 - **Stacking** -- stack bars or display side by side
-- **Axis scale** -- time-based grouping by year, quarter, month, week or day
-- **Date field** -- the field used for time-based grouping
+- **Bars for** -- **Dates** (a bar for each year, quarter, month, week or day) or **A field** (a bar for each value
+  of one field)
+- **Axis scale** -- time-based grouping by year, quarter, month, week or day (Dates only)
+- **Date field** -- the field used for time-based grouping (Dates only)
+- **Field** -- with **A field**: a field with choices (such as a status), a related record (such as a company) or a
+  yes/no field. Each bar is labelled with the choice's name, the record's name, or Yes and No
 - **Breakdown** modal to show the underlying data
 - **[Record navigation](record-nav.md)** for stepping through breakdown records
 

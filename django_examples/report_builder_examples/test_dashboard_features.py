@@ -6,20 +6,24 @@ They run on Django's own test database: python manage.py test report_builder_exa
 
 import io
 import json
+import re
 from types import SimpleNamespace
 
-from django.core.exceptions import ImproperlyConfigured
+from django.core.exceptions import ImproperlyConfigured, ValidationError
 from django.core.management import call_command
 from django.test import TestCase, override_settings
 from django.urls import reverse
 
 from advanced_report_builder.globals import (
+    ANNOTATION_CHOICE_COUNT,
+    ANNOTATION_VALUE_MONTH,
     NEW_REPORT_TYPES,
     DashboardTheme,
     FontSize,
     TileFill,
 )
 from advanced_report_builder.models import (
+    BarChartReport,
     Dashboard,
     DashboardReport,
     Report,
@@ -483,6 +487,208 @@ class SampleCommandTests(DashboardTestData):
         for dashboard in Dashboard.objects.all():
             self.dashboard_html(dashboard)
         self.assertEqual(Report.objects.filter(notes__startswith='Made by create_tile').count(), 4)
+
+
+# ---- a bar chart by a field, and a card's link ----
+
+
+def chart_rows(html):
+    """The rows a bar chart draws from (its table's data, in the page): [[label, value], ...]."""
+    match = re.search(r'"data": (\[\[.*?\]\]), "targets"', html)
+    return json.loads(match.group(1)) if match else []
+
+
+class BarChartByFieldTests(DashboardTestData):
+    """Contracts: temperature Hot 2, Warm 1, Cold 1; company Acme 2, Birch Ltd 1, Cedar & Co 1; valid Yes 2, No 2."""
+
+    def chart(self, category_field='temperature', **fields):
+        fields = {
+            'axis_scale': ANNOTATION_VALUE_MONTH,
+            'date_field': '',
+            'show_blank_dates': False,
+            'axis_type': BarChartReport.AxisType.FIELD,
+            **fields,
+        }
+        report = BarChartReport.objects.create(
+            name='By a field',
+            report_type=self.contract_type,
+            category_field=category_field,
+            axis_value_type=ANNOTATION_CHOICE_COUNT,
+            fields=[{'field': 'currency_amount', 'title': 'Contracts'}],
+            **fields,
+        )
+        ReportQuery.objects.create(report=report, name='Standard', order=1)
+        return report
+
+    def rows(self, report):
+        response = self.client.get(reverse('report_builder_examples:view_report', args=[report.slug]))
+        self.assertEqual(response.status_code, 200)
+        return chart_rows(response.content.decode())
+
+    def test_one_bar_for_each_choice_counted(self):
+        self.assertEqual(self.rows(self.chart()), [['Cold', '1'], ['Warm', '1'], ['Hot', '2']])
+
+    def test_one_bar_for_each_related_record_by_its_name(self):
+        # A name is data in the page's script, not markup: it can't end the script early.
+        Company.objects.filter(name='Birch Ltd').update(name='Birch</script><b>x')
+        self.assertNotIn(
+            '</script><b>x',
+            self.client.get(
+                reverse('report_builder_examples:view_report', args=[self.chart('company').slug])
+            ).content.decode(),
+        )
+        Company.objects.filter(name__startswith='Birch').update(name='Birch Ltd')
+        self.assertEqual(
+            sorted(self.rows(self.chart('company'))), [['Acme', '2'], ['Birch Ltd', '1'], ['Cedar & Co', '1']]
+        )
+
+    def test_yes_and_no_for_a_yes_no_field(self):
+        self.assertEqual(sorted(self.rows(self.chart('valid'))), [['No', '2'], ['Yes', '2']])
+
+    def test_no_value_has_a_bar_that_says_so(self):
+        from advanced_report_builder.views.bar_charts import NO_CATEGORY_LABEL, BarChartView
+
+        for name, value, expected in (('temperature', 2, 'Hot'), ('company', None, NO_CATEGORY_LABEL)):
+            view = BarChartView()
+            view.chart_report = SimpleNamespace(category_field=name)
+            columns = []
+            view.get_category_field(columns, Contract)
+            label = columns[0].lambda_function
+            self.assertEqual(label(value), expected)
+            self.assertEqual(label(None), NO_CATEGORY_LABEL)
+            self.assertEqual(label(''), NO_CATEGORY_LABEL)
+
+    def test_a_chart_saved_with_date_settings_on_still_draws_its_fields_bars(self):
+        report = self.chart(show_blank_dates=True, show_breakdown=True)
+        response = self.client.get(reverse('report_builder_examples:view_report', args=[report.slug]))
+        html = response.content.decode()
+        self.assertEqual(chart_rows(html), [['Cold', '1'], ['Warm', '1'], ['Hot', '2']])
+        self.assertNotIn("type: 'time'", html)
+        self.assertNotIn('bar_chart_show_breakdown', html)
+        report.refresh_from_db()
+        self.assertTrue(report.show_breakdown)
+
+    def test_a_field_that_is_not_there_says_so(self):
+        report = self.chart('no_such_field')
+        response = self.client.get(reverse('report_builder_examples:view_report', args=[report.slug]))
+        self.assertIn('The field the bars are for (no_such_field) is not on', response.content.decode())
+
+    def test_date_charts_are_as_before(self):
+        report = self.chart(category_field=None, axis_type=BarChartReport.AxisType.DATE, date_field='start_date')
+        rows = self.rows(report)
+        self.assertEqual(sum(int(v) for _label, v in rows), 4)
+        self.assertNotIn('Hot', json.dumps(rows))
+
+    # ---- the editor ----
+
+    def post(self, slug, **changes):
+        data = {
+            'name': 'Made in the editor',
+            'report_type': self.contract_type.pk,
+            'bar_chart_orientation': BarChartReport.BarChartOrientation.VERTICAL,
+            'axis_value_type': ANNOTATION_CHOICE_COUNT,
+            'axis_type': BarChartReport.AxisType.FIELD,
+            'category_field': 'temperature',
+            'axis_scale': '',
+            'date_field_type': BarChartReport.DATE_FIELD_SINGLE,
+            'date_field': '',
+            'fields': json.dumps([{'field': 'currency_amount', 'title': 'Contracts'}]),
+            **changes,
+        }
+        url = reverse('advanced_report_builder:bar_chart_modal', kwargs={'slug': slug})
+        return self.client.post(url, data, **AJAX)
+
+    def test_a_new_chart_can_be_by_a_field_without_a_date(self):
+        response = self.post('-')
+        self.assertEqual(response.status_code, 200)
+        self.assertNotIn('is-invalid', response.content.decode())
+        report = BarChartReport.objects.get(name='Made in the editor')
+        self.assertEqual((report.axis_type, report.category_field), (BarChartReport.AxisType.FIELD, 'temperature'))
+        self.assertFalse(report.show_breakdown)
+
+    def test_by_a_field_needs_its_field(self):
+        self.post('-', category_field='')
+        self.assertFalse(BarChartReport.objects.filter(name='Made in the editor').exists())
+
+    def test_by_dates_still_needs_a_date_and_a_scale(self):
+        self.post('-', axis_type=BarChartReport.AxisType.DATE)
+        self.assertFalse(BarChartReport.objects.filter(name='Made in the editor').exists())
+        self.post(
+            '-', axis_type=BarChartReport.AxisType.DATE, date_field='start_date', axis_scale=ANNOTATION_VALUE_MONTH
+        )
+        self.assertTrue(BarChartReport.objects.filter(name='Made in the editor').exists())
+
+    def test_the_field_list_is_for_the_report_type_chosen(self):
+        url = reverse('advanced_report_builder:bar_chart_modal', kwargs={'slug': '-'})
+        for report_type, present, absent in (
+            (self.contract_type, 'temperature', 'date'),
+            (self.payment_type, 'company', 'temperature'),
+        ):
+            body = {'select2': 'category_field', 'report_type': str(report_type.pk), 'search': ''}
+            response = self.client.post(url, json.dumps(body), content_type='application/json', **AJAX)
+            names = [r['id'] for r in response.json()['results']]
+            self.assertIn(present, names)
+            self.assertNotIn(absent, names)
+
+
+class CardLinkTests(DashboardTestData):
+    def test_a_card_with_text_and_an_address_has_the_link_at_its_foot(self):
+        board = self.dashboard()
+        self.on(board, self.single_value('linked'), order=1, link_text='Open <the> board', link_url='/report/x/')
+        self.on(board, self.single_value('text only'), order=2, link_text='No address')
+        html = self.dashboard_html(board)
+        self.assertIn('<a href="/report/x/">Open &lt;the&gt; board', html)
+        self.assertEqual(html.count('class="arb-card-link"'), 1)
+        self.assertNotIn('No address', html)
+        # Its script puts it in the report's own card: the last .report-card (a pivot table's filters come first),
+        # or a top tile. That it lands there in a browser is checked by tests/test_dashboard_theme.py.
+        self.assertIn('querySelectorAll(".card.report-card")', html)
+
+    def test_an_address_saved_without_the_check_is_not_shown(self):
+        board = self.dashboard()
+        self.on(board, self.single_value(), order=1, link_text='Click me', link_url='javascript:alert(1)')
+        html = self.dashboard_html(board)
+        self.assertNotIn('Click me', html)
+        self.assertNotIn('javascript:alert', html)
+
+    def test_half_a_link_is_an_error_in_the_editor(self):
+        board = self.dashboard()
+        card = self.on(board, self.single_value(), order=1)
+        url = reverse('advanced_report_builder:dashboard_report_modal', kwargs={'slug': f'pk-{card.pk}'})
+        for data, field in (({'link_text': 'Open'}, 'link_url'), ({'link_url': '/x/'}, 'link_text')):
+            response = self.client.post(url, {'size': card.size, 'display_option': card.display_option, **data}, **AJAX)
+            self.assertIn(f'div_id_{field}', response.content.decode())
+            card.refresh_from_db()
+            self.assertEqual((card.link_text, card.link_url), ('', ''))
+
+    def test_only_a_page_here_or_a_web_address(self):
+        field = DashboardReport._meta.get_field('link_url')
+        for good in ('', '/report/x/', 'https://example.com/a', 'http://example.com'):
+            field.run_validators(good)
+        for bad in (
+            'javascript:alert(1)',
+            '//evil.example.com',
+            '/\\evil.example.com',
+            '/a b',
+            'report/x',
+            'ftp://x.com',
+        ):
+            with self.assertRaises(ValidationError):
+                field.run_validators(bad)
+
+    def test_its_settings_are_in_the_card_editor(self):
+        board = self.dashboard()
+        card = self.on(board, self.single_value(), order=1)
+        html = self.modal_html('advanced_report_builder:dashboard_report_modal', f'pk-{card.pk}')
+        self.assertIn('id_link_text', html)
+        self.assertIn('id_link_url', html)
+
+    def test_the_every_report_type_sample_builds_and_links_its_chart_to_the_board(self):
+        call_command('create_report_types_dashboard', stdout=io.StringIO())
+        board = Dashboard.objects.get(name='Every report type')
+        self.assertEqual(board.dashboardreport_set.count(), 10)
+        html = self.dashboard_html(board)
+        self.assertIn('Open the contracts board', html)
 
 
 # ---- the live preview beside a report's editor ----

@@ -94,6 +94,7 @@ Each report within a dashboard supports:
 | `report_query` | Use a specific query version |
 | `show_options` | Show options selector |
 | `options` | Pre-selected option |
+| `link_text`, `link_url` | A link at the foot of the report's card, such as "Open the lead board" to the page its numbers come from. Shown only when both are set. The address is a page on this site (starting with `/`) or a web address (starting with `https://` or `http://`) |
 
 ## Settings
 

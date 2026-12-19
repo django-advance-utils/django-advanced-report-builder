@@ -183,11 +183,28 @@ class ViewDashboardBase(AjaxHelpers, MenuMixin, TemplateView):
         """Put a report's render in an element that carries its font size (DashboardReport.font_size()), as
         --arb-font-scale: dashboard/css/dashboard.css sizes its text by it, and so does the dashboard's chart code."""
         size = dashboard_report.font_size()
+        link = ''
+        if dashboard_report.has_card_link():
+            # The link goes in at the foot of the report's own card: the last .report-card (a pivot table's filter
+            # panel is one too, before it), or a top tile, which has no card. Done from here, so no template needs it.
+            link_id = f'arb-card-link-{dashboard_report.pk}'
+            link = format_html(
+                '<div class="arb-card-link" id="{}"><a href="{}">{} <span aria-hidden="true">&rarr;</span></a></div>'
+                '<script>(function () {{ var l = document.getElementById("{}"); if (!l) return; '
+                'var cards = l.parentElement.querySelectorAll(".card.report-card"), '
+                'c = cards.length ? cards[cards.length - 1] : l.parentElement.querySelector(".dashboard-tile"); '
+                'if (c) c.appendChild(l); }})();</script>',
+                link_id,
+                dashboard_report.link_url,
+                dashboard_report.link_text,
+                link_id,
+            )
         return format_html(
-            '<div class="arb-report{}" style="--arb-font-scale: {};">{}</div>',
+            '<div class="arb-report{}" style="--arb-font-scale: {};">{}{}</div>',
             '' if size == 100 else ' arb-font-scaled',
             f'{size / 100:g}',
             render,
+            link,
         )
 
     def call_error_view(self, dashboard_report, extra_class_name, error_message):
@@ -309,7 +326,7 @@ class DashboardReportModal(ModelFormModal):
 
     @property
     def form_fields(self):
-        fields = ['name_override', 'top', 'display_option', 'size']
+        fields = ['name_override', 'top', 'display_option', 'size', 'link_text', 'link_url']
         report_obj = getattr(self.object.report, self.object.report.instance_type)
         if report_obj.show_dashboard_query():
             fields += [
@@ -387,6 +404,7 @@ class DashboardReportModal(ModelFormModal):
             'name_override'
         ].help_text = f'Original report name "{self.object.report.name}". Leave blank to keep this name.'
         self.add_font_size_fields(form=form, layout=layout)
+        layout.append(Fieldset('Link at the foot of the card', 'link_text', 'link_url'))
         report_obj = getattr(self.object.report, self.object.report.instance_type)
         report_obj.dashboard_fields(form=form, dashboard_report=self.object, layout=layout)
         if report_obj.show_dashboard_query():
@@ -456,6 +474,14 @@ class DashboardReportModal(ModelFormModal):
         elif size_type and size_type != FontSize.CUSTOM:
             options['font_size_type'] = size_type
         instance.options = options
+
+    def clean(self, form, cleaned_data):
+        # The card's link shows only with both: say so, rather than save half of one that never shows.
+        text, url = cleaned_data.get('link_text'), cleaned_data.get('link_url')
+        if text and not url and 'link_url' not in form.errors:
+            form.add_error('link_url', 'Add the address the link goes to, or clear its text.')
+        elif url and not text:
+            form.add_error('link_text', 'Add the text the link shows, or clear its address.')
 
     def form_valid(self, form):
         instance = form.save(commit=False)
