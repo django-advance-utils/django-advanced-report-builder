@@ -1404,3 +1404,46 @@ class EditReportsPermissionTests(DashboardTestData):
         response = self.client.post(url, {'name': '', 'notes': '', 'button': 'add_query'}, **AJAX)
         self.assertEqual(response.status_code, 403)
         self.assertEqual(Report.objects.count(), reports)
+
+
+class ResetLayoutTests(DashboardTestData):
+    """A Grid dashboard's settings offer Reset layout once a box has been moved or resized: every box back where Rows
+    would have it."""
+
+    def url(self, dashboard):
+        return reverse('advanced_report_builder:dashboard_modal', kwargs={'slug': str(dashboard.pk)})
+
+    def test_it_is_offered_only_on_a_grid_with_a_box_moved(self):
+        grid = self.dashboard(layout=DashboardLayout.GRID)
+        dashboard_report = self.on(grid, self.single_value())
+        self.assertNotIn('Reset layout', self.modal_html('advanced_report_builder:dashboard_modal', str(grid.pk)))
+        DashboardReport.objects.filter(pk=dashboard_report.pk).update(grid_x=3, grid_y=2, grid_w=4, grid_h=3)
+        self.assertIn('Reset layout', self.modal_html('advanced_report_builder:dashboard_modal', str(grid.pk)))
+        rows = self.dashboard('Rows')
+        self.on(rows, self.single_value(), grid_x=3, grid_y=2, grid_w=4, grid_h=3)
+        self.assertNotIn('Reset layout', self.modal_html('advanced_report_builder:dashboard_modal', str(rows.pk)))
+
+    def test_it_asks_then_puts_every_box_back(self):
+        grid = self.dashboard(layout=DashboardLayout.GRID)
+        moved = [self.on(grid, self.single_value(), grid_x=6, grid_y=4, grid_w=6, grid_h=5) for _ in range(2)]
+        other = self.on(self.dashboard('Other', layout=DashboardLayout.GRID), self.single_value(), grid_w=6)
+        question = self.client.post(self.url(grid), {'button': 'reset_layout'}, **AJAX)
+        self.assertIn('confirm_reset_layout', json.dumps(question.json()))
+        self.assertTrue(DashboardReport.objects.filter(pk=moved[0].pk, grid_w=6).exists())  # not yet
+        # Asked from on top of the settings: back to the dashboard's page (where it was asked from), reloaded.
+        url = self.url(grid) + '?modal_page_url=/dashboards/edit/board/'
+        response = self.client.post(url, {'button': 'confirm_reset_layout'}, **AJAX)
+        self.assertIn('"redirect"', json.dumps(response.json()))
+        self.assertIn('/dashboards/edit/board/', json.dumps(response.json()))
+        response = self.client.post(
+            self.url(grid) + '?modal_page_url=https://elsewhere.example/', {'button': 'confirm_reset_layout'}, **AJAX
+        )
+        self.assertNotIn('elsewhere', json.dumps(response.json()))
+        for dashboard_report in moved:
+            dashboard_report.refresh_from_db()
+            self.assertEqual(
+                (dashboard_report.grid_x, dashboard_report.grid_y, dashboard_report.grid_w, dashboard_report.grid_h),
+                (None, None, None, None),
+            )
+        other.refresh_from_db()
+        self.assertEqual(other.grid_w, 6)  # another dashboard's left alone
