@@ -115,7 +115,7 @@ body:has(.arb-theme-modern) {
 
 /* A tile standing on its own (a top report, or a single value on a Grid dashboard) is a card itself. */
 .arb-theme-modern #top_reports .dashboard-tile.detail,
-.arb-theme-modern .arb-grid .arb-report > div > .dashboard-tile.detail {
+.arb-theme-modern .arb-grid .arb-report > div:not(.card) > .dashboard-tile.detail {
     border: 1px solid transparent;
     box-shadow: 0 1px 2px rgba(38, 34, 43, 0.04);
     padding: 28px 28px 24px;
@@ -395,14 +395,35 @@ body:has(.arb-theme-modern) {
 }
 
 .arb-grid .grid-stack-item-content > .arb-report,
-.arb-grid .grid-stack-item-content > .arb-report > .card,
 .arb-grid .grid-stack-item-content > .arb-report > div:has(> .card.report-card),
-.arb-grid .grid-stack-item-content > .arb-report > div > .card.report-card,
 .arb-grid .grid-stack-item-content > .arb-report > .dashboard-tile,
-.arb-grid .grid-stack-item-content > .arb-report > div:has(> .dashboard-tile),
-.arb-grid .grid-stack-item-content > .arb-report > div > .dashboard-tile:only-child {
+.arb-grid .grid-stack-item-content > .arb-report > div:not(.card):has(> .dashboard-tile),
+.arb-grid .grid-stack-item-content > .arb-report > div:not(.card) > .dashboard-tile:only-child {
     height: 100%;
     margin-bottom: 0;
+}
+
+/* A card is at least as tall as its box, and taller if what it shows is (a table, a kanban's lanes): the box scrolls
+   over the card, white to its foot, not past its end onto the dashboard behind. */
+.arb-grid .grid-stack-item-content > .arb-report > .card,
+.arb-grid .grid-stack-item-content > .arb-report > div > .card.report-card {
+    height: auto;
+    min-height: 100%;
+    margin-bottom: 0;
+}
+
+/* A coloured tile in a card (a custom report's, say: an inline background) fills the rest of the card, as it did
+   when the card was exactly its box: the colour to the foot, not a white band under it. */
+.arb-grid .grid-stack-item-content .card > .dashboard-tile.detail[style] {
+    flex: 1 1 auto;
+}
+
+/* A chart's card is exactly its box: the chart is drawn to the height it's given (below). */
+.arb-grid .grid-stack-item-content > .arb-report > .card:has(> .dashboard-tile.detail canvas),
+.arb-grid .grid-stack-item-content > .arb-report > .card:has(> .dashboard-tile.detail.arb-funnel),
+.arb-grid .grid-stack-item-content > .arb-report > div > .card.report-card:has(> .dashboard-tile.detail canvas),
+.arb-grid .grid-stack-item-content > .arb-report > div > .card.report-card:has(> .dashboard-tile.detail.arb-funnel) {
+    height: 100%;
 }
 
 /* A chart fills its box: its card is a column, and the part with the canvas takes the height left under the header
