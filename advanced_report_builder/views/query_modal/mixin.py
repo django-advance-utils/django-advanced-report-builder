@@ -2,12 +2,13 @@ from crispy_forms.layout import HTML, Div
 from django.conf import settings
 from django.forms import CharField
 from django.urls import reverse
+from django.utils import timezone
 from django.utils.crypto import constant_time_compare, salted_hmac
 from django_datatables.columns import MenuColumn
 from django_datatables.widgets import DataTableReorderWidget
 from django_menus.menu import HtmlMenu, MenuItem
 
-from advanced_report_builder.models import ReportQuery
+from advanced_report_builder.models import DashboardReport, ReportQuery
 from advanced_report_builder.utils import get_query_js
 
 
@@ -94,21 +95,39 @@ class MultiQueryModalMixin:
     def save_then_add_query(self):
         return self.save_then('add_query')
 
+    # How long a draft can be thrown away for: a draft's editor is open for minutes, not days.
+    draft_lifetime = timezone.timedelta(days=1)
+
     @staticmethod
-    def draft_check(report_id):
-        """In a draft's slug: only the request that made the draft can throw it away, not a slug made up for any
+    def draft_check(report_id, user_id):
+        """In a draft's slug: only the user who made the draft can throw it away, not a slug made up for any
         report."""
-        return salted_hmac('advanced_report_builder.draft', str(report_id)).hexdigest()[:20]
+        return salted_hmac('advanced_report_builder.draft', f'{report_id}:{user_id}').hexdigest()[:20]
 
     def is_draft(self):
         report_id = getattr(getattr(self, 'object', None), 'id', None)
         draft = self.slug.get('draft')
-        return bool(report_id and draft) and constant_time_compare(draft, self.draft_check(report_id))
+        return bool(report_id and draft) and constant_time_compare(
+            draft, self.draft_check(report_id, self.request.user.pk)
+        )
+
+    def may_discard_draft(self):
+        """Still a draft: made by this user (is_draft), lately, and on no dashboard but the one it was made from. Not a
+        report since saved and put to use, whose old draft slug turns up again (say from the browser's history)."""
+        if not self.is_draft():
+            return False
+        created = getattr(self.object, 'created', None)
+        if created and created < timezone.now() - self.draft_lifetime:
+            return False
+        elsewhere = DashboardReport.objects.filter(report_id=self.object.id)
+        if self.slug.get('dashboard'):
+            elsewhere = elsewhere.exclude(dashboard_id=self.slug['dashboard'])
+        return not elsewhere.exists()
 
     def modal_redirect(self, modal_name, slug='-'):
         then = getattr(self, '_then', None)
         if then and self.object.id and 'draft-' not in slug:
-            extra = f'draft-{self.draft_check(self.object.id)}-then-{then}'
+            extra = f'draft-{self.draft_check(self.object.id, self.request.user.pk)}-then-{then}'
             slug = f'{slug}-{extra}' if slug != '-' else extra
         return super().modal_redirect(modal_name, slug=slug)
 
@@ -149,7 +168,7 @@ class MultiQueryModalMixin:
         )
 
     def button_discard_draft(self, **_kwargs):
-        if self.is_draft():
+        if self.may_discard_draft():
             self.object.delete()
             if self.slug.get('dashboard'):
                 return self.command_response('reload')
@@ -247,7 +266,9 @@ class MultiQueryModalMixin:
             # Saved so that a version can be added: reopened on it, as a draft (save_then).
             self.modal_redirect(
                 self.request.resolver_match.view_name,
-                slug=f'pk-{self.object.id}-new-True',
+                # report_type too where the editor reads it from its slug (a custom report's).
+                slug=f'pk-{self.object.id}-new-True'
+                + (f'-report_type-{self.slug["report_type"]}' if 'report_type' in self.slug else ''),
             )
         elif url_name and (created or self.slug.get('new')):
             # Finished (one Save on a new report, or Save on a draft): on to the report's page.

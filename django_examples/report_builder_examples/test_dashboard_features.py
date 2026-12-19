@@ -12,6 +12,7 @@ from django.core.exceptions import ImproperlyConfigured
 from django.core.management import call_command
 from django.test import TestCase, override_settings
 from django.urls import reverse
+from django.utils import timezone
 
 from advanced_report_builder.globals import (
     NEW_REPORT_TYPES,
@@ -608,7 +609,7 @@ class NewReportFlowTests(DashboardTestData):
     def test_add_query_version_saves_it_as_a_draft_and_opens_the_versions_editor(self):
         commands = post_new_single_value(self, name='With a version', button='add_query')
         report = Report.objects.get(name='With a version')
-        draft = MultiQueryModalMixin.draft_check(report.pk)
+        draft = MultiQueryModalMixin.draft_check(report.pk, self.user.pk)
         self.assertIn(f'pk-{report.pk}-new-True-draft-{draft}-then-add_query', commands)
         html = self.modal_html(
             'advanced_report_builder:single_value_modal', f'pk-{report.pk}-new-True-draft-{draft}-then-add_query'
@@ -626,7 +627,7 @@ class NewReportFlowTests(DashboardTestData):
         report = Report.objects.get(name='New Single Value')
         self.assertIn(f'pk-{report.pk}-new-True-draft-', commands)
         # Shown as it reopens, to be changed.
-        draft = MultiQueryModalMixin.draft_check(report.pk)
+        draft = MultiQueryModalMixin.draft_check(report.pk, self.user.pk)
         html = self.modal_html('advanced_report_builder:single_value_modal', f'pk-{report.pk}-new-True-draft-{draft}')
         self.assertIn('value="New Single Value"', html)
 
@@ -639,7 +640,7 @@ class NewReportFlowTests(DashboardTestData):
         )
         self.client.post(url, {'button': 'discard_draft'}, **AJAX)
         self.assertTrue(Report.objects.filter(pk=report.pk).exists())
-        draft = MultiQueryModalMixin.draft_check(report.pk)
+        draft = MultiQueryModalMixin.draft_check(report.pk, self.user.pk)
         url = reverse(
             'advanced_report_builder:single_value_modal', kwargs={'slug': f'pk-{report.pk}-new-True-draft-{draft}'}
         )
@@ -647,10 +648,36 @@ class NewReportFlowTests(DashboardTestData):
         self.assertFalse(Report.objects.filter(pk=report.pk).exists())
         self.assertFalse(ReportQuery.objects.filter(name='its version').exists())
 
+    def test_an_old_draft_slug_cannot_throw_away_a_report_since_put_to_use(self):
+        def discard(report, user=None, extra=''):
+            draft = MultiQueryModalMixin.draft_check(report.pk, (user or self.user).pk)
+            slug = f'pk-{report.pk}-new-True-draft-{draft}{extra}'
+            url = reverse('advanced_report_builder:single_value_modal', kwargs={'slug': slug})
+            self.client.post(url, {'button': 'discard_draft'}, **AJAX)
+            return Report.objects.filter(pk=report.pk).exists()
+
+        # Another user's draft check.
+        other = UserProfile.objects.create_superuser('other', 'other@example.com', 'secret')
+        self.assertTrue(discard(self.single_value('theirs'), user=other))
+        # Made more than a day ago.
+        old = self.single_value('old')
+        Report.objects.filter(pk=old.pk).update(created=timezone.now() - timezone.timedelta(days=2))
+        self.assertTrue(discard(old))
+        # On another dashboard since.
+        used = self.single_value('used')
+        board = self.dashboard()
+        self.on(self.dashboard('Elsewhere'), used)
+        self.on(board, used)
+        self.assertTrue(discard(used, extra=f'-dashboard-{board.pk}'))
+        # Only on the dashboard it was made from: still a draft.
+        fresh = self.single_value('fresh')
+        self.on(board, fresh)
+        self.assertFalse(discard(fresh, extra=f'-dashboard-{board.pk}'))
+
     def test_save_on_a_draft_keeps_it_and_goes_to_its_page(self):
         commands = post_new_single_value(self, name='Kept', button='add_query')
         report = Report.objects.get(name='Kept')
-        draft = MultiQueryModalMixin.draft_check(report.pk)
+        draft = MultiQueryModalMixin.draft_check(report.pk, self.user.pk)
         commands = post_new_single_value(self, slug=f'pk-{report.pk}-new-True-draft-{draft}', name='Kept')
         self.assertIn(reverse('report_builder_examples:view_report', args=[report.slug]), commands)
         self.assertTrue(Report.objects.filter(pk=report.pk).exists())
