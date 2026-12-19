@@ -412,6 +412,12 @@ body:has(.arb-theme-modern) {
     margin-bottom: 0;
 }
 
+/* A coloured tile in a card (a custom report's, say: an inline background) fills the rest of the card, as it did
+   when the card was exactly its box: the colour to the foot, not a white band under it. */
+.arb-grid .grid-stack-item-content .card > .dashboard-tile.detail[style] {
+    flex: 1 1 auto;
+}
+
 /* A chart's card is exactly its box: the chart is drawn to the height it's given (below). */
 .arb-grid .grid-stack-item-content > .arb-report > .card:has(> .dashboard-tile.detail canvas),
 .arb-grid .grid-stack-item-content > .arb-report > .card:has(> .dashboard-tile.detail.arb-funnel),
