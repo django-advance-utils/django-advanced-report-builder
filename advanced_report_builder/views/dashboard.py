@@ -9,7 +9,7 @@ from django.db.models import Q
 from django.forms import ChoiceField, IntegerField, ModelChoiceField
 from django.http import Http404
 from django.shortcuts import get_object_or_404
-from django.urls import resolve, reverse
+from django.urls import reverse
 from django.utils.html import format_html
 from django.views.generic import TemplateView
 from django_datatables.columns import ColumnNameError
@@ -17,7 +17,6 @@ from django_menus.menu import MenuMixin
 from django_modals.forms import CrispyForm
 from django_modals.helper import modal_button, modal_button_method
 from django_modals.modals import FormModal, Modal, ModelFormModal
-from django_modals.permissions import is_permitted
 from django_modals.processes import (
     PERMISSION_DISABLE,
     PERMISSION_OFF,
@@ -49,6 +48,7 @@ from advanced_report_builder.models import (
     Report,
     ReportQuery,
 )
+from advanced_report_builder.permissions import EditReportsPermissionMixin, modal_permitted
 from advanced_report_builder.restrict import restrict_queryset
 from advanced_report_builder.utils import (
     get_forced_theme,
@@ -493,13 +493,7 @@ class DashboardReportModal(ModelFormModal):
         """The url name of the report's own editor, if it has one and this user may open it: the same check a menu
         item to it makes (the modal's view_permission), so it's offered to whoever the report's page offers it to."""
         url_name = REPORT_EDIT_MODALS.get(self.object.report.instance_type)
-        if url_name is None:
-            return None
-        match = resolve(reverse(url_name, kwargs={'slug': '-'}))
-        view_class = match.func.view_class
-        if view_class.permission_checked() and not is_permitted(
-            self.request, 'modal', view_class.permission_name or url_name, view_class
-        ):
+        if url_name is None or not modal_permitted(self.request, url_name):
             return None
         return url_name
 
@@ -652,6 +646,14 @@ class DashboardReportModal(ModelFormModal):
         return self.command_response('reload')
 
 
+def new_report_types(request):
+    """The kinds of report (NEW_REPORT_TYPES) this user may make, as (index, (label, url name, icon)): none to someone
+    who may not open Other… (DashboardNewReportModal) itself."""
+    if not modal_permitted(request, 'advanced_report_builder:dashboard_new_report'):
+        return []
+    return [(index, kind) for index, kind in enumerate(NEW_REPORT_TYPES) if modal_permitted(request, kind[1])]
+
+
 class DashboardAddReportModal(FormModal):
     form_class = CrispyForm
     modal_title = 'Add Report'
@@ -669,8 +671,11 @@ class DashboardAddReportModal(FormModal):
         form.fields['report'] = ChoiceField(
             choices=[(group_name, choices) for group_name, choices in grouped_choices.items()], widget=Select2
         )
+        layout = ['report']
+        if not new_report_types(self.request):
+            return layout  # someone who may not make reports: only those already made
         return [
-            'report',
+            *layout,
             # Or make a new one, of any kind, for this dashboard (DashboardNewReportModal).
             Div(
                 HTML(
@@ -684,6 +689,8 @@ class DashboardAddReportModal(FormModal):
         ]
 
     def button_new_report(self, **_kwargs):
+        if not new_report_types(self.request):
+            raise PermissionDenied
         return self.modal_redirect('advanced_report_builder:dashboard_new_report', slug=f'pk-{self.slug["pk"]}')
 
     def form_valid(self, form):
@@ -694,7 +701,7 @@ class DashboardAddReportModal(FormModal):
         return self.command_response('reload')
 
 
-class DashboardNewReportModal(Modal):
+class DashboardNewReportModal(EditReportsPermissionMixin, Modal):
     """Add Report's Other…: the kinds of report there are (NEW_REPORT_TYPES). Picking one opens its editor for this
     dashboard: the new report goes onto it, and may be Shared or not (DashboardReportFlowMixin)."""
 
@@ -703,7 +710,7 @@ class DashboardNewReportModal(Modal):
     def modal_content(self):
         buttons = ''.join(
             modal_button_method(label, 'make', 'btn-outline-primary m-1', font_awesome=icon, report_type=index)
-            for index, (label, _, icon) in enumerate(NEW_REPORT_TYPES)
+            for index, (label, _, icon) in new_report_types(self.request)
         )
         return f'<p>What kind of report?</p><div class="d-flex flex-wrap">{buttons}</div>'
 
@@ -715,4 +722,6 @@ class DashboardNewReportModal(Modal):
             _, url_name, _ = NEW_REPORT_TYPES[int(report_type)]
         except (TypeError, ValueError, IndexError):
             raise Http404 from None
+        if not modal_permitted(self.request, url_name):
+            raise PermissionDenied
         return self.modal_redirect(url_name, slug=f'dashboard-{self.slug["pk"]}')

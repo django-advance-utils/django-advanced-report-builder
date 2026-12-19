@@ -105,6 +105,49 @@ different versions, say). **Other…** offers shared reports and this dashboard'
 anywhere else is shared and isn't offered the option; reports made before it existed are shared. Your list of reports
 shows the shared ones with `table.filter = {'shared': True}`.
 
+## Who may edit reports
+
+Every editor asks your `DJANGO_ADVANCED_PERMISSION_CHECK` (a django_modals setting: a function
+`(request, kind, name, obj=None)` returning whether it's allowed) about itself, with `kind` `'modal'` and its url name
+as `name`, such as `'advanced_report_builder:bar_chart_modal'`. Refuse one, and it isn't offered:
+- not in the report's toolbar;
+- not as **Edit the report** in a report's dashboard Edit;
+- not in **Other…**'s list;
+- not as a part's button (**Add Lane**, **Add Data Set**, **Add Cell Style**...) on a new report.
+
+Opening it anyway says the user has no permission.
+
+Every editor that makes or changes a report also asks about one name for them all,
+`'advanced_report_builder:edit_reports'` (`advanced_report_builder.permissions.EDIT_REPORTS_PERMISSION`). It covers:
+- a report's own editor;
+- a version;
+- a field, lane, data set, description, cell or cell style;
+- duplicating a report;
+- **Other…**.
+
+Refuse it for someone who may look at reports and lay out dashboards, but not edit reports:
+
+```python
+# settings.py
+DJANGO_ADVANCED_PERMISSION_CHECK = 'myapp.permissions.check'
+
+# myapp/permissions.py
+def check(request, kind, name, obj=None):
+    if name == 'advanced_report_builder:edit_reports':
+        return request.user.has_perm('myapp.edit_reports')
+    return True
+```
+
+The quick edits on a dashboard don't ask it, so they stay open:
+- the dashboard's own settings;
+- a report's settings on it (its name there, size, versions shown...);
+- **Add Report** with a report already made;
+- taking a report off the dashboard;
+- moving and resizing on a Grid.
+
+Taking an unshared report off its last dashboard deletes it completely only for someone who may edit it. For anyone
+else, it's only taken off.
+
 ## Dashboard report options
 
 Each report within a dashboard supports:

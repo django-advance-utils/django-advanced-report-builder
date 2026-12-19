@@ -15,6 +15,7 @@ from advanced_report_builder.duplicate import DuplicateReport
 from advanced_report_builder.exceptions import ReportError
 from advanced_report_builder.globals import DashboardTheme
 from advanced_report_builder.models import Report
+from advanced_report_builder.permissions import EditReportsPermissionMixin
 from advanced_report_builder.utils import (
     get_forced_theme,
     get_template_type_class,
@@ -138,7 +139,7 @@ class ViewReportBase(AjaxHelpers, MenuMixin, TemplateView):
         return self._view_type_class
 
 
-class DuplicateReportModal(Modal):
+class DuplicateReportModal(EditReportsPermissionMixin, Modal):
     menu_display = MenuItemDisplay('Duplicate', font_awesome='fas fa-copy')
 
     def modal_content(self):

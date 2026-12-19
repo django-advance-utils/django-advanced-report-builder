@@ -29,6 +29,7 @@ from advanced_report_builder.models import (
     CalendarReportDescription,
     ReportType,
 )
+from advanced_report_builder.permissions import EditReportsPermissionMixin
 from advanced_report_builder.restrict import restrict_queryset
 from advanced_report_builder.utils import crispy_modal_link_args, get_report_builder_class
 from advanced_report_builder.views.charts_base import ChartJSTable
@@ -709,7 +710,7 @@ class CalendarDataSetModal(QueryBuilderModalBase):
         return self.command_response('reload')
 
 
-class CalendarDataSetDuplicateModal(Modal):
+class CalendarDataSetDuplicateModal(EditReportsPermissionMixin, Modal):
     def modal_content(self):
         return 'Are you sure you want to duplicate this lane?'
 
@@ -758,7 +759,7 @@ class CalendarDescriptionModal(DataMergeUtils, QueryBuilderModalBase):
         return self.command_response('reload')
 
 
-class CalendarDescriptionDuplicateModal(Modal):
+class CalendarDescriptionDuplicateModal(EditReportsPermissionMixin, Modal):
     def modal_content(self):
         return 'Are you sure you want to duplicate this description?'
 

@@ -37,6 +37,7 @@ from advanced_report_builder.models import (
     KanbanReportLane,
     ReportType,
 )
+from advanced_report_builder.permissions import EditReportsPermissionMixin
 from advanced_report_builder.restrict import restrict_queryset
 from advanced_report_builder.toggle import RBToggle
 from advanced_report_builder.utils import (
@@ -834,7 +835,7 @@ class KanbanLaneModal(QueryBuilderModalBase):
         return self.command_response('reload')
 
 
-class KanbanLaneDuplicateModal(Modal):
+class KanbanLaneDuplicateModal(EditReportsPermissionMixin, Modal):
     def modal_content(self):
         return 'Are you sure you want to duplicate this lane?'
 
@@ -893,7 +894,7 @@ class KanbanDescriptionModal(DataMergeUtils, QueryBuilderModalBase):
         return self.command_response('reload')
 
 
-class KanbanDescriptionDuplicateModal(Modal):
+class KanbanDescriptionDuplicateModal(EditReportsPermissionMixin, Modal):
     def modal_content(self):
         return 'Are you sure you want to duplicate this description?'
 

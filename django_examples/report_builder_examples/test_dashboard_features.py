@@ -75,6 +75,20 @@ def deny_report_editors(request, kind, name, obj=None):
     )
 
 
+def deny_edit_reports(request, kind, name, obj=None):
+    """A DJANGO_ADVANCED_PERMISSION_CHECK for someone who may look at reports and lay out dashboards, not edit
+    reports: refuses the one name for every report editor."""
+    return not (kind == 'modal' and name == 'advanced_report_builder:edit_reports')
+
+
+def deny_lanes_and_bar_charts(request, kind, name, obj=None):
+    """A DJANGO_ADVANCED_PERMISSION_CHECK that refuses two editors, by name: a kanban's lanes, and a bar chart."""
+    return not (
+        kind == 'modal'
+        and name in {'advanced_report_builder:kanban_lane_modal', 'advanced_report_builder:bar_chart_modal'}
+    )
+
+
 class DashboardTestData(TestCase):
     """Contracts (2 hot, 1 warm, 1 cold; 2 signed, both hot) for 3 companies, payments, and the report types."""
 
@@ -1250,3 +1264,79 @@ class NewReportWithPartsTests(DashboardTestData):
         commands = self.post(url_name, f'pk-{report.pk}-new-True-draft-{draft}', name='kept', **fields)
         self.assertIn(reverse('report_builder_examples:view_report', args=[report.slug]), commands)
         self.assertTrue(Report.objects.filter(pk=report.pk).exists())
+
+
+class EditReportsPermissionTests(DashboardTestData):
+    """Someone the app's permission check refuses advanced_report_builder:edit_reports keeps the dashboard's quick
+    edits, and is neither offered nor let into anything that makes or changes a report."""
+
+    DENIED = 'You do not have permission to do this.'
+
+    def tile_url(self, dashboard_report):
+        return reverse('advanced_report_builder:dashboard_report_modal', kwargs={'slug': f'pk-{dashboard_report.pk}'})
+
+    @override_settings(
+        DJANGO_ADVANCED_PERMISSION_CHECK='report_builder_examples.test_dashboard_features.deny_edit_reports'
+    )
+    def test_the_quick_edits_stay_open(self):
+        dashboard = self.dashboard()
+        dashboard_report = self.on(dashboard, self.single_value(shared=True))
+        html = self.client.get(self.tile_url(dashboard_report), **AJAX).content.decode()
+        self.assertIn('id_name_override', html)
+        self.assertNotIn(self.DENIED, html)
+        self.assertNotIn('Edit the report', html)
+        dashboard_html = self.modal_html('advanced_report_builder:dashboard_modal', str(dashboard.pk))
+        self.assertNotIn(self.DENIED, dashboard_html)
+        # Add Report: a report already made, yes; Other…, a new one, no.
+        html = self.modal_html('advanced_report_builder:add_dashboard_report', str(dashboard.pk))
+        self.assertIn('contracts', html)
+        self.assertNotIn('Other…', html)
+        url = reverse('advanced_report_builder:add_dashboard_report', kwargs={'slug': str(dashboard.pk)})
+        self.assertEqual(self.client.post(url, {'button': 'new_report'}, **AJAX).status_code, 403)
+
+    @override_settings(
+        DJANGO_ADVANCED_PERMISSION_CHECK='report_builder_examples.test_dashboard_features.deny_edit_reports'
+    )
+    def test_every_report_editor_is_refused(self):
+        dashboard = self.dashboard()
+        report = self.single_value()
+        dashboard_report = self.on(dashboard, report)
+        self.assertEqual(
+            self.client.post(self.tile_url(dashboard_report), {'button': 'edit_report'}, **AJAX).status_code, 403
+        )
+        query = report.reportquery_set.get()
+        for url_name, slug in (
+            ('advanced_report_builder:dashboard_new_report', f'pk-{dashboard.pk}'),
+            ('advanced_report_builder:single_value_modal', f'pk-{report.pk}'),
+            ('advanced_report_builder:query_modal', f'pk-{query.pk}'),
+            ('advanced_report_builder:duplicate_report_modal', f'pk-{report.pk}'),
+            *((url_name, '-') for _, url_name, _ in NEW_REPORT_TYPES),
+        ):
+            with self.subTest(url_name):
+                self.assertIn(self.DENIED, self.modal_html(url_name, slug))
+        # Refused on a post as well, and nothing made.
+        reports = Report.objects.count()
+        url = reverse('advanced_report_builder:kanban_modal', kwargs={'slug': '-'})
+        self.client.post(url, {'name': 'not made', 'notes': '', 'button': 'add_lane'}, **AJAX)
+        self.assertEqual(Report.objects.count(), reports)
+
+    @override_settings(
+        DJANGO_ADVANCED_PERMISSION_CHECK='report_builder_examples.test_dashboard_features.deny_lanes_and_bar_charts'
+    )
+    def test_an_editor_refused_by_name_is_not_offered(self):
+        dashboard = self.dashboard()
+        url = reverse('advanced_report_builder:dashboard_new_report', kwargs={'slug': f'pk-{dashboard.pk}'})
+        html = self.client.get(url, **AJAX).content.decode()
+        self.assertNotIn('Bar Chart', html)
+        self.assertIn('Line Chart', html)
+        index = [label for label, _, _ in NEW_REPORT_TYPES].index('Bar Chart')
+        self.assertEqual(self.client.post(url, {'button': 'make', 'report_type': str(index)}, **AJAX).status_code, 403)
+        # A new kanban: Add Description, not Add Lane; and Add Lane posted anyway makes no draft.
+        html = json.dumps(self.modal_html('advanced_report_builder:kanban_modal', '-'))
+        self.assertNotIn('\\"button\\": \\"add_lane\\"', html)
+        self.assertIn('\\"button\\": \\"add_description\\"', html)
+        reports = Report.objects.count()
+        url = reverse('advanced_report_builder:kanban_modal', kwargs={'slug': '-'})
+        response = self.client.post(url, {'name': '', 'notes': '', 'button': 'add_lane'}, **AJAX)
+        self.assertEqual(response.status_code, 403)
+        self.assertEqual(Report.objects.count(), reports)
