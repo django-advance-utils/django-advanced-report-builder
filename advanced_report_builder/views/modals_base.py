@@ -218,7 +218,8 @@ class ReportPreviewMixin:
     def ajax_preview(self, preview_version=None, **_kwargs):
         """Posted by report_preview.html with the form as it is (and the version chosen beside it): the preview, and its
         state line back to normal."""
-        self.add_command('html', selector='#arb-report-preview-body', html=self.preview_html(preview_version))
+        # arb_preview (report_preview.html): its libraries loaded first, then the preview drawn.
+        self.add_command('arb_preview', selector='#arb-report-preview-body', html=self.preview_html(preview_version))
         self.add_command('html', selector='#arb-report-preview-state', html='as it will look, from the form')
         return self.command_response()
 

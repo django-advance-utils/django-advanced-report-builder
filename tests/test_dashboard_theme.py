@@ -235,3 +235,40 @@ def test_a_grid_dashboards_boxes_are_resized_in_edit_mode_and_kept(authenticated
     item_id = item.get_attribute('gs-id')
     open_page(page, '/dashboards/grid_test/')
     assert int(page.locator(f'.grid-stack-item[gs-id="{item_id}"]').get_attribute('gs-h')) == resized
+
+
+def test_a_charts_preview_is_drawn_on_a_page_without_chart_js(authenticated_page):
+    """The Reports list doesn't load Chart.js; a chart editor's preview brings it, loaded before the chart is drawn
+    (and its plugins after it), with nothing in the console."""
+    page = authenticated_page
+    found = subprocess.run(
+        [
+            *_get_compose_cmd(),
+            'exec',
+            '-T',
+            'django_report_builder',
+            'python',
+            'manage.py',
+            'shell',
+            '-c',
+            'from advanced_report_builder.models import Report; '
+            "print(Report.objects.filter(instance_type='barchartreport').order_by('pk').values_list('pk', flat=True)"
+            '.first())',
+        ],
+        check=True,
+        capture_output=True,
+        text=True,
+    )
+    pk = found.stdout.strip().splitlines()[-1]
+    errors = []
+    page.on('pageerror', lambda error: errors.append(str(error)))
+    open_page(page, '/')
+    assert not page.evaluate('() => typeof Chart !== "undefined"')
+    page.evaluate(f"() => django_modal.show_modal('/advanced-report-builder/bar-chart/modal/pk-{pk}/')")
+    expect(page.locator('#arb-report-preview-body canvas')).to_have_count(1, timeout=10000)
+    page.wait_for_timeout(500)
+    assert errors == []
+    # Drawn: the chart has its size, and the plugins are on it.
+    assert page.evaluate(
+        "() => Chart.getChart(document.querySelector('#arb-report-preview-body canvas')) !== undefined"
+    )

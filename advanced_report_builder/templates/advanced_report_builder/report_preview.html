@@ -69,6 +69,49 @@
     }
 </style>
 <script>
+    // The preview, put in its place (ReportPreviewMixin.ajax_preview). Its libraries (Chart.js and its plugins, say)
+    // come as <script src> tags ahead of the code that draws it. Put in as they come, each would load on its own
+    // time, after the code that needs it had already run ("Chart is not defined"), and a plugin before Chart.js
+    // itself. So any not on the page yet are loaded first, one after the other, and any already on it are not loaded
+    // again; then the preview goes in, and its own scripts run in order.
+    ajax_helpers.command_functions.arb_preview = function (command) {
+        var target = document.querySelector(command.selector);
+        if (!target) return;
+        var holder = document.createElement('div');
+        holder.innerHTML = command.html;
+        var loaded = {};
+        document.querySelectorAll('script[src]').forEach(function (script) {
+            loaded[script.src.split('?')[0]] = true;
+        });
+        var needed = [];
+        holder.querySelectorAll('script[src]').forEach(function (script) {
+            var src = script.src.split('?')[0];
+            if (!loaded[src]) needed.push(script.getAttribute('src'));
+            loaded[src] = true;
+            script.remove();
+        });
+        function next() {
+            if (needed.length) {
+                var script = document.createElement('script');
+                script.src = needed.shift();
+                script.onload = script.onerror = next;
+                document.head.appendChild(script);
+                return;
+            }
+            target.innerHTML = '';
+            while (holder.firstChild) target.appendChild(holder.firstChild);
+            target.querySelectorAll('script').forEach(function (old) {
+                var script = document.createElement('script');
+                for (var i = 0; i < old.attributes.length; i++) {
+                    script.setAttribute(old.attributes[i].name, old.attributes[i].value);
+                }
+                script.text = old.textContent;
+                old.parentNode.replaceChild(script, old);
+            });
+        }
+        next();
+    };
+
     // Once the rest of the modal has set itself up (select2, toggles, triggers): this comes first in the form, and
     // moving the form before its own scripts have run stops them finding their fields.
     setTimeout(function () {
