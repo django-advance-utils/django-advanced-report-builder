@@ -219,8 +219,7 @@ class TableModal(ReportPreviewMixin, DashboardReportFlowMixin, MultiQueryModalMi
             ),
         ]
 
-        if self.object.id:
-            self.add_extra_queries(form=form, fields=fields)
+        self.add_extra_queries(form=form, fields=fields)
 
         return fields
 

@@ -344,8 +344,7 @@ class BarChartModal(ReportPreviewMixin, DashboardReportFlowMixin, MultiQueryModa
                 template='django_modals/fields/label_checkbox.html',
             ),
         ]
-        if self.object.id:
-            self.add_extra_queries(form=form, fields=fields)
+        self.add_extra_queries(form=form, fields=fields)
         return fields
 
     def select2_date_field(self, **kwargs):

@@ -2,6 +2,7 @@ from crispy_forms.layout import HTML, Div
 from django.conf import settings
 from django.forms import CharField
 from django.urls import reverse
+from django.utils.crypto import constant_time_compare, salted_hmac
 from django_datatables.columns import MenuColumn
 from django_datatables.widgets import DataTableReorderWidget
 from django_menus.menu import HtmlMenu, MenuItem
@@ -60,12 +61,80 @@ class MultiQueryModalMixin:
         return self.command_response('show_modal', modal=url)
 
     def button_add_query(self, **_kwargs):
+        if not self.object.id:
+            return self.save_then_add_query()
         slug = self.get_query_slug(f'report_id-{self.object.id}', **_kwargs)
         url = reverse(
             'advanced_report_builder:query_modal',
             kwargs={'slug': slug},
         )
         return self.command_response('show_modal', modal=url)
+
+    # ---- A new report: versions added before it's saved, and one Save ----
+    # A version (or a single value's option) belongs to a saved report. So on a new report, Add Query Version saves it
+    # first, just as Save would (its form checked, its errors shown if it has any), as a draft: the editor reopens on
+    # it (draft-<check> in its slug) and opens the version's editor on top (then-add_query). Save there keeps it; Cancel
+    # or the x throws the draft away (button_discard_draft), as if it had never been started. Save on a new report
+    # that has had nothing added finishes in one go.
+
+    then_buttons = ('add_query',)
+
+    def save_then(self, button):
+        form = self.get_form()
+        if not form.is_valid():
+            return self.form_invalid(form)
+        self._then = button
+        return self.form_valid(form)
+
+    def save_then_add_query(self):
+        return self.save_then('add_query')
+
+    @staticmethod
+    def draft_check(report_id):
+        """In a draft's slug: only the request that made the draft can throw it away, not a slug made up for any
+        report."""
+        return salted_hmac('advanced_report_builder.draft', str(report_id)).hexdigest()[:20]
+
+    def is_draft(self):
+        report_id = getattr(getattr(self, 'object', None), 'id', None)
+        draft = self.slug.get('draft')
+        return bool(report_id and draft) and constant_time_compare(draft, self.draft_check(report_id))
+
+    def modal_redirect(self, modal_name, slug='-'):
+        then = getattr(self, '_then', None)
+        if then and self.object.id and 'draft-' not in slug:
+            extra = f'draft-{self.draft_check(self.object.id)}-then-{then}'
+            slug = f'{slug}-{extra}' if slug != '-' else extra
+        return super().modal_redirect(modal_name, slug=slug)
+
+    def get_page_commands(self):
+        commands = super().get_page_commands()
+        # Only as it first opens: not when it's redrawn by a post of its own.
+        if self.request.method == 'GET' and self.is_draft() and self.slug.get('then') in self.then_buttons:
+            commands.append({'function': 'post_modal', 'button': {'button': self.slug['then']}})
+        return commands
+
+    def draft_script(self):
+        """Cancel and the x on a draft's editor throw it away, before the editor closes (its only ways to close). Its
+        script finds the editor by the marker beside it: jQuery runs a modal's scripts from the page's head."""
+        return HTML(
+            '<span class="arb-draft-marker d-none"></span><script>(function () {'
+            "var modal = $('.arb-draft-marker').last().closest('.modal');"
+            # Cancel closes by its onclick, the x by data-dismiss: both taken off, so that it closes once discarded.
+            "modal.find('.modal-cancel, [data-dismiss=\"modal\"]').removeAttr('onclick').removeAttr('data-dismiss')"
+            ".on('click', function (e) {"
+            'e.preventDefault();'
+            "django_modal.process_commands_lock([{function: 'post_modal', button: {button: 'discard_draft'}}]);"
+            '});'
+            '})();</script>'
+        )
+
+    def button_discard_draft(self, **_kwargs):
+        if self.is_draft():
+            self.object.delete()
+            if self.slug.get('dashboard'):
+                return self.command_response('reload')
+        return self.command_response('close')
 
     def button_edit_query(self, **_kwargs):
         query_id = _kwargs['query_id'][1:]
@@ -118,6 +187,11 @@ class MultiQueryModalMixin:
         )
 
         fields.append(Div(HTML(menu.render()), css_class='form-buttons'))
+        if self.is_draft():
+            fields.append(self.draft_script())
+        if not self.object.id:
+            # Not saved yet: no versions to list. Adding one saves it first (save_then_add_query).
+            return
         description_edit_menu_items = self.query_menu()
 
         form.fields['queries'] = CharField(
@@ -149,13 +223,14 @@ class MultiQueryModalMixin:
         return ['name']
 
     def post_save(self, created, form):
-        if created:
+        url_name = getattr(settings, 'REPORT_BUILDER_DETAIL_URL_NAME', '')
+        if created and getattr(self, '_then', None):
+            # Saved so that a version can be added: reopened on it, as a draft (save_then).
             self.modal_redirect(
                 self.request.resolver_match.view_name,
                 slug=f'pk-{self.object.id}-new-True',
             )
-        else:
-            url_name = getattr(settings, 'REPORT_BUILDER_DETAIL_URL_NAME', '')
-            if url_name and self.slug.get('new'):
-                url = reverse(url_name, kwargs={'slug': self.object.slug})
-                self.command_response('redirect', url=url)
+        elif url_name and (created or self.slug.get('new')):
+            # Finished (one Save on a new report, or Save on a draft): on to the report's page.
+            url = reverse(url_name, kwargs={'slug': self.object.slug})
+            self.command_response('redirect', url=url)

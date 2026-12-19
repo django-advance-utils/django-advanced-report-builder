@@ -135,9 +135,19 @@ its icon the same way: put only the icon's markup there, never text someone type
 
 ## Live preview while editing
 
-A saved report's editor shows a **Preview** beside its form: the report drawn by its own view from what is in the form,
+A report's editor shows a **Preview** beside its form: the report drawn by its own view from what is in the form,
 without saving it, redrawn a moment after each change. It is drawn in the theme the report will be seen in (its
-dashboard's, when the editor was opened from one, or `REPORT_BUILDER_THEME`'s). A new report gets its preview once
-it has been saved, as its query versions don't exist until then. A table's rows come with the preview rather than
-being fetched, as a fetch would reach the saved report.
+dashboard's, when the editor was opened from one, or `REPORT_BUILDER_THEME`'s). A new report has one too: it is saved
+for the preview inside a database transaction that is always rolled back, so nothing is kept, and
+`model_report_save` is not sent for it. A table's rows come with the preview rather than being fetched, as a fetch
+would reach the saved report.
+
+## A new report: one Save
+
+**Save** on a new report saves it and goes on to its page (`REPORT_BUILDER_DETAIL_URL_NAME`), or reloads the dashboard
+it was added from. **Add Query Version** (and a single value's **Add Option**) can be used before it has been saved:
+as a version belongs to a saved report, the report is saved first, its form checked as Save would check it, as a
+*draft*. The editor reopens on it with the version's editor on top. Save keeps it; **Cancel** or the × throws the draft
+away, its versions with it, as if it had never been started. Only the request that made a draft can throw it away
+(its slug carries a check made from the report's id).
 

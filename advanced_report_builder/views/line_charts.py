@@ -226,8 +226,7 @@ class LineChartModal(ReportPreviewMixin, DashboardReportFlowMixin, MultiQueryMod
             'has_targets',
             'targets',
         ]
-        if self.object.id:
-            self.add_extra_queries(form=form, fields=fields)
+        self.add_extra_queries(form=form, fields=fields)
         return fields
 
     def select2_date_field(self, **kwargs):

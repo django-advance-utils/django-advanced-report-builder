@@ -144,7 +144,7 @@ class CustomModal(MultiQueryModalMixin, ModelFormModal):
 
     def form_setup(self, form, *_args, **_kwargs):
         fields = [*self.form_fields]
-        if self.object.id and 'report_type' in self.slug:
+        if 'report_type' in self.slug:
             self.add_extra_queries(form=form, fields=fields)
         return fields
 

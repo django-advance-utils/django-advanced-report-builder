@@ -107,8 +107,7 @@ class FunnelChartModal(ReportPreviewMixin, DashboardReportFlowMixin, MultiQueryM
             ),
             FieldEx('query_data', template='advanced_report_builder/query_builder.html'),
         ]
-        if self.object.id:
-            self.add_extra_queries(form=form, fields=fields)
+        self.add_extra_queries(form=form, fields=fields)
         return fields
 
 
