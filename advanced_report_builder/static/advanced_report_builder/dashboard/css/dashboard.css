@@ -245,7 +245,9 @@ body:has(.arb-theme-modern) {
 /*
  * ---- A single value's fill, in any theme ----
  * Pale: a wash of the tile's colour behind the number, the number in the colour, a border and target bar track in
- * deeper washes of it. Solid: the colour itself behind the number (the tile's own inline style), the text in white.
+ * deeper washes of it. Solid: the colour itself behind the number (the tile's own inline style), the text in white,
+ * or dark on a light colour. A pale tile's number, icon and bar are in --arb-tile-ink: the colour, or a darker shade
+ * of it when it's too light to read on the wash. A text colour chosen for the tile is both (utils.tile_text_colours).
  */
 
 .dashboard-tile.detail.arb-tile-pale[style] {
@@ -254,7 +256,7 @@ body:has(.arb-theme-modern) {
 }
 
 .dashboard-tile.detail.arb-tile-pale[style] h1 {
-    color: var(--arb-tile-colour);
+    color: var(--arb-tile-ink, var(--arb-tile-colour));
 }
 
 .dashboard-tile.detail.arb-tile-pale .single_value_link,
@@ -271,22 +273,22 @@ body:has(.arb-theme-modern) {
 }
 
 .arb-theme-modern .dashboard-tile.detail.arb-tile-solid[style] .arb-tile-body > div > .d-flex > div:first-child {
-    color: rgba(255, 255, 255, 0.85);
+    color: color-mix(in srgb, var(--arb-tile-text, #fff) 85%, transparent);
 }
 
 .arb-theme-modern .dashboard-tile.detail.arb-tile-solid .single_value_separator {
-    color: rgba(255, 255, 255, 0.5);
+    color: color-mix(in srgb, var(--arb-tile-text, #fff) 50%, transparent);
 }
 
 .arb-theme-modern .dashboard-tile.detail.arb-tile-solid .progress {
-    background-color: rgba(255, 255, 255, 0.3);
+    background-color: color-mix(in srgb, var(--arb-tile-text, #fff) 30%, transparent);
 }
 
 /* A single value's icon in a pale tile: in the tile's colour, on a deeper wash of it (the rest is in the tile's
    own template, single_values/report.html, so that it looks the same everywhere). */
 .dashboard-tile.arb-tile-pale .arb-tile-icon {
     background-color: color-mix(in srgb, var(--arb-tile-colour) 16%, #fff);
-    color: var(--arb-tile-colour);
+    color: var(--arb-tile-ink, var(--arb-tile-colour));
 }
 
 /* ---- The single value styles' extras on a dashboard (the rest is in single_values/report.html) ---- */
@@ -297,7 +299,7 @@ body:has(.arb-theme-modern) {
 }
 
 .dashboard-tile.arb-tile-pale .arb-tile-bar-fill {
-    background-color: var(--arb-tile-colour);
+    background-color: var(--arb-tile-ink, var(--arb-tile-colour));
 }
 
 .dashboard-tile.arb-tile-pale .arb-tile-segments {
@@ -305,11 +307,11 @@ body:has(.arb-theme-modern) {
 }
 
 .dashboard-tile.arb-tile-pale .arb-tile-segments > div {
-    background-color: color-mix(in srgb, var(--arb-tile-colour) var(--arb-seg, 100%), #fff);
+    background-color: color-mix(in srgb, var(--arb-tile-ink, var(--arb-tile-colour)) var(--arb-seg, 100%), #fff);
 }
 
 .dashboard-tile.arb-tile-pale.arb-style-icon_badge .arb-tile-content:has(> .arb-tile-icon) .arb-tile-body h1 {
-    background-color: var(--arb-tile-colour);
+    background-color: var(--arb-tile-ink, var(--arb-tile-colour));
     border-color: #fff;
     color: #fff !important;
 }
@@ -329,7 +331,7 @@ body:has(.arb-theme-modern) {
 }
 
 .arb-theme-modern .dashboard-tile.detail.arb-tile-pale[style] .arb-tile-value {
-    color: var(--arb-tile-colour);
+    color: var(--arb-tile-ink, var(--arb-tile-colour));
 }
 
 /* Modern orders the body itself (the count, the title beside it, the extras underneath): it stays a row. */
