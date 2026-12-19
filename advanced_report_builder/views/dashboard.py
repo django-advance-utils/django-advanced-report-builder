@@ -390,6 +390,19 @@ def add_font_size_trigger(form):
     )
 
 
+def reload_page(modal):
+    """The response that reloads the page a modal was opened on, from a question asked on top of another modal, where
+    'reload' would only close the question: back to the page (its address and query, as django_modals sends them),
+    if it's on this site."""
+    page_url = modal.request.GET.get('modal_page_url', '')
+    query = modal.request.GET.get('modal_querystring', '')
+    if page_url and query.startswith('?'):
+        page_url += query
+    if page_url and url_has_allowed_host_and_scheme(page_url, allowed_hosts={modal.request.get_host()}):
+        return modal.command_response('redirect', url=page_url)
+    return modal.command_response('reload')
+
+
 class DashboardModal(ModelFormModal):
     model = Dashboard
 
@@ -446,11 +459,7 @@ class DashboardModal(ModelFormModal):
 
     def button_confirm_reset_layout(self, **_kwargs):
         self.object.dashboardreport_set.update(grid_x=None, grid_y=None, grid_w=None, grid_h=None)
-        # The dashboard's page, reloaded: 'reload' from this question, on top of the settings, would only close it.
-        page_url = self.request.GET.get('modal_page_url', '')
-        if url_has_allowed_host_and_scheme(page_url, allowed_hosts={self.request.get_host()}):
-            return self.command_response('redirect', url=page_url)
-        return self.command_response('reload')
+        return reload_page(self)
 
     def post_save(self, created, form):
         if created:

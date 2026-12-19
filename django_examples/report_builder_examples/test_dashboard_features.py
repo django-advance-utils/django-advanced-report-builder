@@ -1431,10 +1431,10 @@ class ResetLayoutTests(DashboardTestData):
         self.assertIn('confirm_reset_layout', json.dumps(question.json()))
         self.assertTrue(DashboardReport.objects.filter(pk=moved[0].pk, grid_w=6).exists())  # not yet
         # Asked from on top of the settings: back to the dashboard's page (where it was asked from), reloaded.
-        url = self.url(grid) + '?modal_page_url=/dashboards/edit/board/'
+        url = self.url(grid) + '?modal_page_url=/dashboards/edit/board/&modal_querystring=%3Fquery1%3D2'
         response = self.client.post(url, {'button': 'confirm_reset_layout'}, **AJAX)
         self.assertIn('"redirect"', json.dumps(response.json()))
-        self.assertIn('/dashboards/edit/board/', json.dumps(response.json()))
+        self.assertIn('/dashboards/edit/board/?query1=2', json.dumps(response.json()))
         response = self.client.post(
             self.url(grid) + '?modal_page_url=https://elsewhere.example/', {'button': 'confirm_reset_layout'}, **AJAX
         )
