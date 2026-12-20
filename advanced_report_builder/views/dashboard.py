@@ -851,6 +851,8 @@ class DashboardAddReportModal(FormModal):
         dashboard_report = DashboardReport(dashboard=dashboard)
         dashboard_report.report_id = form.cleaned_data['report']
         dashboard_report.save()
+        # Put to use: kept, not deleted as an abandoned draft (delete_abandoned_drafts).
+        Report.objects.filter(pk=dashboard_report.report_id, draft=True).update(draft=False)
         return self.command_response('reload')
 
 

@@ -6,7 +6,7 @@ from django.utils import timezone
 from django.utils.crypto import constant_time_compare, salted_hmac
 from django_modals.helper import modal_button_method
 
-from advanced_report_builder.models import DashboardReport, Report
+from advanced_report_builder.models import DashboardReport, MultiValueReport, Report
 from advanced_report_builder.permissions import EditReportsPermissionMixin, modal_permitted
 
 # How long a draft is kept: its editor is open for minutes, not days.
@@ -15,13 +15,15 @@ DRAFT_LIFETIME = timezone.timedelta(days=1)
 
 def delete_abandoned_drafts():
     """Delete the drafts left a day: their editor closed without Save or Cancel (the browser or tab closed, say), so
-    nothing else would. A draft put on a dashboard but the one it was made from has been put to use, and is kept.
+    nothing else would. One put on a dashboard with Add Report is no longer a draft; one on two dashboards is kept.
     Run as a new draft is made, and by "python manage.py delete_abandoned_drafts". Returns how many it deleted."""
     abandoned = Report.objects.filter(draft=True, created__lt=timezone.now() - DRAFT_LIFETIME)
     deleted = 0
     for report in abandoned:
         if report.dashboardreport_set.values('dashboard_id').distinct().count() > 1:
             continue
+        # A multi value's default cell style is one of its own, and protected: let go of it first.
+        MultiValueReport.objects.filter(pk=report.pk).update(default_multi_cell_style=None)
         report.delete()
         deleted += 1
     return deleted

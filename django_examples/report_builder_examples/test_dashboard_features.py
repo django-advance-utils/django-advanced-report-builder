@@ -1196,6 +1196,25 @@ class NewReportFlowTests(DashboardTestData):
         call_command('delete_abandoned_drafts', stdout=out)
         self.assertIn('Deleted 1 ', out.getvalue())
 
+    def test_a_draft_put_on_a_dashboard_is_kept_and_a_multi_values_style_lets_it_go(self):
+        from advanced_report_builder.models import MultiCellStyle, MultiValueReport
+        from advanced_report_builder.views.draft import delete_abandoned_drafts
+
+        old = timezone.now() - timezone.timedelta(days=2)
+        # Left as a draft in the reports area, then put on a dashboard with Add Report: put to use.
+        used = self.single_value('used')
+        Report.objects.filter(pk=used.pk).update(draft=True, created=old)
+        dashboard = self.dashboard()
+        url = reverse('advanced_report_builder:add_dashboard_report', kwargs={'slug': str(dashboard.pk)})
+        self.client.post(url, {'report': str(used.pk)}, **AJAX)
+        # A multi value draft with a default cell style (protected): deleted all the same.
+        multi = MultiValueReport.objects.create(name='multi', rows=1, columns=1)
+        style = MultiCellStyle.objects.create(multi_value_report=multi, name='style')
+        MultiValueReport.objects.filter(pk=multi.pk).update(default_multi_cell_style=style)
+        Report.objects.filter(pk=multi.pk).update(draft=True, created=old)
+        self.assertEqual(delete_abandoned_drafts(), 1)
+        self.assertEqual(list(Report.objects.values_list('name', flat=True)), ['used'])
+
     def test_a_copy_of_a_draft_is_not_one(self):
         report = self.single_value('a draft')
         Report.objects.filter(pk=report.pk).update(draft=True)
