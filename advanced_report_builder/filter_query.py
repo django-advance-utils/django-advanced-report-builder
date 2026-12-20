@@ -210,7 +210,8 @@ class FilterQueryMixin:
         """``model`` is the model the filters apply to: every rule's field is checked against what its query
         builder offers (field_access.check_filter_path), so a rule cannot be checked, and is refused,
         without it."""
-        if not search_filter_data and not extra_filter_data:
+        # extra_filter too: a report's option picked (get_report_option_query) narrows a version with no rules.
+        if not search_filter_data and not extra_filter_data and not extra_filter:
             return []
 
         query_list = []

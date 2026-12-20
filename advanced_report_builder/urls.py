@@ -55,11 +55,11 @@ from advanced_report_builder.views.multi_value import (
 from advanced_report_builder.views.pie_charts import PieChartFieldModal, PieChartModal
 from advanced_report_builder.views.query_modal.modal import QueryModal, QueryOrderModal
 from advanced_report_builder.views.report import SelectOptionModal
+from advanced_report_builder.views.report_options import ReportOptionModal
 from advanced_report_builder.views.reports import DuplicateReportModal
 from advanced_report_builder.views.single_values import (
     QueryNumeratorModal,
     SingleValueModal,
-    SingleValueOptionModal,
     SingleValueShowBreakdownModal,
     SingleValueTableFieldModal,
 )
@@ -91,11 +91,9 @@ urlpatterns = [
         SingleValueModal.as_view(),
         name='single_value_modal',
     ),
-    path(
-        'single-value/option/modal/<str:slug>/',
-        SingleValueOptionModal.as_view(),
-        name='single_value_option_modal',
-    ),
+    path('report/option/modal/<str:slug>/', ReportOptionModal.as_view(), name='report_option_modal'),
+    # Its name before every kind of report had options.
+    path('single-value/option/modal/<str:slug>/', ReportOptionModal.as_view(), name='single_value_option_modal'),
     path(
         'single-value/modal/field/<str:slug>/',
         SingleValueTableFieldModal.as_view(),

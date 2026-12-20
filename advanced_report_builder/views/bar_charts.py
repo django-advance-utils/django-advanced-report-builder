@@ -64,6 +64,7 @@ from advanced_report_builder.views.modals_base import (
     ReportPreviewMixin,
 )
 from advanced_report_builder.views.query_modal.mixin import MultiQueryModalMixin
+from advanced_report_builder.views.report_options import ReportOptionsMixin
 
 NO_CATEGORY_LABEL = '(None)'
 
@@ -285,7 +286,9 @@ class BarChartView(ChartBaseView):
         return column_name
 
 
-class BarChartModal(ReportPreviewMixin, DashboardReportFlowMixin, MultiQueryModalMixin, QueryBuilderModalBase):
+class BarChartModal(
+    ReportPreviewMixin, DashboardReportFlowMixin, ReportOptionsMixin, MultiQueryModalMixin, QueryBuilderModalBase
+):
     template_name = 'advanced_report_builder/charts/modal.html'
     process = PROCESS_EDIT_DELETE
     permission_delete = PERMISSION_OFF

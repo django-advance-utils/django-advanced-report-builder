@@ -57,9 +57,12 @@ from advanced_report_builder.views.modals_base import (
     ReportPreviewMixin,
 )
 from advanced_report_builder.views.query_modal.mixin import MultiQueryModalMixin
+from advanced_report_builder.views.report_options import ReportOptionsMixin
 
 
-class TableModal(ReportPreviewMixin, DashboardReportFlowMixin, MultiQueryModalMixin, QueryBuilderModalBase):
+class TableModal(
+    ReportPreviewMixin, DashboardReportFlowMixin, ReportOptionsMixin, MultiQueryModalMixin, QueryBuilderModalBase
+):
     template_name = 'advanced_report_builder/datatables/modal.html'
     size = 'xl'
     model = TableReport

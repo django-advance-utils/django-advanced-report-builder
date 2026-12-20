@@ -129,6 +129,17 @@ A report type backed by a custom Django view. Use this when none of the built-in
 - **Output type** -- the type of output your view produces
 - **Settings** -- a JSON field for arbitrary configuration
 
+## Report options
+
+A table, a single value and the charts (bar, line, pie and funnel) can have **options**: a related record to narrow the
+report to, picked from its page's toolbar or a dashboard card's settings (a company, a salesperson). In the report's
+editor, under its query versions, **Add Option** names one and picks its field, such as *Company*. The picked record
+then filters every version of the report, and its name is added to the report's title.
+
+The records offered come from that model's report builder class: `options_filter`, `option_label` and
+`option_ajax_search` ([model configuration](model-configuration.md)). A kanban, calendar, multi value or custom report
+has none, as its data isn't from a single report type.
+
 ## A report type's label and icon
 
 Each report type's class declares a `report_type_label` and a `report_type_icon`, the icon as markup
@@ -151,7 +162,7 @@ would reach the saved report.
 **Save** on a new report saves it and goes on to its page (`REPORT_BUILDER_DETAIL_URL_NAME`), or reloads the dashboard
 it was added from. What belongs to a saved report can be added before it has been saved:
 
-- **Add Query Version**, and a single value's **Add Option**;
+- **Add Query Version** and **Add Option**;
 - a kanban's **Add Lane** and **Add Description**;
 - a calendar's **Add Data Set** and **Add Description**;
 - a multi value's **Add Cell Style**, **Add Held Query** and **Edit Cells**.
