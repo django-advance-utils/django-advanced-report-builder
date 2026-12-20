@@ -1530,8 +1530,15 @@ class CalendarDuplicateTests(DashboardTestData):
     """A calendar is duplicated with its descriptions and data sets, each data set on the copy's own description: from
     the Reports list's Duplicate, and offered on a dashboard."""
 
+    FILTER = {'condition': 'AND', 'rules': [{'id': 'name', 'operator': 'equal', 'value': 'x'}], 'valid': True}
+
     def calendar(self):
-        from advanced_report_builder.models import CalendarReport, CalendarReportDataSet, CalendarReportDescription
+        from advanced_report_builder.models import (
+            CalendarReport,
+            CalendarReportDataSet,
+            CalendarReportDescription,
+            ReportTag,
+        )
 
         report = CalendarReport.objects.create(
             name='diary', report_type=self.contract_type, height=600, view_type=CALENDAR_VIEW_TYPE_MONTH
@@ -1546,10 +1553,12 @@ class CalendarDuplicateTests(DashboardTestData):
             name='starts',
             start_date_field='start_date',
             calendar_report_description=description,
+            query_data=self.FILTER,
         )
         CalendarReportDataSet.objects.create(
             calendar_report=report, order=2, report_type=self.contract_type, name='plain', start_date_field='start_date'
         )
+        report.report_tags.add(ReportTag.objects.create(name='team', slug='team'))
         return report
 
     def test_the_reports_lists_duplicate_copies_it(self):
@@ -1566,11 +1575,22 @@ class CalendarDuplicateTests(DashboardTestData):
         self.assertEqual([data_set.name for data_set in data_sets], ['starts', 'plain'])
         self.assertEqual(data_sets[0].calendar_report_description, description)
         self.assertIsNone(data_sets[1].calendar_report_description)
+        self.assertEqual(data_sets[0].query_data, self.FILTER)  # its filter comes with it
+        self.assertEqual([tag.name for tag in copy.report_tags.all()], ['team'])
         self.assertEqual(report.calendarreportdataset_set.count(), 2)  # the original's kept
 
     def test_it_is_offered_on_a_dashboard(self):
         dashboard_report = self.on(self.dashboard(), self.calendar())
         url = reverse('advanced_report_builder:dashboard_report_modal', kwargs={'slug': f'pk-{dashboard_report.pk}'})
         self.assertIn('duplicate_report', self.client.get(url, **AJAX).content.decode())
-        self.client.post(url, {'button': 'confirm_duplicate_report'}, **AJAX)
-        self.assertEqual(DashboardReport.objects.count(), 2)
+        response = self.client.post(url, {'button': 'confirm_duplicate_report'}, **AJAX)
+        self.assertEqual(response.status_code, 200)
+        copy = DashboardReport.objects.exclude(pk=dashboard_report.pk).get()
+        self.assertEqual(copy.dashboard, dashboard_report.dashboard)
+        self.assertNotEqual(copy.report_id, dashboard_report.report_id)  # the tile's on a new report, not the original
+        new_report = copy.report.calendarreport
+        self.assertEqual(new_report.calendarreportdataset_set.count(), 2)
+        self.assertEqual(
+            new_report.calendarreportdataset_set.get(name='starts').calendar_report_description,
+            new_report.calendarreportdescription_set.get(),
+        )
