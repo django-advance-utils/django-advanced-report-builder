@@ -112,9 +112,9 @@ shows the shared ones with `table.filter = {'shared': True}`.
 
 A report's dashboard **Edit** also offers **Duplicate**, for example to try another version of a report next to it.
 After asking, it does this:
-- copies the report (as the Reports list's Duplicate does, named "Copy …");
-- puts the copy right after the original, with the same settings on this dashboard: size, version shown, font, link
-  and so on;
+- copies the report (as the Reports list's Duplicate does, named "Copy …"), with its own copy of each of its options;
+- puts the copy right after the original, with the same settings on this dashboard: size, version shown, font, link,
+  the options picked on its options bar, and so on;
 - reloads the page.
 
 The copy isn't shared: it's this dashboard's own, as a report made from the dashboard is. On a Grid it gets a box as

@@ -58,6 +58,7 @@ from advanced_report_builder.utils import (
     get_template_type_class,
     get_view_type_class,
     split_slug,
+    try_int,
 )
 
 
@@ -583,7 +584,8 @@ class DashboardReportModal(ModelFormModal):
             raise PermissionDenied
         original = self.object
         with transaction.atomic():
-            report = DuplicateReport().duplicate(report=original.report)
+            duplicate_report = DuplicateReport()
+            report = duplicate_report.duplicate(report=original.report)
             Report.objects.filter(pk=report.pk).update(shared=False)
             copy = DashboardReport.objects.get(pk=original.pk)
             copy.pk = copy.id = None
@@ -592,9 +594,7 @@ class DashboardReportModal(ModelFormModal):
                 copy.name_override = f'Copy {original.name_override}'[
                     : DashboardReport._meta.get_field('name_override').max_length
                 ]
-            # Options picked here are the original's report options, which a copy hasn't got (ReportOption isn't
-            # copied): left behind, keeping the rest (font size...).
-            copy.options = {key: value for key, value in (copy.options or {}).items() if not key.startswith('option')}
+            copy.options = self.copy_options(copy.options, duplicate_report.report_option_ids)
             copy.grid_x = copy.grid_y = copy.grid_w = copy.grid_h = None
             if original.report_query_id:
                 # The copy's own version of the one shown here.
@@ -608,6 +608,20 @@ class DashboardReportModal(ModelFormModal):
             copy.order = original.order + 1
             copy.save()
         return reload_page(self)
+
+    @staticmethod
+    def copy_options(options, report_option_ids):
+        """A dashboard report's options for its copy: an option picked here (option<id>) is the original report's, so
+        it's moved onto the copy's own; one the copy hasn't got is left behind. The rest (font size...) are kept."""
+        copied = {}
+        for key, value in (options or {}).items():
+            if key.startswith('option'):
+                new_id = report_option_ids.get(try_int(key[len('option') :]))
+                if new_id is None:
+                    continue
+                key = f'option{new_id}'
+            copied[key] = value
+        return copied
 
     def button_edit_report(self, **_kwargs):
         """Swap this for the report's own editor, which brings the dashboard along (DashboardReportFlowMixin): it

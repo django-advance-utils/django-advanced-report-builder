@@ -17,6 +17,11 @@ from advanced_report_builder.models import (
 
 
 class DuplicateReport:
+    def __init__(self):
+        # The copied report's options, by the original's option id: {old id: new id}, for whatever refers to them
+        # (a dashboard report's picked options).
+        self.report_option_ids = {}
+
     # The kinds of report it can copy (Report.instance_type), and how.
     duplicate_methods = {
         'tablereport': '_duplicate_table_report',
@@ -49,6 +54,7 @@ class DuplicateReport:
         if copy_queries:
             self._duplicate_queries(report=report, new_report=new_report)
         self._duplicate_report_tags(report=report, new_report=new_report)
+        self._duplicate_report_options(report=report, new_report=new_report)
         return new_report
 
     @staticmethod
@@ -60,6 +66,17 @@ class DuplicateReport:
             new_report_query.pk = None
             new_report_query.report = new_report
             new_report_query.save()
+
+    def _duplicate_report_options(self, report, new_report):
+        # Its options bar's options (a field to filter by), in the same order.
+        for report_option in report.reportoption_set.all():
+            old_id = report_option.id
+            new_report_option = deepcopy(report_option)
+            new_report_option.id = None
+            new_report_option.pk = None
+            new_report_option.report = new_report
+            new_report_option.save()
+            self.report_option_ids[old_id] = new_report_option.id
 
     @staticmethod
     def _duplicate_report_tags(report, new_report):
