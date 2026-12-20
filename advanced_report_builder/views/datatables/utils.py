@@ -543,7 +543,9 @@ class TableUtilsMixin(ReportUtilsMixin):
         option_query = self.get_report_option_query()
         if report_query or option_query:
             query = self.process_query_filters(
-                query=query, search_filter_data=report_query.query, extra_filter=option_query
+                query=query,
+                search_filter_data=report_query.query if report_query else None,
+                extra_filter=option_query,
             )
         return restrict_queryset(query, getattr(self, 'request', None))
 

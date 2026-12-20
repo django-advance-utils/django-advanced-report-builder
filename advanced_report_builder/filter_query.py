@@ -210,7 +210,8 @@ class FilterQueryMixin:
         """``model`` is the model the filters apply to: every rule's field is checked against what its query
         builder offers (field_access.check_filter_path), so a rule cannot be checked, and is refused,
         without it."""
-        if not search_filter_data and not extra_filter_data:
+        # extra_filter too: a report's option picked (get_report_option_query) narrows a version with no rules.
+        if not search_filter_data and not extra_filter_data and not extra_filter:
             return []
 
         query_list = []
@@ -231,12 +232,11 @@ class FilterQueryMixin:
         elif len(query_list) > 0 and len(extra_query_list) > 0:
             query_list[0] = extra_query_list[0] & query_list[0]
 
+        result = reduce(reduce_by, query_list) if query_list else None
         if extra_filter:
-            query_list.append(extra_filter)
-
-        if query_list:
-            return reduce(reduce_by, query_list)
-        return []
+            # Always narrows: ANDed with the version's rules, whatever their condition (an OR version's too).
+            result = extra_filter if result is None else result & extra_filter
+        return [] if result is None else result
 
     @staticmethod
     def _get_operator(display_operator):

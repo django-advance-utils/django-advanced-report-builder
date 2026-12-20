@@ -9,6 +9,7 @@ import json
 import re
 from types import SimpleNamespace
 
+from django.contrib.contenttypes.models import ContentType
 from django.core.exceptions import ImproperlyConfigured, ValidationError
 from django.core.management import call_command
 from django.test import TestCase, override_settings
@@ -32,10 +33,15 @@ from advanced_report_builder.models import (
     BarChartReport,
     Dashboard,
     DashboardReport,
+    FunnelChartReport,
+    LineChartReport,
+    PieChartReport,
     Report,
+    ReportOption,
     ReportQuery,
     ReportType,
     SingleValueReport,
+    TableReport,
 )
 from advanced_report_builder.utils import (
     contrast_ratio,
@@ -52,6 +58,7 @@ from advanced_report_builder.views.modals_base import DashboardReportFlowMixin
 from advanced_report_builder.views.query_modal.mixin import MultiQueryModalMixin
 from advanced_report_builder.views.single_values import SingleValueModal
 from report_builder_examples.import_data import import_report_types
+from report_builder_examples.management.commands.create_sample_dashboard import temperature_is
 from report_builder_examples.models import Company, Contract, Payment, UserProfile
 
 AJAX = {'HTTP_X_REQUESTED_WITH': 'XMLHttpRequest'}
@@ -1585,6 +1592,115 @@ class DuplicateReportOptionsTests(DashboardTestData):
         self.assertEqual(copy.options, {f'option{new_first.pk}': 7, f'option{new_second.pk}': 0, 'font_size': 20})
         dashboard_report.refresh_from_db()
         self.assertEqual(dashboard_report.options, options)  # the original's untouched
+
+
+class ReportOptionsInEveryEditorTests(DashboardTestData):
+    """Every editor of a report on one report type sets up its options (a field to narrow it by), as a single value's
+    did: a table and the charts too. A kanban, calendar, multiple values or custom report hasn't got one type."""
+
+    editors = {
+        TableReport: 'table_modal',
+        BarChartReport: 'bar_chart_modal',
+        LineChartReport: 'line_chart_modal',
+        PieChartReport: 'pie_chart_modal',
+        FunnelChartReport: 'funnel_chart_modal',
+        SingleValueReport: 'single_value_modal',
+    }
+
+    def report(self, model):
+        fields = {'axis_value_type': ANNOTATION_CHOICE_COUNT}
+        if model in (BarChartReport, LineChartReport):
+            fields.update(axis_scale=ANNOTATION_VALUE_MONTH, date_field='start_date')
+        if model in (TableReport, SingleValueReport):
+            fields = {}
+        report = model.objects.create(name=f'A {model.__name__}', report_type=self.contract_type, **fields)
+        ReportQuery.objects.create(report=report, name='Standard', order=1)
+        ReportOption.objects.create(
+            report=report,
+            name='Which company',
+            field='company',
+            content_type=ContentType.objects.get_for_model(Company),
+            report_builder_class_name='ReportBuilder',
+        )
+        return report
+
+    def test_each_editor_lists_its_options_and_adds_one(self):
+        for model, editor in self.editors.items():
+            with self.subTest(model.__name__):
+                report = self.report(model)
+                html = self.modal_html(f'advanced_report_builder:{editor}', f'pk-{report.pk}')
+                self.assertIn('Add Option', html)
+                self.assertIn('Which company', html)
+                url = reverse(f'advanced_report_builder:{editor}', kwargs={'slug': f'pk-{report.pk}'})
+                response = self.client.post(url, {'button': 'add_option', 'report_type': self.contract_type.pk}, **AJAX)
+                self.assertEqual(response.status_code, 200)
+                option_editor = f'/report/option/modal/report_id-{report.pk}-report_type-{self.contract_type.pk}-'
+                self.assertIn(option_editor, json.dumps(response.json()))
+
+    def test_an_option_opens_in_its_editor_under_either_name(self):
+        option = self.report(BarChartReport).reportoption_set.get()
+        for name in ('report_option_modal', 'single_value_option_modal'):
+            html = self.modal_html(
+                f'advanced_report_builder:{name}', f'pk-{option.pk}-report_type-{self.contract_type.pk}'
+            )
+            self.assertIn('Which company', html)
+
+    def test_add_option_on_a_new_chart_saves_it_as_a_draft_first(self):
+        url = reverse('advanced_report_builder:pie_chart_modal', kwargs={'slug': '-'})
+        data = {
+            'name': 'Pie',
+            'report_type': self.contract_type.pk,
+            'axis_value_type': ANNOTATION_CHOICE_COUNT,
+            'style': PieChartReport.PieChartStyle.PIE,
+            'fields': json.dumps([{'field': 'currency_amount', 'title': 'Contracts'}]),
+            'button': 'add_option',
+        }
+        response = self.client.post(url, data, **AJAX)
+        self.assertEqual(response.status_code, 200)
+        report = PieChartReport.objects.get(name='Pie')
+        self.assertIn(f'pk-{report.pk}-new-True-draft-', json.dumps(response.json()))
+        self.assertIn('then-add_option', json.dumps(response.json()))
+
+    def test_an_options_field_list_is_its_reports_types(self):
+        # Its form has no report type for the list to send (it used to fail: "could not be loaded").
+        report = self.report(TableReport)
+        url = reverse(
+            'advanced_report_builder:report_option_modal',
+            kwargs={'slug': f'report_id-{report.pk}-report_type-{self.contract_type.pk}'},
+        )
+        body = {'select2': 'field', 'search': ''}
+        response = self.client.post(url, json.dumps(body), content_type='application/json', **AJAX)
+        self.assertEqual(response.status_code, 200)
+        self.assertIn('company', [result['id'] for result in response.json()['results']])
+
+    def test_an_option_picked_narrows_a_version_with_no_rules(self):
+        # The "Standard" version, with nothing in it: the option alone filters (it used to be left out).
+        from django.db.models import Q
+
+        from advanced_report_builder.filter_query import FilterQueryMixin
+
+        acme = Company.objects.get(name='Acme')
+        query = FilterQueryMixin().process_query_filters(
+            query=Contract.objects.all(), search_filter_data=None, extra_filter=Q(company_id=acme.pk)
+        )
+        self.assertEqual(query.count(), 2)
+        unfiltered = FilterQueryMixin().process_query_filters(
+            query=Contract.objects.all(), search_filter_data=None, extra_filter=Q()
+        )
+        self.assertEqual(unfiltered.count(), 4)
+        # An OR version's rules: the option still narrows them, not one more way in.
+        either = {
+            'condition': 'OR',
+            'rules': [temperature_is(2), temperature_is(1)],
+            'valid': True,
+        }
+        query = FilterQueryMixin().process_query_filters(
+            query=Contract.objects.all(), search_filter_data=either, extra_filter=Q(company_id=acme.pk)
+        )
+        self.assertEqual(query.count(), 1)  # Acme's hot one, not its cold one
+
+    def test_a_kanban_editor_offers_no_options(self):
+        self.assertNotIn('Add Option', self.modal_html('advanced_report_builder:kanban_modal', '-'))
 
 
 class ResetLayoutTests(DashboardTestData):
