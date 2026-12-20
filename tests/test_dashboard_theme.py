@@ -212,26 +212,46 @@ def test_a_tiles_edit_button_covers_nothing_and_a_grid_box_fits_its_tile(authent
                     && r.bottom > b.top + 1 && r.top < b.bottom - 1);
             }).map(e => e.textContent.trim());
     })"""
+    # Where each tile's value and title are, from the tile's corner: editing changes none where nothing's covered.
+    places = """() => [...document.querySelectorAll('.dashboard-tile.detail')].map(tile => {
+        const t = tile.getBoundingClientRect();
+        return [...tile.querySelectorAll('.arb-tile-body h1, .arb-tile-body > p')].filter(e => e.offsetParent)
+            .map(e => {
+                const r = e.getBoundingClientRect();
+                return [Math.round(r.left - t.left), Math.round(r.top - t.top)];
+            });
+    })"""
     for slug in ('tile_styles', 'tile_styles_classic'):
+        open_page(page, f'/dashboards/{slug}/')
+        viewed = page.evaluate(places)
         open_page(page, f'/dashboards/edit/{slug}/')
         assert page.locator('.dashboard-tile-editable').count() == 4
         assert page.evaluate(covered) == [], slug
+        if slug == 'tile_styles':  # Modern's buttons sit above its text: at most it's nudged down a little
+            for tile_viewed, tile_edited in zip(viewed, page.evaluate(places), strict=True):
+                for (left, top), (edit_left, edit_top) in zip(tile_viewed, tile_edited, strict=True):
+                    assert left == edit_left and 0 <= edit_top - top <= 4, (tile_viewed, tile_edited)
     # A Classic Grid of the same tiles: each box as tall as its tile, Progress and Segments too, none to scroll.
+    # A Grid of the same tiles in each theme: each box as tall as its tile, Progress and Segments too, none to scroll.
     manage_shell(
         'from advanced_report_builder.models import Dashboard, DashboardReport as D; '
         "src = Dashboard.objects.get(slug='tile_styles_classic'); "
-        "d = Dashboard.objects.create(name='Tile grid', slug='tile_grid', layout=2, theme=1); "
-        '[D.objects.create(dashboard=d, report=r.report, order=r.order) '
-        "for r in src.dashboardreport_set.order_by('order')]"
+        '[[D.objects.create(dashboard=d, report=r.report, order=r.order) '
+        "for r in src.dashboardreport_set.order_by('order')] "
+        "for d in (Dashboard.objects.create(name='Tile grid', slug='tile_grid', layout=2, theme=1), "
+        "Dashboard.objects.create(name='Modern tile grid', slug='modern_tile_grid', layout=2, theme=2))]"
     )
-    scrolled = """() => [...document.querySelectorAll('.grid-stack-item-content')]
-        .filter(box => box.scrollHeight > box.clientHeight + 1).length"""
-    for path in ('/dashboards/tile_grid/', '/dashboards/edit/tile_grid/'):
-        open_page(page, path)
-        page.wait_for_timeout(500)
-        assert page.locator('.grid-stack-item').count() == 4
-        assert page.evaluate(scrolled) == 0, path
-    assert page.evaluate(covered) == []
+    scrolled = """() => [...document.querySelectorAll('.grid-stack-item-content')].filter(box => {
+        const tile = box.querySelector('.dashboard-tile');
+        return box.scrollHeight > box.clientHeight + 1 || (tile && tile.scrollHeight > tile.clientHeight + 1);
+    }).length"""
+    for slug in ('tile_grid', 'modern_tile_grid'):
+        for path in (f'/dashboards/{slug}/', f'/dashboards/edit/{slug}/'):
+            open_page(page, path)
+            page.wait_for_timeout(500)
+            assert page.locator('.grid-stack-item').count() == 4
+            assert page.evaluate(scrolled) == 0, path
+        assert page.evaluate(covered) == [], slug
 
 
 def test_a_grid_dashboards_boxes_are_resized_in_edit_mode_and_kept(authenticated_page):

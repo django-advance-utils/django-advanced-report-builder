@@ -40,23 +40,14 @@
         justify-content: flex-end;
     }
 
-    /* Room in its top right corner for the buttons, so the value and title never run under them: a float as big as
-       they are (dashboard.js sets --arb-tile-buttons-width and -height to theirs) that the text flows round. A value
-       too wide to fit beside it goes just below it; the rest of the tile keeps its whole width. */
-    .dashboard-tile-editable .arb-tile-body::before {
+    /* Room in its top right corner for the buttons where they'd cover its text (dashboard.js, arb_tile_button_room):
+       a float as big as they are, that the text flows round. A value too wide to fit beside it goes just below it; the
+       rest of the tile keeps its whole width. */
+    .dashboard-tile-editable .arb-tile-body.arb-tile-room::before {
         content: '';
         float: right;
-        width: var(--arb-tile-buttons-width, 4.5rem);
-        height: var(--arb-tile-buttons-height, 1.5rem);
-    }
-
-    /* A body that's a column (Progress: its count first) can't flow round a float: its count keeps the room instead. */
-    .arb-value-override.dashboard-tile-editable .arb-tile-body::before {
-        display: none;
-    }
-
-    .arb-value-override.dashboard-tile-editable .arb-tile-body > .arb-tile-value {
-        padding-right: var(--arb-tile-buttons-width, 4.5rem);
+        width: var(--arb-tile-buttons-width);
+        height: var(--arb-tile-buttons-height);
     }
 
     /* Light on any tile colour, rather than the button colour against it. */
