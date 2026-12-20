@@ -24,6 +24,7 @@ from advanced_report_builder.models import (
     CalendarReport,
     CalendarReportDataSet,
     CalendarReportDescription,
+    CustomReport,
     Dashboard,
     DashboardReport,
     FunnelChartReport,
@@ -42,7 +43,7 @@ from advanced_report_builder.models import (
     TableReport,
 )
 
-from .create_sample_dashboard import HEATHER, MAUVE, PLUM, RUST, SLATE, colours, temperature_is
+from .create_sample_dashboard import HEATHER, MAUVE, PLUM, RUST, SLATE, colours, rule, temperature_is
 
 DASHBOARD_NAME = 'Every report type'
 # Every report this command makes carries this note, so the next run can find and replace them.
@@ -225,6 +226,12 @@ class Command(BaseCommand):
                 query_data=query(temperature_is(value)),
             )
         reports.append((multi, {}))
+
+        # A custom report: the project's own view and template (views/custom.py, CustomWithQuery: its companies, in
+        # a table), with the versions and filters any report has: here, the companies whose name begins "M".
+        custom = self.make(CustomReport, name='Companies, our own way', view_name='custom_with_query')
+        ReportQuery.objects.filter(report=custom).update(query=query(rule('name', 'M', operator='begins_with')))
+        reports.append((custom, {}))
 
         dashboard = Dashboard.objects.create(
             name=DASHBOARD_NAME, display_option=DisplayOption.TWO_PER_ROW, theme=DashboardTheme.MODERN
