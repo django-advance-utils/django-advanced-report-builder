@@ -56,6 +56,7 @@ from advanced_report_builder.views.modals_base import DashboardReportFlowMixin
 from advanced_report_builder.views.query_modal.mixin import MultiQueryModalMixin
 from advanced_report_builder.views.single_values import SingleValueModal
 from report_builder_examples.import_data import import_report_types
+from report_builder_examples.management.commands.create_sample_dashboard import temperature_is
 from report_builder_examples.models import Company, Contract, Payment, UserProfile
 
 AJAX = {'HTTP_X_REQUESTED_WITH': 'XMLHttpRequest'}
@@ -1666,6 +1667,16 @@ class ReportOptionsInEveryEditorTests(DashboardTestData):
             query=Contract.objects.all(), search_filter_data=None, extra_filter=Q()
         )
         self.assertEqual(unfiltered.count(), 4)
+        # An OR version's rules: the option still narrows them, not one more way in.
+        either = {
+            'condition': 'OR',
+            'rules': [temperature_is(2), temperature_is(1)],
+            'valid': True,
+        }
+        query = FilterQueryMixin().process_query_filters(
+            query=Contract.objects.all(), search_filter_data=either, extra_filter=Q(company_id=acme.pk)
+        )
+        self.assertEqual(query.count(), 1)  # Acme's hot one, not its cold one
 
     def test_a_kanban_editor_offers_no_options(self):
         self.assertNotIn('Add Option', self.modal_html('advanced_report_builder:kanban_modal', '-'))
