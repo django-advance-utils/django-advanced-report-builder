@@ -15,6 +15,7 @@ from django.test import TestCase, override_settings
 from django.urls import reverse
 from django.utils import timezone
 
+from advanced_report_builder.duplicate import DuplicateReport
 from advanced_report_builder.globals import (
     ANNOTATION_CHOICE_COUNT,
     ANNOTATION_VALUE_MONTH,
@@ -881,9 +882,15 @@ class CardLinkTests(DashboardTestData):
     def test_the_every_report_type_sample_builds_and_links_its_chart_to_the_board(self):
         call_command('create_report_types_dashboard', stdout=io.StringIO())
         board = Dashboard.objects.get(name='Every report type')
-        self.assertEqual(board.dashboardreport_set.count(), 10)
+        self.assertEqual(board.dashboardreport_set.count(), 11)
+        # One of every kind the report builder can duplicate, a custom report too.
+        self.assertEqual(
+            {dashboard_report.report.instance_type for dashboard_report in board.dashboardreport_set.all()},
+            set(DuplicateReport.duplicate_methods),
+        )
         html = self.dashboard_html(board)
         self.assertIn('Open the contracts board', html)
+        self.assertIn('<th>Company name</th>', html)  # the custom report, drawn by the project's own template
 
 
 # ---- a Grid dashboard ----
