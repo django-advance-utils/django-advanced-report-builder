@@ -1483,6 +1483,52 @@ class DuplicateOnTheDashboardTests(DashboardTestData):
         self.assertEqual(Report.objects.count(), 1)
 
 
+class DuplicateReportOptionsTests(DashboardTestData):
+    """A duplicated report keeps its options bar's options, its own copies of them; an option picked on a dashboard
+    is picked on the copy too."""
+
+    def with_options(self, report):
+        from django.contrib.contenttypes.models import ContentType
+
+        from advanced_report_builder.models import ReportOption
+
+        content_type = ContentType.objects.get_for_model(Company)
+        return [
+            ReportOption.objects.create(
+                report=report, name=name, field=field, content_type=content_type, report_builder_class_name='Report'
+            )
+            for name, field in (('Company', 'company'), ('Again', 'company'))
+        ]
+
+    def test_the_reports_lists_duplicate_copies_them(self):
+        report = self.single_value('contracts')
+        originals = self.with_options(report)
+        url = reverse('advanced_report_builder:duplicate_report_modal', kwargs={'slug': f'pk-{report.pk}'})
+        self.assertEqual(self.client.post(url, {'button': 'duplicate'}, **AJAX).status_code, 200)
+        copy = Report.objects.exclude(pk=report.pk).get()
+        copied = list(copy.reportoption_set.order_by('order'))
+        self.assertEqual(
+            [(option.name, option.field) for option in copied], [('Company', 'company'), ('Again', 'company')]
+        )
+        self.assertFalse({option.pk for option in copied} & {option.pk for option in originals})
+        self.assertEqual(report.reportoption_set.count(), 2)  # the original's kept
+
+    def test_an_option_picked_on_a_dashboard_is_picked_on_the_copy(self):
+        report = self.single_value('contracts')
+        first, second = self.with_options(report)
+        options = {f'option{first.pk}': 7, f'option{second.pk}': 0, 'option999999': 3, 'font_size': 20}
+        dashboard_report = self.on(self.dashboard(), report, options=options)
+        url = reverse('advanced_report_builder:dashboard_report_modal', kwargs={'slug': f'pk-{dashboard_report.pk}'})
+        self.client.post(url, {'button': 'confirm_duplicate_report'}, **AJAX)
+        copy = DashboardReport.objects.exclude(pk=dashboard_report.pk).get()
+        new_first = copy.report.reportoption_set.get(name='Company')
+        new_second = copy.report.reportoption_set.get(name='Again')
+        # The copy's own options, with what was picked; one the report hasn't got left behind; the rest kept.
+        self.assertEqual(copy.options, {f'option{new_first.pk}': 7, f'option{new_second.pk}': 0, 'font_size': 20})
+        dashboard_report.refresh_from_db()
+        self.assertEqual(dashboard_report.options, options)  # the original's untouched
+
+
 class ResetLayoutTests(DashboardTestData):
     """A Grid dashboard's settings offer Reset layout once a box has been moved or resized: every box back where Rows
     would have it."""
