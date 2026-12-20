@@ -281,6 +281,8 @@ class DashboardLayout(models.IntegerChoices):
 GRID_COLUMNS = 12
 GRID_DEFAULT_HEIGHTS = {'singlevaluereport': 2, 'multivaluereport': 4}
 GRID_DEFAULT_HEIGHT = 5
+# Those that grow to fit what they show until they're sized by hand (a chart fills its box; a table scrolls in it).
+GRID_FIT_TYPES = {'singlevaluereport'}
 
 
 class DisplaySizeOption(models.IntegerChoices):

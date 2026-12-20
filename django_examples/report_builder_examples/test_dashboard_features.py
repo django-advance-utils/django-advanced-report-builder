@@ -963,6 +963,28 @@ class DashboardGridTests(DashboardTestData):
         self.assertEqual(len(boxes), 4)
         self.assertEqual(boxes[self.large.pk][2:], (12, 2))  # its own box, found by its id
 
+    def test_a_single_value_not_sized_by_hand_grows_to_fit_and_nothing_else_does(self):
+        board = self.grid_board()
+        chart = self.on(board, BarChartByFieldTests.chart(self), order=4)
+        DashboardReport.objects.filter(pk=self.third.pk).update(grid_x=0, grid_y=0, grid_w=6, grid_h=2)
+        html = self.dashboard_html(board)
+        fits = {int(i) for i in re.findall(r'gs-id="(\d+)"[^>]*data-arb-fit="1"', html)}
+        # dashboard.js makes these as tall as their tiles need; a chart fills its box, and one sized by hand keeps it.
+        self.assertEqual(fits, {self.top.pk, self.first.pk, self.large.pk})
+        # Saved after another box is moved, one still fitting is sent with no height: it's kept so, and goes on
+        # fitting. A chart can't be: it gets a row.
+        items = [
+            {'id': self.first.pk, 'x': 6, 'y': 2, 'w': 6, 'h': 0},
+            {'id': chart.pk, 'x': 0, 'y': 8, 'w': 6, 'h': 0},
+        ]
+        self.save(board, items)
+        self.first.refresh_from_db()
+        chart.refresh_from_db()
+        self.assertEqual((self.first.grid_w, self.first.grid_h, chart.grid_h), (6, 0, 1))
+        html = self.dashboard_html(board)
+        self.assertEqual(self.boxes(html)[self.first.pk], (6, 2, 6, 2))
+        self.assertIn(self.first.pk, {int(i) for i in re.findall(r'gs-id="(\d+)"[^>]*data-arb-fit="1"', html)})
+
     def test_odd_saves_are_ignored(self):
         board = self.grid_board()
         for items in (5, 'x', [5], [{'id': self.first.pk, 'x': 1e999}]):

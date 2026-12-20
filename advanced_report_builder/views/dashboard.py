@@ -36,6 +36,7 @@ from advanced_report_builder.globals import (
     GRID_COLUMNS,
     GRID_DEFAULT_HEIGHT,
     GRID_DEFAULT_HEIGHTS,
+    GRID_FIT_TYPES,
     NEW_REPORT_TYPES,
     REPORT_EDIT_MODALS,
     DashboardLayout,
@@ -234,12 +235,16 @@ class ViewDashboardBase(AjaxHelpers, MenuMixin, TemplateView):
                 x += width
                 row_height = max(row_height, height)
                 continue
+            instance_type = dashboard_report.report.instance_type
+            fits = instance_type in GRID_FIT_TYPES
             if dashboard_report.grid_w:
+                # Moved but never sized by hand (no height, 0): a single value still fits its tile.
                 report['grid'] = {
                     'x': dashboard_report.grid_x or 0,
                     'y': dashboard_report.grid_y or 0,
                     'w': dashboard_report.grid_w,
-                    'h': dashboard_report.grid_h or GRID_DEFAULT_HEIGHT,
+                    'h': dashboard_report.grid_h or GRID_DEFAULT_HEIGHTS.get(instance_type, GRID_DEFAULT_HEIGHT),
+                    'fit': fits and not dashboard_report.grid_h,
                 }
                 continue
             if dashboard_report.top:
@@ -249,10 +254,12 @@ class ViewDashboardBase(AjaxHelpers, MenuMixin, TemplateView):
                 width = GRID_COLUMNS // per_row if per_row else GRID_COLUMNS // 2
                 if dashboard_report.size == DisplaySizeOption.LARGE:
                     width = min(GRID_COLUMNS, width * 2)
-            height = GRID_DEFAULT_HEIGHTS.get(dashboard_report.report.instance_type, GRID_DEFAULT_HEIGHT)
+            height = GRID_DEFAULT_HEIGHTS.get(instance_type, GRID_DEFAULT_HEIGHT)
             if x + width > GRID_COLUMNS:
                 x, y, row_height = 0, y + row_height, 0
-            report['grid'] = {'x': x, 'y': y, 'w': width, 'h': height}
+            # A single value not sized by hand grows to fit what it shows (dashboard.js), its style's bar and caption,
+            # a description or a bigger font, rather than need a scroll: its height is only a start.
+            report['grid'] = {'x': x, 'y': y, 'w': width, 'h': height, 'fit': fits}
             x += width
             row_height = max(row_height, height)
         return top_reports + reports
@@ -270,13 +277,15 @@ class ViewDashboardBase(AjaxHelpers, MenuMixin, TemplateView):
             except (AttributeError, KeyError, OverflowError, TypeError, ValueError):
                 continue
         changed = []
-        for dashboard_report in self.dashboard.dashboardreport_set.filter(id__in=items):
+        for dashboard_report in self.dashboard.dashboardreport_set.filter(id__in=items).select_related('report'):
             x, y, w, h = items[dashboard_report.id]
             w = min(max(w, 1), GRID_COLUMNS)
             dashboard_report.grid_x = min(max(x, 0), GRID_COLUMNS - w)
             dashboard_report.grid_y = min(max(y, 0), 1000)
             dashboard_report.grid_w = w
-            dashboard_report.grid_h = min(max(h, 1), 50)
+            # No height (0) for a single value still fitting its tile (dashboard.js): it goes on fitting.
+            fits = h == 0 and dashboard_report.report.instance_type in GRID_FIT_TYPES
+            dashboard_report.grid_h = 0 if fits else min(max(h, 1), 50)
             changed.append(dashboard_report)
         DashboardReport.objects.bulk_update(changed, ['grid_x', 'grid_y', 'grid_w', 'grid_h'])
         return self.command_response()

@@ -41,6 +41,9 @@ A dashboard's **Layout** is **Rows** (the default, as dashboards have always bee
 - **First switch to Grid:** a report that hasn't been moved yet is placed as it is in Rows. That is its share of a
   row, Large is double, and top reports sit in a row along the top.
 - **Charts** fill their box and redraw when it's resized. Anything taller than its box scrolls inside it.
+- **Single values** that haven't been resized grow to fit what they show, such as a Progress or Segments bar and its
+  caption, a description or a bigger font, so they never need a scroll. Once resized, a box keeps the size it was
+  given.
 - **Narrow screens:** below 768px the grid is one column, and nothing is saved there.
 - **Back to Rows:** the grid positions are kept, so switching back to Grid restores them.
 - **Reset layout:** in the dashboard's settings (`advanced_report_builder:dashboard_modal`), once a report has been
