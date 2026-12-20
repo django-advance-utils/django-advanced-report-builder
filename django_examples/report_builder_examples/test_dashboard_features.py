@@ -41,6 +41,7 @@ from advanced_report_builder.utils import (
     get_forced_theme,
     get_single_value_icons,
     parse_hex_colour,
+    target_bar_colour,
     tile_text_colours,
 )
 from advanced_report_builder.variable_date import VariableDate
@@ -308,6 +309,19 @@ class TileColourAndFillTests(DashboardTestData):
         for odd in ('-f-f-f', '+f+f+f', 'ffffff80', ' 0x0f0 '):
             self.assertIsNone(parse_hex_colour(odd), odd)
         self.assertEqual(parse_hex_colour(' #FFF '), (255, 255, 255))
+
+    def test_a_target_bar_is_seen_on_its_tile(self):
+        # The target's colour where it shows: green on a blue tile, or the tile's own colour on its pale wash.
+        self.assertEqual(target_bar_colour('008000', '23527c', 'solid', 'ffffff'), '008000')
+        self.assertEqual(target_bar_colour('23527c', '23527c', 'pale', 'ffffff'), '23527c')
+        # The tile's own colour on a solid tile (a full bar looked empty, an outline): its text colour instead.
+        self.assertEqual(target_bar_colour('2d5f8b', '23527c', 'solid', 'ffffff'), 'ffffff')
+        self.assertEqual(target_bar_colour('ffca28', 'ffc107', 'solid', '26222b'), '26222b')
+        # Too light for a pale tile's wash: a darker shade of it. A red target on a blue tile keeps its red.
+        shade = target_bar_colour('ffeb3b', '23527c', 'pale', 'ffffff')
+        self.assertGreaterEqual(contrast_ratio(parse_hex_colour(shade), (255, 255, 255)), 3)
+        self.assertEqual(target_bar_colour('dc3545', '23527c', 'solid', 'ffffff'), 'dc3545')
+        self.assertEqual(target_bar_colour('nonsense', '23527c', 'solid', 'ffffff'), 'nonsense')
 
     def test_a_light_text_colour_chosen_is_darkened_for_a_pale_tile(self):
         # White chosen for a dark solid tile: white text on it, but a grey that reads on its pale wash.

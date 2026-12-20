@@ -113,6 +113,33 @@
         overflow: hidden;
     }
 
+    /* A narrow tile (four to a row on a laptop, say) hasn't room for its icon and its number side by side: the number
+       would shrink to fit what's left, and a long title word run past the tile's edge. There the icon goes above, a
+       little smaller, and the number and title have the tile's whole width. */
+    .dashboard-tile.detail:has(> .arb-tile-content > .arb-tile-icon),
+    .dashboard-tile.detail:has(> div > .arb-tile-content > .arb-tile-icon) {
+        container: arb-tile / inline-size;
+    }
+
+    @container arb-tile (max-width: 240px) {
+        .arb-tile-content:has(> .arb-tile-icon) {
+            flex-direction: column;
+            align-items: flex-start !important;
+            gap: 12px;
+        }
+
+        .arb-tile-content > .arb-tile-body {
+            align-self: stretch;
+        }
+
+        .arb-tile-icon {
+            width: calc(3.5rem * var(--arb-font-scale, 1));
+            height: calc(3.5rem * var(--arb-font-scale, 1));
+            font-size: calc(1.9rem * var(--arb-font-scale, 1));
+            border-radius: 12px;
+        }
+    }
+
     .arb-tile-icon img {
         width: 100%;
         height: 100%;
@@ -159,6 +186,13 @@
     .arb-tile-caption {
         margin-top: 10px;
         opacity: 0.85;
+    }
+
+    /* A target bar on a solid tile, in any theme and on its own page too: a lighter patch of the tile's colour, so
+       the fill (the target's colour, or the text colour where that wouldn't show: utils.target_bar_colour) reads on
+       it however far it's got. */
+    .dashboard-tile.detail.arb-tile-solid .progress {
+        background-color: color-mix(in srgb, var(--arb-tile-text, #fff) 30%, transparent);
     }
 
     /* Progress: the count it worked out stands in for the percentage the value would show. */
@@ -210,6 +244,18 @@
         margin: 0;
         font-weight: 700;
         font-size: 1.25em;
+    }
+
+    /* Icon with badge on a narrow tile (above): the badge on the smaller icon's corner, and the title clear of it. */
+    @container arb-tile (max-width: 240px) {
+        .arb-style-icon_badge .arb-tile-content:has(> .arb-tile-icon) .arb-tile-body h1 {
+            left: 2.3em;
+            top: 2.4em;
+        }
+
+        .arb-style-icon_badge .arb-tile-content:has(> .arb-tile-icon) > .arb-tile-body {
+            margin-top: 18px;
+        }
     }
 </style>
 

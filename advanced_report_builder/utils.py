@@ -257,6 +257,31 @@ def readable_on_white(rgb):
     return ink
 
 
+# How near a target bar's colour can be to a solid tile's own before it can't be told from it (distance in RGB): a
+# full bar is then the tile's colour all over and looks empty. Further off, a colour shows by its hue whatever its
+# lightness (a target's green or red on a blue tile), and keeps its meaning.
+TARGET_BAR_NEAR = 64
+# On a pale tile's wash (near white) a colour this light or lighter can't be seen.
+TARGET_BAR_PALE_CONTRAST = 1.5
+
+
+def target_bar_colour(colour, tile_colour, fill, tile_text):
+    """A single value's target bar fill, as 'rrggbb': the target's colour for how far it's got (Target), unless it
+    can't be seen on the tile. On a solid tile that's one too near the tile's own colour: then the tile's text colour.
+    On a pale one it's one too light for the wash: then a darker shade of it."""
+    rgb = parse_hex_colour(colour)
+    if rgb is None:
+        return colour
+    if fill == 'solid':
+        tile = parse_hex_colour(tile_colour)
+        if tile is not None and sum((a - b) ** 2 for a, b in zip(rgb, tile, strict=True)) ** 0.5 < TARGET_BAR_NEAR:
+            return tile_text
+        return colour
+    if contrast_ratio(rgb, (255, 255, 255)) < TARGET_BAR_PALE_CONTRAST:
+        return hex_colour(readable_on_white(rgb))
+    return colour
+
+
 def tile_text_colours(colour, text_colour=None):
     """A single value tile's text colours, as 'rrggbb': (text, ink). text: on the colour itself (a solid tile), white
     wherever it reads (3:1, as large text), else dark. ink: the number, icon and bar on a pale wash of the colour,

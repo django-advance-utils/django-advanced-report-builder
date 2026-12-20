@@ -197,6 +197,32 @@ def test_a_cards_link_is_at_the_foot_of_its_own_card(authenticated_page):
     assert tile_link.evaluate("a => !!a.closest('.dashboard-tile')")
 
 
+def test_a_narrow_tile_puts_its_icon_above_and_keeps_within_its_edge(authenticated_page):
+    page = authenticated_page
+    tiles = """() => [...document.querySelectorAll('.dashboard-tile.detail')]
+        .filter(t => t.querySelector('.arb-tile-icon')).map(tile => {
+            const edge = tile.getBoundingClientRect().right;
+            const h1 = tile.querySelector('.arb-tile-body h1:not([style*="none"])');
+            return {
+                stacked: getComputedStyle(tile.querySelector('.arb-tile-content')).flexDirection === 'column',
+                badge: tile.classList.contains('arb-style-icon_badge'),
+                value: parseFloat(getComputedStyle(h1).fontSize),
+                past: [...tile.querySelectorAll('.arb-tile-body *')]
+                    .filter(e => e.getBoundingClientRect().right > edge + 1).length,
+            };
+        })"""
+    for width, stacked in ((1100, True), (1600, False)):  # four to a row: 230px tiles at 1100, 360px at 1600
+        page.set_viewport_size({'width': width, 'height': 1000})
+        for slug in ('tile_styles', 'tile_styles_classic'):
+            open_page(page, f'/dashboards/{slug}/')
+            found = page.evaluate(tiles)
+            assert len(found) == 2, slug
+            for tile in found:
+                assert tile['stacked'] is stacked and tile['past'] == 0, (width, slug, tile)
+                if not tile['badge']:
+                    assert tile['value'] >= 28, (width, slug, tile)  # not shrunk to fit beside the icon
+
+
 def test_a_tiles_edit_button_covers_nothing_and_a_grid_box_fits_its_tile(authenticated_page):
     page = authenticated_page
     page.set_viewport_size(

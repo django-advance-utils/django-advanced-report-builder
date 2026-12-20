@@ -280,10 +280,6 @@ body:has(.arb-theme-modern) {
     color: color-mix(in srgb, var(--arb-tile-text, #fff) 50%, transparent);
 }
 
-.arb-theme-modern .dashboard-tile.detail.arb-tile-solid .progress {
-    background-color: color-mix(in srgb, var(--arb-tile-text, #fff) 30%, transparent);
-}
-
 /* A single value's icon in a pale tile: in the tile's colour, on a deeper wash of it (the rest is in the tile's
    own template, single_values/report.html, so that it looks the same everywhere). */
 .dashboard-tile.arb-tile-pale .arb-tile-icon {
