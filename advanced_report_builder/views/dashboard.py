@@ -660,23 +660,23 @@ class DashboardReportModal(ModelFormModal):
                 ),
             )
         if self.may_duplicate_report():
-            # A copy of the report, next to it on this dashboard only, to change without changing this one: with the
-            # modal's own buttons at its foot (Submit, Delete...), before Cancel. It asks first (duplicate_report).
-            form.buttons = [
-                button
-                for button in (
-                    form.submit_button(),
-                    form.delete_button() if form.process in (PROCESS_EDIT_DELETE, PROCESS_DELETE) else None,
-                    form.button(
-                        'Duplicate',
-                        {'function': 'post_modal', 'button': 'duplicate_report'},
-                        'btn-outline-secondary',
-                        font_awesome='fas fa-copy',
-                    ),
-                    form.cancel_button(),
-                )
-                if button is not None
-            ]
+            # A copy of the report, next to it on this dashboard only, to change without changing this one: among the
+            # modal's own buttons at its foot, before the last (Cancel). They're the ones django_modals makes for this
+            # modal's process (Submit and Delete, or Edit in view mode...); it asks first (duplicate_report).
+            duplicate = form.button(
+                'Duplicate',
+                {'function': 'post_modal', 'button': 'duplicate_report'},
+                'btn-outline-secondary',
+                font_awesome='fas fa-copy',
+            )
+            append_buttons = form.append_buttons
+
+            def with_duplicate(buttons):
+                buttons = list(buttons)
+                buttons.insert(max(len(buttons) - 1, 0), duplicate)
+                append_buttons(buttons)
+
+            form.append_buttons = with_duplicate
         if 'top' in form.fields:
             form.add_trigger(
                 'top',
