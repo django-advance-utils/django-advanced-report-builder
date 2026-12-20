@@ -1440,7 +1440,11 @@ class DuplicateOnTheDashboardTests(DashboardTestData):
         report = self.single_value('contracts', shared=True)
         first = self.on(board, report, size=DisplaySizeOption.LARGE, name_override='Signed', grid_w=6, grid_x=6)
         last = self.on(board, self.single_value('last'))
-        self.assertIn('Duplicate', self.client.get(self.url(first), **AJAX).content.decode())
+        html = self.client.get(self.url(first), **AJAX).content.decode()
+        # At the modal's foot, with its own buttons: after Submit and Delete, before Cancel.
+        foot = html[html.index('form-buttons') :]
+        self.assertLess(foot.index('Delete'), foot.index('duplicate_report'))
+        self.assertLess(foot.index('duplicate_report'), foot.index('Cancel'))
         question = self.client.post(self.url(first), {'button': 'duplicate_report'}, **AJAX)
         self.assertIn('confirm_duplicate_report', json.dumps(question.json()))
         response = self.client.post(
