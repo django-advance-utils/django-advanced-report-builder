@@ -260,12 +260,13 @@ def test_a_tiles_edit_button_covers_nothing_and_a_grid_box_fits_its_tile(authent
     page.mouse.move(handle['x'] + handle['width'] / 2, handle['y'] + handle['height'] / 2)
     page.mouse.down()
     page.mouse.move(handle['x'], handle['y'] + 160, steps=15)
-    page.mouse.up()
-    page.wait_for_load_state('networkidle')
-    page.wait_for_timeout(500)
+    with page.expect_response(lambda response: response.request.method == 'POST'):  # the save
+        page.mouse.up()
     open_page(page, '/dashboards/tile_grid/')
+    page.wait_for_timeout(500)
     assert page.locator('.grid-stack-item[data-arb-fit="1"]').count() == 3
     assert page.locator('.grid-stack-item').first.get_attribute('data-arb-fit') is None
+    assert page.evaluate(scrolled) == 0  # and the others do fit
 
 
 def test_a_grid_dashboards_boxes_are_resized_in_edit_mode_and_kept(authenticated_page):

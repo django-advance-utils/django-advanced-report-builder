@@ -121,8 +121,10 @@ $(document).ready(function () {
             $(grid.el).find('.grid-stack-item[data-arb-fit="1"]').each(function () {
                 fitting[this.getAttribute('gs-id')] = true;
             });
+            // (and leave out a width or height of 1, their default: one row sized by hand is 1, not 0.)
             var items = grid.save(false).map(function (node) {
-                return {id: node.id, x: node.x, y: node.y, w: node.w, h: fitting[String(node.id)] ? 0 : node.h};
+                var h = fitting[String(node.id)] ? 0 : node.h || 1;
+                return {id: node.id, x: node.x || 0, y: node.y || 0, w: node.w || 1, h: h};
             });
             ajax_helpers.post_json({data: {ajax: 'save_grid', items: items}});
         };
