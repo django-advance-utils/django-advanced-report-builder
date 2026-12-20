@@ -1524,3 +1524,53 @@ class ResetLayoutTests(DashboardTestData):
             )
         other.refresh_from_db()
         self.assertEqual(other.grid_w, 6)  # another dashboard's left alone
+
+
+class CalendarDuplicateTests(DashboardTestData):
+    """A calendar is duplicated with its descriptions and data sets, each data set on the copy's own description: from
+    the Reports list's Duplicate, and offered on a dashboard."""
+
+    def calendar(self):
+        from advanced_report_builder.models import CalendarReport, CalendarReportDataSet, CalendarReportDescription
+
+        report = CalendarReport.objects.create(
+            name='diary', report_type=self.contract_type, height=600, view_type=CALENDAR_VIEW_TYPE_MONTH
+        )
+        description = CalendarReportDescription.objects.create(
+            calendar_report=report, name='notes', report_type=self.contract_type, order=1
+        )
+        CalendarReportDataSet.objects.create(
+            calendar_report=report,
+            order=1,
+            report_type=self.contract_type,
+            name='starts',
+            start_date_field='start_date',
+            calendar_report_description=description,
+        )
+        CalendarReportDataSet.objects.create(
+            calendar_report=report, order=2, report_type=self.contract_type, name='plain', start_date_field='start_date'
+        )
+        return report
+
+    def test_the_reports_lists_duplicate_copies_it(self):
+        from advanced_report_builder.models import CalendarReport
+
+        report = self.calendar()
+        url = reverse('advanced_report_builder:duplicate_report_modal', kwargs={'slug': f'pk-{report.pk}'})
+        response = self.client.post(url, {'button': 'duplicate'}, **AJAX)
+        self.assertEqual(response.status_code, 200)
+        copy = CalendarReport.objects.exclude(pk=report.pk).get()
+        self.assertEqual(copy.name, 'Copy diary')
+        description = copy.calendarreportdescription_set.get()
+        data_sets = list(copy.calendarreportdataset_set.order_by('order'))
+        self.assertEqual([data_set.name for data_set in data_sets], ['starts', 'plain'])
+        self.assertEqual(data_sets[0].calendar_report_description, description)
+        self.assertIsNone(data_sets[1].calendar_report_description)
+        self.assertEqual(report.calendarreportdataset_set.count(), 2)  # the original's kept
+
+    def test_it_is_offered_on_a_dashboard(self):
+        dashboard_report = self.on(self.dashboard(), self.calendar())
+        url = reverse('advanced_report_builder:dashboard_report_modal', kwargs={'slug': f'pk-{dashboard_report.pk}'})
+        self.assertIn('duplicate_report', self.client.get(url, **AJAX).content.decode())
+        self.client.post(url, {'button': 'confirm_duplicate_report'}, **AJAX)
+        self.assertEqual(DashboardReport.objects.count(), 2)

@@ -119,7 +119,7 @@ After asking, it does this:
 
 The copy isn't shared: it's this dashboard's own, as a report made from the dashboard is. On a Grid it gets a box as
 an unmoved report does. It's offered to whoever may open `advanced_report_builder:duplicate_report_modal`, so not to
-someone refused `edit_reports`, and not for a calendar, which can't be duplicated yet.
+someone refused `edit_reports`.
 
 ## Who may edit reports
 
