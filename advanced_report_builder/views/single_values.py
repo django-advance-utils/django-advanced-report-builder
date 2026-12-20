@@ -219,7 +219,8 @@ class SingleValueView(ValueBaseView):
         target_data = self.table.target_data
         if target_data:
             # Seen on the tile, whatever its colour: not the tile's own colour on a solid one.
-            target_data['colour'] = target_bar_colour(
+            # The bar's own (middle.html); a gauge keeps the target's colour, or none for its red/amber/green.
+            target_data['bar_colour'] = target_bar_colour(
                 target_data.get('colour') or '008000',
                 context['tile_colour'],
                 context['tile_fill'],
