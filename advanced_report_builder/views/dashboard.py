@@ -36,6 +36,7 @@ from advanced_report_builder.globals import (
     GRID_COLUMNS,
     GRID_DEFAULT_HEIGHT,
     GRID_DEFAULT_HEIGHTS,
+    GRID_FIT_TYPES,
     NEW_REPORT_TYPES,
     REPORT_EDIT_MODALS,
     DashboardLayout,
@@ -249,10 +250,13 @@ class ViewDashboardBase(AjaxHelpers, MenuMixin, TemplateView):
                 width = GRID_COLUMNS // per_row if per_row else GRID_COLUMNS // 2
                 if dashboard_report.size == DisplaySizeOption.LARGE:
                     width = min(GRID_COLUMNS, width * 2)
-            height = GRID_DEFAULT_HEIGHTS.get(dashboard_report.report.instance_type, GRID_DEFAULT_HEIGHT)
+            instance_type = dashboard_report.report.instance_type
+            height = GRID_DEFAULT_HEIGHTS.get(instance_type, GRID_DEFAULT_HEIGHT)
             if x + width > GRID_COLUMNS:
                 x, y, row_height = 0, y + row_height, 0
-            report['grid'] = {'x': x, 'y': y, 'w': width, 'h': height}
+            # A single value not sized by hand grows to fit what it shows (dashboard.js), its style's bar and caption,
+            # a description or a bigger font, rather than need a scroll: its height is only a start.
+            report['grid'] = {'x': x, 'y': y, 'w': width, 'h': height, 'fit': instance_type in GRID_FIT_TYPES}
             x += width
             row_height = max(row_height, height)
         return top_reports + reports

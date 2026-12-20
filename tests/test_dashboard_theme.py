@@ -197,6 +197,43 @@ def test_a_cards_link_is_at_the_foot_of_its_own_card(authenticated_page):
     assert tile_link.evaluate("a => !!a.closest('.dashboard-tile')")
 
 
+def test_a_tiles_edit_button_covers_nothing_and_a_grid_box_fits_its_tile(authenticated_page):
+    page = authenticated_page
+    page.set_viewport_size(
+        {'width': 1100, 'height': 1000}
+    )  # four narrow tiles to a row: the long value reaches the corner
+    covered = """() => [...document.querySelectorAll('.dashboard-tile-editable')].flatMap(tile => {
+        const b = tile.querySelector('.dashboard-tile-buttons').getBoundingClientRect();
+        return [...tile.querySelectorAll('.arb-tile-body h1, .arb-tile-body p, .arb-tile-description, .arb-tile-item')]
+            .filter(e => {
+                const range = document.createRange();
+                range.selectNodeContents(e);
+                return [...range.getClientRects()].some(r => r.right > b.left + 1 && r.left < b.right - 1
+                    && r.bottom > b.top + 1 && r.top < b.bottom - 1);
+            }).map(e => e.textContent.trim());
+    })"""
+    for slug in ('tile_styles', 'tile_styles_classic'):
+        open_page(page, f'/dashboards/edit/{slug}/')
+        assert page.locator('.dashboard-tile-editable').count() == 4
+        assert page.evaluate(covered) == [], slug
+    # A Classic Grid of the same tiles: each box as tall as its tile, Progress and Segments too, none to scroll.
+    manage_shell(
+        'from advanced_report_builder.models import Dashboard, DashboardReport as D; '
+        "src = Dashboard.objects.get(slug='tile_styles_classic'); "
+        "d = Dashboard.objects.create(name='Tile grid', slug='tile_grid', layout=2, theme=1); "
+        '[D.objects.create(dashboard=d, report=r.report, order=r.order) '
+        "for r in src.dashboardreport_set.order_by('order')]"
+    )
+    scrolled = """() => [...document.querySelectorAll('.grid-stack-item-content')]
+        .filter(box => box.scrollHeight > box.clientHeight + 1).length"""
+    for path in ('/dashboards/tile_grid/', '/dashboards/edit/tile_grid/'):
+        open_page(page, path)
+        page.wait_for_timeout(500)
+        assert page.locator('.grid-stack-item').count() == 4
+        assert page.evaluate(scrolled) == 0, path
+    assert page.evaluate(covered) == []
+
+
 def test_a_grid_dashboards_boxes_are_resized_in_edit_mode_and_kept(authenticated_page):
     page = authenticated_page
     # A Grid copy of "Every report type", so the sample's own stays in Rows.

@@ -8,7 +8,7 @@ saved as soon as it's dropped (dashboard.js: ajax save_grid). Needs the 'dashboa
 <div class="grid-stack arb-grid{% if enable_edit %} arb-grid-edit{% endif %}" data-arb-grid-edit="{{ enable_edit|yesno:'1,0' }}">
     {% for report in grid_reports %}
         <div class="grid-stack-item" gs-id="{{ report.id }}" gs-x="{{ report.grid.x }}" gs-y="{{ report.grid.y }}"
-             gs-w="{{ report.grid.w }}" gs-h="{{ report.grid.h }}">
+             gs-w="{{ report.grid.w }}" gs-h="{{ report.grid.h }}"{% if report.grid.fit %} data-arb-fit="1"{% endif %}>
             <div class="grid-stack-item-content arb-grid-item dashboard_item" id="content_{{ report.id }}"
                  data-id="{{ report.id }}">
                 {{ report.render }}
