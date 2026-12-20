@@ -49,6 +49,7 @@ class DuplicateReport:
         new_report.id = None
         new_report.pk = None
         new_report.slug = None
+        new_report.draft = False  # a copy is a report someone chose to make
         new_report.name = f'Copy {new_report.name}'[: type(report)._meta.get_field('name').max_length]
         new_report.save()
         if copy_queries:

@@ -6,8 +6,27 @@ from django.utils import timezone
 from django.utils.crypto import constant_time_compare, salted_hmac
 from django_modals.helper import modal_button_method
 
-from advanced_report_builder.models import DashboardReport
+from advanced_report_builder.models import DashboardReport, MultiValueReport, Report
 from advanced_report_builder.permissions import EditReportsPermissionMixin, modal_permitted
+
+# How long a draft is kept: its editor is open for minutes, not days.
+DRAFT_LIFETIME = timezone.timedelta(days=1)
+
+
+def delete_abandoned_drafts():
+    """Delete the drafts left a day: their editor closed without Save or Cancel (the browser or tab closed, say), so
+    nothing else would. One put on a dashboard with Add Report is no longer a draft; one on two dashboards is kept.
+    Run as a new draft is made, and by "python manage.py delete_abandoned_drafts". Returns how many it deleted."""
+    abandoned = Report.objects.filter(draft=True, created__lt=timezone.now() - DRAFT_LIFETIME)
+    deleted = 0
+    for report in abandoned:
+        if report.dashboardreport_set.values('dashboard_id').distinct().count() > 1:
+            continue
+        # A multi value's default cell style is one of its own, and protected: let go of it first.
+        MultiValueReport.objects.filter(pk=report.pk).update(default_multi_cell_style=None)
+        report.delete()
+        deleted += 1
+    return deleted
 
 
 class DraftFlowMixin(EditReportsPermissionMixin):
@@ -32,6 +51,17 @@ class DraftFlowMixin(EditReportsPermissionMixin):
     # child editor's is, before a draft's made for it.
     then_editors = {}
 
+    def get_form(self, *args, **kwargs):
+        form = super().get_form(*args, **kwargs)
+        if (
+            self.request.method == 'POST'
+            and getattr(form, 'instance', None) is not None
+            and hasattr(form.instance, 'draft')
+        ):
+            # Its Save keeps it: no longer a draft. A save for a part to be added (save_then) marks it one again.
+            form.instance.draft = False
+        return form
+
     def save_then(self, button):
         url_name = self.child_editors[button][0] if button in self.child_editors else self.then_editors.get(button)
         if url_name and not modal_permitted(self.request, url_name):
@@ -45,10 +75,13 @@ class DraftFlowMixin(EditReportsPermissionMixin):
         if 'name' in form.fields and not form.cleaned_data.get('name'):
             form.instance.name = f'New {form.instance.report_type_label}'
         self._then = button
+        if not form.instance.pk:
+            form.instance.draft = True
+            delete_abandoned_drafts()
         return self.form_valid(form)
 
     # How long a draft can be thrown away for: a draft's editor is open for minutes, not days.
-    draft_lifetime = timezone.timedelta(days=1)
+    draft_lifetime = DRAFT_LIFETIME
 
     @staticmethod
     def draft_check(report_id, user_id):

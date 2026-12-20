@@ -237,6 +237,9 @@ class Report(TimeStampedModel):
     # Shown in the list of reports. A report made from a dashboard can be left off it, there only; one made in the
     # reports area always is (the option is only offered on a dashboard).
     shared = models.BooleanField(default=True)
+    # Saved only so that a part could be added (DraftFlowMixin.save_then), and not yet saved by its editor's Save. One
+    # left a day (its editor closed with the browser) is deleted: delete_abandoned_drafts.
+    draft = models.BooleanField(default=False, db_index=True)
     version = models.PositiveSmallIntegerField(default=0)
     user_created = models.ForeignKey(
         settings.AUTH_USER_MODEL,

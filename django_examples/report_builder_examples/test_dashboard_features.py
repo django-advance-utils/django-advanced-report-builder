@@ -1193,6 +1193,63 @@ class NewReportFlowTests(DashboardTestData):
         self.assertIn('arb-draft-marker', html)
         self.assertIn('\\"button\\": \\"add_query\\"', json.dumps(html))
 
+    def test_a_draft_is_marked_until_its_save_and_one_left_a_day_is_deleted(self):
+        from advanced_report_builder.views.draft import delete_abandoned_drafts
+
+        post_new_single_value(self, name='Drafted', button='add_query')
+        report = Report.objects.get(name='Drafted')
+        self.assertTrue(report.draft)
+        draft = MultiQueryModalMixin.draft_check(report.pk, self.user.pk)
+        post_new_single_value(self, slug=f'pk-{report.pk}-new-True-draft-{draft}', name='Drafted')
+        report.refresh_from_db()
+        self.assertFalse(report.draft)  # its Save keeps it
+        # Drafts left a day go as a new one's made; one newer, a kept report, and one used on two dashboards stay.
+        old = timezone.now() - timezone.timedelta(days=2)
+        left = self.single_value('left')
+        newer = self.single_value('newer')
+        used = self.single_value('used')
+        kept = self.single_value('kept')
+        Report.objects.filter(pk__in=[left.pk, used.pk]).update(draft=True, created=old)
+        Report.objects.filter(pk=newer.pk).update(draft=True)
+        Report.objects.filter(pk=kept.pk).update(created=old)
+        self.on(self.dashboard('One'), used)
+        self.on(self.dashboard('Two'), used)
+        post_new_single_value(self, name='Another', button='add_query')
+        self.assertEqual(
+            set(Report.objects.values_list('name', flat=True)), {'Drafted', 'newer', 'used', 'kept', 'Another'}
+        )
+        self.assertEqual(delete_abandoned_drafts(), 0)
+        Report.objects.filter(name='Another').update(created=old)
+        out = io.StringIO()
+        call_command('delete_abandoned_drafts', stdout=out)
+        self.assertIn('Deleted 1 ', out.getvalue())
+
+    def test_a_draft_put_on_a_dashboard_is_kept_and_a_multi_values_style_lets_it_go(self):
+        from advanced_report_builder.models import MultiCellStyle, MultiValueReport
+        from advanced_report_builder.views.draft import delete_abandoned_drafts
+
+        old = timezone.now() - timezone.timedelta(days=2)
+        # Left as a draft in the reports area, then put on a dashboard with Add Report: put to use.
+        used = self.single_value('used')
+        Report.objects.filter(pk=used.pk).update(draft=True, created=old)
+        dashboard = self.dashboard()
+        url = reverse('advanced_report_builder:add_dashboard_report', kwargs={'slug': str(dashboard.pk)})
+        self.client.post(url, {'report': str(used.pk)}, **AJAX)
+        # A multi value draft with a default cell style (protected): deleted all the same.
+        multi = MultiValueReport.objects.create(name='multi', rows=1, columns=1)
+        style = MultiCellStyle.objects.create(multi_value_report=multi, name='style')
+        MultiValueReport.objects.filter(pk=multi.pk).update(default_multi_cell_style=style)
+        Report.objects.filter(pk=multi.pk).update(draft=True, created=old)
+        self.assertEqual(delete_abandoned_drafts(), 1)
+        self.assertEqual(list(Report.objects.values_list('name', flat=True)), ['used'])
+
+    def test_a_copy_of_a_draft_is_not_one(self):
+        report = self.single_value('a draft')
+        Report.objects.filter(pk=report.pk).update(draft=True)
+        url = reverse('advanced_report_builder:duplicate_report_modal', kwargs={'slug': f'pk-{report.pk}'})
+        self.client.post(url, {'button': 'duplicate'}, **AJAX)
+        self.assertFalse(Report.objects.exclude(pk=report.pk).get().draft)
+
     def test_a_form_with_errors_is_not_saved_for_a_version(self):
         reports = Report.objects.count()
         post_new_single_value(self, decimal_places='lots', button='add_query')
