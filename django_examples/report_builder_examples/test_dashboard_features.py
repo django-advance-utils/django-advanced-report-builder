@@ -1440,7 +1440,22 @@ class DuplicateOnTheDashboardTests(DashboardTestData):
         report = self.single_value('contracts', shared=True)
         first = self.on(board, report, size=DisplaySizeOption.LARGE, name_override='Signed', grid_w=6, grid_x=6)
         last = self.on(board, self.single_value('last'))
-        self.assertIn('Duplicate', self.client.get(self.url(first), **AJAX).content.decode())
+        html = self.client.get(self.url(first), **AJAX).content.decode()
+        # At the modal's foot, with its own buttons: after Submit and Delete, before Cancel.
+        top, foot = html.split('form-buttons', 1)
+        self.assertNotIn('duplicate_report', top)
+        self.assertLess(foot.index('Delete'), foot.index('duplicate_report'))
+        self.assertLess(foot.index('duplicate_report'), foot.index('Cancel'))
+        # Opened to view (or view then edit): django_modals' own buttons for that, no Submit, Duplicate still there.
+        for mode, own in (('view', None), ('viewedit', 'make_edit')):
+            url = reverse(
+                'advanced_report_builder:dashboard_report_modal', kwargs={'slug': f'pk-{first.pk}-modal-{mode}'}
+            )
+            foot = self.client.get(url, **AJAX).content.decode().split('form-buttons', 1)[1]
+            self.assertNotIn('Submit', foot)
+            self.assertLess(foot.index('duplicate_report'), foot.index('Cancel'))
+            if own:
+                self.assertLess(foot.index(own), foot.index('duplicate_report'))
         question = self.client.post(self.url(first), {'button': 'duplicate_report'}, **AJAX)
         self.assertIn('confirm_duplicate_report', json.dumps(question.json()))
         response = self.client.post(

@@ -113,7 +113,8 @@ shows the shared ones with `table.filter = {'shared': True}`.
 
 ### Duplicate
 
-A report's dashboard **Edit** also offers **Duplicate**, for example to try another version of a report next to it.
+A report's dashboard **Edit** also offers **Duplicate**, among the buttons at the foot of its settings, for example to
+try another version of a report next to it.
 After asking, it does this:
 - copies the report (as the Reports list's Duplicate does, named "Copy …"), with its own copy of each of its options;
 - puts the copy right after the original, with the same settings on this dashboard: size, version shown, font, link,
