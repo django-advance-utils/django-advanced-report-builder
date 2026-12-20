@@ -162,6 +162,11 @@ draft away, with everything added to it, as if it had never been started. While 
 page asks first. Only the user who made a draft can throw it away, within a day, and only while it is on no dashboard
 but the one it was made from: its slug carries a check made from the report's id and the user's.
 
+A draft is marked on the report (`Report.draft`) until its editor's Save. One left a day, its editor closed without
+Save or Cancel (the browser closed, say), is deleted as the next draft is made, or by
+`python manage.py delete_abandoned_drafts` (for a daily cron job, on a site where few reports are made). A draft that
+has been put on more than one dashboard is kept.
+
 An editor gets this from `DraftFlowMixin` (`advanced_report_builder.views.draft`): `child_editors` names each part's
 editor (`{button: (url name, slug key)}`), `button_<button>` calls `open_child_editor(button)`, a new report's form
 shows `child_editor_button(...)` for each, and its save ends with `finish_save(created)`.
