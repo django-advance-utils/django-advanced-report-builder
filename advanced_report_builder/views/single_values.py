@@ -43,6 +43,7 @@ from advanced_report_builder.utils import (
     get_report_builder_class,
     get_single_value_icons,
     get_template_type_class,
+    target_bar_colour,
     tile_text_colours,
 )
 from advanced_report_builder.variable_date import VariableDate
@@ -215,6 +216,15 @@ class SingleValueView(ValueBaseView):
         context['tile_text'], context['tile_ink'] = tile_text_colours(
             context['tile_colour'], text_colour=self.get_tile_text_colour()
         )
+        target_data = self.table.target_data
+        if target_data:
+            # Seen on the tile, whatever its colour: not the tile's own colour on a solid one.
+            target_data['colour'] = target_bar_colour(
+                target_data.get('colour') or '008000',
+                context['tile_colour'],
+                context['tile_fill'],
+                context['tile_text'],
+            )
         context['tile_icon'] = self.get_tile_icon()
         context['tile_style'] = self.chart_report.template_style or ''
         context['tile_extras'] = self.get_style_extras(context['tile_style'])
