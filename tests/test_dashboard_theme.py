@@ -252,6 +252,20 @@ def test_a_tiles_edit_button_covers_nothing_and_a_grid_box_fits_its_tile(authent
             assert page.locator('.grid-stack-item').count() == 4
             assert page.evaluate(scrolled) == 0, path
         assert page.evaluate(covered) == [], slug
+    # One box resized by hand keeps its size; saving that (every box's place) leaves the others still fitting.
+    open_page(page, '/dashboards/edit/tile_grid/')
+    item = page.locator('.grid-stack-item').first
+    item.hover()
+    handle = item.locator('.ui-resizable-se').bounding_box()
+    page.mouse.move(handle['x'] + handle['width'] / 2, handle['y'] + handle['height'] / 2)
+    page.mouse.down()
+    page.mouse.move(handle['x'], handle['y'] + 160, steps=15)
+    page.mouse.up()
+    page.wait_for_load_state('networkidle')
+    page.wait_for_timeout(500)
+    open_page(page, '/dashboards/tile_grid/')
+    assert page.locator('.grid-stack-item[data-arb-fit="1"]').count() == 3
+    assert page.locator('.grid-stack-item').first.get_attribute('data-arb-fit') is None
 
 
 def test_a_grid_dashboards_boxes_are_resized_in_edit_mode_and_kept(authenticated_page):

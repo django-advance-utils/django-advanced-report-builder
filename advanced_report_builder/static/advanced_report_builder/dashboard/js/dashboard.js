@@ -93,10 +93,13 @@ $(document).ready(function () {
                 if (!content || !node || !cell) return;
                 // The tile fills the box, so the box's scroll height leaves out the tile's own bottom padding: what the
                 // tile needs is where it starts in the box plus its own scroll height (which has its padding).
+                // Its borders too (scrollHeight leaves them out).
                 var tile = content.querySelector('.dashboard-tile');
-                var needed = tile
-                    ? tile.getBoundingClientRect().top - content.getBoundingClientRect().top + content.scrollTop + tile.scrollHeight
-                    : content.scrollHeight;
+                var needed = content.scrollHeight;
+                if (tile) {
+                    var offset = tile.getBoundingClientRect().top - content.getBoundingClientRect().top + content.scrollTop;
+                    needed = Math.max(needed, offset + tile.scrollHeight + tile.offsetHeight - tile.clientHeight);
+                }
                 if (needed <= content.clientHeight + 1) return;
                 var rows = Math.ceil((needed + 2 * margin) / cell);
                 if (rows > node.h) grid.update(this, {h: rows});
@@ -113,9 +116,13 @@ $(document).ready(function () {
             if (grid.getColumn() !== 12) return;
             // A box still fitting its tile is saved with no height (0), so it goes on fitting (to a new style, a
             // description, a bigger font, a narrower screen) rather than keep the height it had here.
+            // (grid.save's nodes are plain copies, without their element: which fit is read from the page.)
+            var fitting = {};
+            $(grid.el).find('.grid-stack-item[data-arb-fit="1"]').each(function () {
+                fitting[this.getAttribute('gs-id')] = true;
+            });
             var items = grid.save(false).map(function (node) {
-                var fits = node.el && node.el.getAttribute('data-arb-fit') === '1';
-                return {id: node.id, x: node.x, y: node.y, w: node.w, h: fits ? 0 : node.h};
+                return {id: node.id, x: node.x, y: node.y, w: node.w, h: fitting[String(node.id)] ? 0 : node.h};
             });
             ajax_helpers.post_json({data: {ajax: 'save_grid', items: items}});
         };
