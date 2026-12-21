@@ -13,7 +13,7 @@ from collections import defaultdict
 
 from django.db.models import Q
 
-from advanced_report_builder.ai import dashboards, existing, kinds
+from advanced_report_builder.ai import dashboards, existing, kinds, options
 from advanced_report_builder.ai.host import get_host
 from advanced_report_builder.models import Dashboard, DashboardReport, Report, ReportQuery
 
@@ -79,6 +79,7 @@ def build(resolved, *, request_id, prefix=''):
             continue
         name = f'{prefix}{spec["name"]}'
         report = kinds.get(spec['kind']).build(spec, name, note, number=numbers[spec['kind']])
+        options.save_options(report, spec.get('options'))
         numbers[spec['kind']] += 1
         if spec.get('replaces'):
             _carry_over(spec['replaces'], report)
@@ -203,7 +204,9 @@ def _edit(spec, prefix):
     typed = getattr(report, report.instance_type)
     if spec['name']:
         typed.name = f'{prefix}{spec["name"]}' if prefix and not spec['name'].startswith(prefix) else spec['name']
-    return kinds.get(spec['kind']).change(spec, typed, prefix)
+    changed = kinds.get(spec['kind']).change(spec, typed, prefix)
+    options.save_options(changed, spec.get('options'))
+    return changed
 
 
 #: Everything about a dashboard slot that a person can change: what Undo compares and puts back. All

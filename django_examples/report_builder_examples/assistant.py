@@ -62,7 +62,10 @@ def tools():
     return [
         {
             'name': 'list_report_types',
-            'description': 'Every report type a report can be built on (the data it lists): its slug and name.',
+            'description': (
+                'Every report type a report can be built on (the data it lists): its slug and name. Also the '
+                "project's custom views, if it has any: what a custom report can be drawn by."
+            ),
             'input_schema': _object({}),
         },
         {
@@ -161,7 +164,10 @@ class Turn:
 
     # --- The tools -----------------------------------------------------------------------------------
     def list_report_types(self, inputs):
-        return catalogue.report_types(), 'Listed the report types'
+        found = {'report_types': catalogue.report_types()}
+        if views := catalogue.custom_views():
+            found['custom_views'] = views
+        return found, 'Listed the report types'
 
     def search_report_type(self, inputs):
         found = self.catalogue(inputs['report_type']).search(inputs.get('text', ''))

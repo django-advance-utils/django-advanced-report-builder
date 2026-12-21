@@ -37,6 +37,7 @@ from advanced_report_builder.ai.existing import (
     visible_reports,
 )
 from advanced_report_builder.ai.kinds.kanban import split_windows as split_windows
+from advanced_report_builder.ai.options import OPTIONS_SCHEMA
 from advanced_report_builder.ai.rules import filter_rule as filter_rule
 from advanced_report_builder.ai.rules import version_base as version_base
 from advanced_report_builder.ai.rules import with_rules as with_rules
@@ -126,6 +127,7 @@ def plan_schema():
                             'description': 'Share of a dashboard row. Tiles: the width of each tile.',
                         },
                         'top': {'type': 'boolean', 'description': 'Put at the top of the dashboard (headline tiles).'},
+                        'options': OPTIONS_SCHEMA,
                         'card': {
                             **dashboards.CARD_SCHEMA,
                             'description': (
@@ -224,21 +226,30 @@ def resolve_plan(plan, user=None, catalogues=None):
                 errors.append(f'{where}: {error}')
                 continue
             report = {**report, 'report_type': existing.report_type.slug if existing.report_type else ''}
+        kind = kinds.get(report.get('kind')) if existing is None else None
+        if existing is None:
+            if kind is None:
+                errors.append(f'{where}: kind must be one of {", ".join(kinds.names())}.')
+                continue
+            kinds.check_owned(report, kind, where, errors)
         slug = report.get('report_type', '')
-        catalogue = _catalogue_for(slug, catalogues, where, errors)
-        if catalogue is None:
-            continue
+        if kind is not None and not kind.needs_report_type and not slug:
+            # It gives its own report types (each cell's), or none (a custom report's view): it checks them.
+            catalogue = None
+        else:
+            catalogue = _catalogue_for(slug, catalogues, where, errors)
+            if catalogue is None:
+                continue
         if existing is not None:
             kind = kinds.for_instance_type(existing.instance_type)
             kinds.check_owned(report, kind, where, errors)
-            resolved.append(kind.resolve_change(report, existing, catalogue, where, errors))
+            spec = kind.resolve_change(report, existing, catalogue, where, errors)
+            resolved.append({**spec, 'options': kind.resolve_options(report, catalogue, where, errors)})
             continue
-        kind = kinds.get(report.get('kind'))
-        if kind is None:
-            errors.append(f'{where}: kind must be one of {", ".join(kinds.names())}.')
-            continue
-        kinds.check_owned(report, kind, where, errors)
-        resolved.append({**kind.resolve_new(report, catalogue, where, errors, catalogues), 'source_index': index})
+        spec = kind.resolve_new(report, catalogue, where, errors, catalogues)
+        if catalogue is not None:
+            spec['options'] = kind.resolve_options(report, catalogue, where, errors)
+        resolved.append({**spec, 'source_index': index})
     dashboard = None
     if plan.get('dashboard_id'):
         dashboard = visible_dashboards(user).filter(pk=plan['dashboard_id']).first() if user else None

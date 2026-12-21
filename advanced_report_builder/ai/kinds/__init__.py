@@ -23,6 +23,8 @@ DEFAULT_KINDS = (
     'advanced_report_builder.ai.kinds.funnel.FunnelKind',
     'advanced_report_builder.ai.kinds.kanban.KanbanKind',
     'advanced_report_builder.ai.kinds.calendar.CalendarKind',
+    'advanced_report_builder.ai.kinds.multi.MultiValueKind',
+    'advanced_report_builder.ai.kinds.custom.CustomKind',
 )
 
 _registry = None

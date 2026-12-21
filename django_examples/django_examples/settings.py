@@ -142,6 +142,16 @@ STATIC_URL = '/static/'
 
 REPORT_BUILDER_DETAIL_URL_NAME = 'report_builder_examples:view_report'
 REPORT_BUILDER_DASHBOARD_URL_NAME = 'report_builder_examples:view_dashboard'
+
+# The custom report views the report assistant may build a custom report on (views/custom.py): what each shows and
+# the report type it draws, if any.
+ADVANCED_REPORT_BUILDER_AI_CUSTOM_VIEWS = {
+    'custom_with_query': {
+        'description': "Companies in a table of the project's own, narrowed by the report's filters.",
+        'report_type': 'company',
+    },
+    'custom1': {'description': 'A fixed tile that says "A custom report": a placeholder.', 'report_type': None},
+}
 # One theme for every dashboard and report page: 'modern' or 'classic', or a function decided in code for each request.
 # Here the function (report_builder_examples/themes.py) gives what was picked in the menu's Theme dropdown; the
 # REPORT_BUILDER_THEME environment variable can fix one instead.
