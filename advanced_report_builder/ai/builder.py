@@ -62,7 +62,13 @@ def build(resolved, *, request_id, prefix=''):
             # Locked and read afresh inside the build's transaction: the copy the plan was checked
             # against may be minutes old, and an edit saved since must be neither overwritten by this
             # change nor missing from the snapshot Undo puts back.
-            spec['edit'] = Report.objects.select_for_update().get(pk=spec['edit'].pk)
+            locked = Report.objects.select_for_update().filter(pk=spec['edit'].pk).first()
+            if locked is None:
+                raise existing.ExistingError(
+                    f'Report {spec["edit"].pk} has been deleted since the plan was checked. Look again with '
+                    'find_existing.'
+                )
+            spec['edit'] = locked
             saved = existing.snapshot(spec['edit'])
             changed.append(_edit(spec, prefix))
             edits.append(spec)
@@ -188,7 +194,7 @@ def _edit(spec, prefix):
 #: of it, so that a change to any of it after the request counts as theirs and is kept.
 SLOT_FIELDS = (
     'report_id', 'report_query_id', 'order', 'top', 'display_option', 'name_override', 'size', 'show_versions',
-    'show_options', 'options',
+    'show_options', 'options', 'grid_x', 'grid_y', 'grid_w', 'grid_h', 'link_text', 'link_url',
 )  # fmt: skip
 
 
@@ -224,10 +230,7 @@ def _check_still_placed(dashboard, resolved, made):
 
 
 #: Everything a dashboard slot is made of: what Undo needs to put one back that was taken off.
-SLOT_ROW = (
-    'id', 'dashboard_id', 'report_id', 'report_query_id', 'order', 'top', 'name_override', 'display_option',
-    'size', 'show_versions', 'show_options', 'options',
-)  # fmt: skip
+SLOT_ROW = ('id', 'dashboard_id', *SLOT_FIELDS)
 
 
 def _take_off(dashboard, report_ids):

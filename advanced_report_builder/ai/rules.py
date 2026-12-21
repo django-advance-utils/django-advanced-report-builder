@@ -74,10 +74,12 @@ def _choice(filter_id, choices, value):
 
 def _coerce(value, value_type):
     if value_type == 'integer':
+        # The query builder types every number field 'integer', decimals too: 4.5 stays 4.5, not 4.
         try:
-            return int(value)
+            number = float(value)
         except (TypeError, ValueError) as error:
-            raise CatalogueError(f'"{value}" is not a whole number.') from error
+            raise CatalogueError(f'"{value}" is not a number.') from error
+        return int(number) if number.is_integer() else number
     if value_type == 'double':
         try:
             return float(value)

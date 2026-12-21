@@ -18,11 +18,11 @@ import json
 import re
 import threading
 import time
+from importlib import import_module
 from urllib.parse import urlencode
 
 from django.conf import settings
 from django.contrib.auth import BACKEND_SESSION_KEY, HASH_SESSION_KEY, SESSION_KEY
-from django.contrib.sessions.backends.db import SessionStore
 from django.core.handlers.base import BaseHandler
 from django.core.signals import got_request_exception
 from django.db import DatabaseError, connection, transaction
@@ -132,7 +132,8 @@ class ReportRenderer:
         self.schema_name = getattr(connection, 'schema_name', None)
         self.handler = BaseHandler()
         self.handler.load_middleware()
-        self.session = SessionStore()
+        # The project's own session engine: a session in another store would not be the one the page reads.
+        self.session = import_module(settings.SESSION_ENGINE).SessionStore()
         self.session[SESSION_KEY] = str(user.pk)
         self.session[BACKEND_SESSION_KEY] = settings.AUTHENTICATION_BACKENDS[0]
         self.session[HASH_SESSION_KEY] = user.get_session_auth_hash()

@@ -24,7 +24,7 @@ from django.urls import reverse
 from django.utils.module_loading import import_string
 
 from advanced_report_builder.filter_query import FilterQueryMixin
-from advanced_report_builder.models import Dashboard, Report, ReportQuery
+from advanced_report_builder.models import Dashboard, DashboardReport, Report, ReportQuery
 from advanced_report_builder.restrict import get_restrict_hook
 
 
@@ -90,9 +90,28 @@ class ReportAssistantHost:
     #: Changed on every save, by anyone, without changing the report: left out of a fingerprint.
     FINGERPRINT_IGNORED = ('version', 'modified', 'created')
 
+    def _owned_rows(self, report):
+        """Every other row that is part of ``report``: its options, its queries' orders, and its kind's own rows --
+        a calendar's data sets, a kanban's lanes, a multi value's cells. Not snapshotted (a change in place never
+        touches them), but a fingerprint covers them, so that a report edited there since is seen to be someone's."""
+        rows = self._rows(report)
+        seen = {(type(row), row.pk) for row in rows}
+        owned = []
+        for row in rows:
+            for relation in row._meta.related_objects:
+                if not relation.one_to_many or relation.related_model in (ReportQuery, DashboardReport):
+                    continue
+                for child in relation.related_model._default_manager.filter(**{relation.field.name: row}).order_by(
+                    'pk'
+                ):
+                    if (type(child), child.pk) not in seen:
+                        seen.add((type(child), child.pk))
+                        owned.append(child)
+        return owned
+
     def fingerprint(self, report):
-        """A digest of ``report`` as :meth:`snapshot` sees it, but for what every save changes."""
-        rows = json.loads(serializers.serialize('json', self._rows(report)))
+        """A digest of ``report`` and every row that is part of it, but for what every save changes."""
+        rows = json.loads(serializers.serialize('json', self._rows(report) + self._owned_rows(report)))
         for row in rows:
             for field in self.FINGERPRINT_IGNORED:
                 row['fields'].pop(field, None)

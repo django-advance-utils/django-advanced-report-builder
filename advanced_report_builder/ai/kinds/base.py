@@ -287,12 +287,12 @@ class ReportKind:
     def column_options(self, entries, catalogue, where, errors):
         """{column id: data_attr} for columns given options. Only a table's columns take options: anywhere else they
         are a mistake to point out."""
-        from advanced_report_builder.ai.common import COLUMN_OPTIONS
+        from advanced_report_builder.ai.common import COLUMN_OPTIONS, option_given
 
         for entry in entries or ():
             if not isinstance(entry, dict):
                 continue
-            given = [key for key in COLUMN_OPTIONS if entry.get(key) not in (None, [], False)]
+            given = [key for key in COLUMN_OPTIONS if option_given(entry.get(key))]
             if 'prefix' in entry and entry['prefix'] == '' and 'prefix' not in given:
                 given.append('prefix')
             if given and entry.get('column', '') in catalogue.columns:

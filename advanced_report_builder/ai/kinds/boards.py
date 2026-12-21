@@ -2,6 +2,7 @@
 filters, heading, lines, link and colour, and no query of their own. Each kind gives what differs: a
 calendar's view and dates, a kanban lane's order and date split."""
 
+from django.db import transaction
 from django.db.models import Q
 
 from advanced_report_builder.ai.common import (
@@ -160,17 +161,19 @@ def _check_lane_size(kind, lane, where, errors):
         # Already refused as too wide: counting every one of its lanes would be work for nothing.
         return
     try:
-        rows = catalogue.queryset(query)
-        if split and split['windows']:
-            start = catalogue.database_field(split['date_field'])
-            end = catalogue.database_field(split['end_date_field']) if split['end_date_field'] else None
-            counts = []
-            for since, until in split['windows']:
-                window = Q((f'{end or start}__gte', since)) & Q((f'{start}__lt', until))
-                counts.append(rows.filter(window).order_by()[: limit + 1].count())
-            fullest = max(counts)
-        else:
-            fullest = rows.order_by()[: limit + 1].count()
+        # In a savepoint: a query the database refuses would otherwise leave the caller's transaction aborted.
+        with transaction.atomic():
+            rows = catalogue.queryset(query)
+            if split and split['windows']:
+                start = catalogue.database_field(split['date_field'])
+                end = catalogue.database_field(split['end_date_field']) if split['end_date_field'] else None
+                counts = []
+                for since, until in split['windows']:
+                    window = Q((f'{end or start}__gte', since)) & Q((f'{start}__lt', until))
+                    counts.append(rows.filter(window).order_by()[: limit + 1].count())
+                fullest = max(counts)
+            else:
+                fullest = rows.order_by()[: limit + 1].count()
     except Exception:  # noqa: BLE001 -- a lane that cannot be counted is left to the render check
         return
     if fullest > limit:
