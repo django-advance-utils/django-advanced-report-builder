@@ -1172,6 +1172,50 @@ class ReportPreviewTests(DashboardTestData):
         self.assertIn('contracts (Signed)', self.post_preview(report, preview_version=str(other.pk)))
 
 
+# ---- the icon: one chooser ----
+
+
+class IconChooserTests(DashboardTestData):
+    def setUp(self):
+        self.client.force_login(self.user)
+
+    def saved(self, name, **changes):
+        post_new_single_value(self, name=name, **changes)
+        return SingleValueReport.objects.get(name=name)
+
+    def test_picking_an_icon_is_all_it_takes(self):
+        report = self.saved('Truck', icon_choice='icon:truck')
+        self.assertEqual((report.icon_type, report.icon_name), (SingleValueReport.IconType.LIST, 'truck'))
+
+    def test_none_and_automatic_are_in_the_same_list(self):
+        self.assertEqual(self.saved('Auto', icon_choice='auto').icon_type, SingleValueReport.IconType.AUTOMATIC)
+        self.assertEqual(self.saved('Plain', icon_choice='none').icon_type, SingleValueReport.IconType.NONE)
+        # Cleared with the chooser's x: no icon, whatever the hidden fields still say.
+        cleared = self.saved('Cleared', icon_choice='', icon_type=SingleValueReport.IconType.LIST, icon_name='truck')
+        self.assertEqual(cleared.icon_type, SingleValueReport.IconType.NONE)
+
+    def test_an_image_still_needs_one(self):
+        self.assertIn('Please choose an image', post_new_single_value(self, name='No image', icon_choice='image'))
+
+    def test_an_icon_not_in_the_list_is_refused(self):
+        self.assertIn('Select a valid choice', post_new_single_value(self, name='Odd', icon_choice='icon:nope'))
+
+    def test_the_editor_opens_on_the_reports_own_icon(self):
+        listed = self.single_value('listed', icon_type=SingleValueReport.IconType.LIST, icon_name='truck')
+        html = self.modal_html('advanced_report_builder:single_value_modal', f'pk-{listed.pk}')
+        self.assertRegex(html, r'<option value="icon:truck"[^>]*selected')
+        self.assertNotIn('Choose icon', html)
+        self.assertIn('type="hidden" name="icon_type" value="2"', html)
+        auto = self.single_value('auto', icon_type=SingleValueReport.IconType.AUTOMATIC)
+        html = self.modal_html('advanced_report_builder:single_value_modal', f'pk-{auto.pk}')
+        self.assertRegex(html, r'<option value="auto"[^>]*selected')
+        # Font Awesome classes are offered only to a report that already has them.
+        self.assertNotIn('value="custom"', html)
+        own = self.single_value('own', icon_type=SingleValueReport.IconType.CUSTOM, icon='fas fa-truck')
+        html = self.modal_html('advanced_report_builder:single_value_modal', f'pk-{own.pk}')
+        self.assertRegex(html, r'<option value="custom"[^>]*selected')
+
+
 # ---- a new report: versions added before it's saved, and one Save ----
 
 

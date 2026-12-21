@@ -2,6 +2,7 @@
 follow the font size, the icon list's icons) and the flows through the modals (Add Report's Other..., the Theme menu).
 The server's side of them is tested in report_builder_examples/test_dashboard_features.py."""
 
+import re
 import subprocess
 
 import pytest
@@ -92,13 +93,20 @@ def test_the_icon_list_shows_each_icon(authenticated_page):
     tile.locator('.dashboard-tile-buttons').get_by_text('Edit').click()
     modal_ready(page, 'Edit the report')
     page.get_by_text('Edit the report').click()
-    modal_ready(page, 'Choose icon')
-    expect(page.locator('#select2-id_icon_name-container i')).to_have_class('fas fa-coins')
-    page.locator('#select2-id_icon_name-container').click()
-    options = page.locator('#select2-id_icon_name-results li')
+    modal_ready(page, 'Template style')
+    expect(page.locator('#select2-id_icon_choice-container i')).to_have_class('fas fa-coins')
+    page.locator('#select2-id_icon_choice-container').click()
+    options = page.locator('#select2-id_icon_choice-results li')
     expect(options.first).to_be_visible()
+    # None, Automatic and an image first, then every icon, each with its picture.
     assert options.count() > 50
-    assert page.locator('#select2-id_icon_name-results li i').count() == options.count()  # each with its icon
+    expect(options.nth(0)).to_have_text('None')
+    expect(options.nth(1)).to_contain_text('Automatic')
+    expect(options.nth(2)).to_contain_text('Upload an image')
+    assert page.locator('#select2-id_icon_choice-results li i.fas').count() == options.count() - 3
+    # Picking one is all it takes: it shows large beside the chooser.
+    page.locator('#select2-id_icon_choice-results li').filter(has_text='Truck').first.click()
+    expect(page.locator('#arb_icon_preview i')).to_have_class(re.compile('fa-truck'))
 
 
 def test_other_makes_a_new_report_on_the_dashboard(authenticated_page):
