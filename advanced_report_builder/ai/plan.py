@@ -13,7 +13,7 @@ filters, versions, widths -- and what a plan does to a dashboard: placing, repla
 
 import json
 
-from advanced_report_builder.ai import kinds
+from advanced_report_builder.ai import dashboards, kinds
 from advanced_report_builder.ai.common import (
     _COLUMN,
     _FILTER,
@@ -126,6 +126,13 @@ def plan_schema():
                             'description': 'Share of a dashboard row. Tiles: the width of each tile.',
                         },
                         'top': {'type': 'boolean', 'description': 'Put at the top of the dashboard (headline tiles).'},
+                        'card': {
+                            **dashboards.CARD_SCHEMA,
+                            'description': (
+                                'A new report only: its card on the dashboard. To change the card of a report '
+                                'already there, use arrange.'
+                            ),
+                        },
                         **kinds.schema(),
                     },
                     'required': ['kind', 'name'],
@@ -139,12 +146,14 @@ def plan_schema():
                     'report list; nothing is deleted.'
                 ),
             },
+            'dashboard': dashboards.DASHBOARD_SCHEMA,
             'arrange': {
                 'type': 'array',
                 'description': (
-                    'Move or resize reports already on the dashboard (dashboard_id). after: put this report '
-                    'straight after that one. top: true moves it into the top row (headline tiles), false out of '
-                    'it; without after it goes first there. width: its share of a row there.'
+                    'Move, resize or change the cards of reports already on the dashboard (dashboard_id). after: put '
+                    'this report straight after that one. top: true moves it into the top row (headline tiles), '
+                    'false out of it; without after it goes first there. width: its share of a row there. card: its '
+                    'title, size, text size, link, dropdowns and box on a grid.'
                 ),
                 'items': {
                     'type': 'object',
@@ -153,6 +162,7 @@ def plan_schema():
                         'after': {'type': ['integer', 'null']},
                         'top': {'type': ['boolean', 'null']},
                         'width': {'type': 'string', 'enum': list(WIDTHS)},
+                        'card': dashboards.CARD_SCHEMA,
                     },
                     'required': ['report_id'],
                 },
@@ -191,7 +201,7 @@ def resolve_plan(plan, user=None, catalogues=None):
             reports = None
     if not isinstance(reports, list) or not all(isinstance(report, dict) for report in reports):
         raise PlanErrors(['reports must be a list of report objects, not text.'])
-    if not reports and not plan.get('arrange') and not plan.get('remove'):
+    if not reports and not plan.get('arrange') and not plan.get('remove') and not plan.get('dashboard'):
         errors.append('The plan has no reports.')
     if len(reports) > MAX_REPORTS:
         errors.append(f'At most {MAX_REPORTS} reports in one plan.')
@@ -237,14 +247,24 @@ def resolve_plan(plan, user=None, catalogues=None):
     _check_replacements(reports[:MAX_REPORTS], resolved, seen_ids, dashboard, user, errors)
     _check_after(reports[:MAX_REPORTS], resolved, dashboard, errors)
     replaced = {spec['replaces'] for spec in resolved if spec.get('replaces')}
-    arrange = _check_arrange(plan.get('arrange'), dashboard, errors, replaced)
+    dashboard_settings = dashboards.resolve_dashboard(plan.get('dashboard'), dashboard, errors)
+    layout = dashboard_settings.get('layout') or (dashboard.layout if dashboard else dashboards.LAYOUTS['rows'])
+    grid = layout == dashboards.LAYOUTS['grid']
+    _check_cards(reports[:MAX_REPORTS], resolved, dashboard, plan.get('dashboard_name'), grid, errors)
+    arrange = _check_arrange(plan.get('arrange'), dashboard, errors, replaced, grid)
     remove = _check_remove(plan.get('remove'), dashboard, errors, reports[:MAX_REPORTS], arrange, replaced)
     dashboard_name = (_as_text(plan.get('dashboard_name'), 'dashboard_name', errors) or '').strip() or None
     if dashboard_name and len(dashboard_name) > MAX_NAME:
         errors.append(f'The dashboard name can be at most {MAX_NAME} characters.')
+    if dashboard_settings and dashboard is None:
+        if not dashboard_name:
+            errors.append('dashboard settings need the dashboard: a new one (dashboard_name) or dashboard_id.')
+        elif not any('source_index' in spec for spec in resolved):
+            errors.append('A new dashboard is made to hold new reports: give it some, or use dashboard_id.')
     if errors:
         raise PlanErrors(errors)
     return {
+        'dashboard_settings': dashboard_settings,
         'dashboard_name': None if dashboard else dashboard_name,
         'dashboard': dashboard,
         'reports': resolved,
@@ -279,6 +299,23 @@ def _check_after(reports, resolved, dashboard, errors):
             by_index[index]['after'] = after
 
 
+def _check_cards(reports, resolved, dashboard, dashboard_name, grid, errors):
+    """Each new report's ``card``: on a dashboard, as the dashboard (a grid or not) allows."""
+    by_index = {spec['source_index']: spec for spec in resolved if 'source_index' in spec}
+    for index, report in enumerate(reports):
+        if not isinstance(report, dict) or report.get('card') in (None, {}):
+            continue
+        where = f'Report {index + 1} ("{report.get("name", "")}")'
+        if report.get('report_id'):
+            errors.append(f"{where}: card is for a new report; change this one's card with arrange.")
+        elif dashboard is None and not dashboard_name:
+            errors.append(f'{where}: card needs a dashboard to be on: dashboard_name or dashboard_id.')
+        elif index in by_index:
+            spec = by_index[index]
+            tiles = kinds.get(spec['kind']).slot_per_query
+            spec['card'] = dashboards.resolve_card(report['card'], where, errors, grid=grid, tiles=tiles)
+
+
 def _check_remove(remove, dashboard, errors, reports, arrange, replaced):
     """The reports to take off the plan's dashboard, checked: each on it, and not wanted there as well."""
     if not remove:
@@ -305,7 +342,7 @@ def _check_remove(remove, dashboard, errors, reports, arrange, replaced):
     return checked
 
 
-def _check_arrange(arrange, dashboard, errors, replaced=frozenset()):
+def _check_arrange(arrange, dashboard, errors, replaced=frozenset(), grid=False):
     """The moves and resizes of reports already on the plan's dashboard, checked."""
     if not arrange:
         return []
@@ -335,10 +372,14 @@ def _check_arrange(arrange, dashboard, errors, replaced=frozenset()):
         if top is not None and not isinstance(top, bool):
             errors.append(f'{where}: top must be true or false.')
             continue
-        if after is None and width is None and top is None:
-            errors.append(f'{where}: give after, top, width or a mix.')
-            continue
         slots = DashboardReport.objects.filter(dashboard=dashboard, report_id=report_id)
+        kind = kinds.for_instance_type(slots.first().report.instance_type)
+        tiles = slots.count() > 1 or bool(kind and kind.slot_per_query)
+        card = dashboards.resolve_card(move.get('card'), where, errors, grid=grid, tiles=tiles)
+        if after is None and width is None and top is None and not card:
+            if move.get('card') in (None, {}):
+                errors.append(f'{where}: give after, top, width, card or a mix.')
+            continue
         if (
             after is not None
             and top is not None
@@ -349,7 +390,7 @@ def _check_arrange(arrange, dashboard, errors, replaced=frozenset()):
                 f'there. Leave top out to go wherever report {after} is.'
             )
             continue
-        if after is None and top is None and not slots.exclude(display_option=WIDTHS[width]).exists():
+        if after is None and top is None and not card and not slots.exclude(display_option=WIDTHS[width]).exists():
             # A move that moves nothing: the summary would claim a change that never happens.
             errors.append(
                 f'{where}: report {report_id} is already {width} wide, so this changes nothing. To move it give '
@@ -359,7 +400,9 @@ def _check_arrange(arrange, dashboard, errors, replaced=frozenset()):
         if any(move['report_id'] == report_id for move in checked):
             errors.append(f'{where}: report {report_id} is arranged twice; give it one entry.')
             continue
-        checked.append({'report_id': report_id, 'after': after, 'top': top, 'width': WIDTHS.get(_text(width))})
+        checked.append(
+            {'report_id': report_id, 'after': after, 'top': top, 'width': WIDTHS.get(_text(width)), 'card': card}
+        )
     _check_arrange_cycles(checked, errors)
     return checked
 

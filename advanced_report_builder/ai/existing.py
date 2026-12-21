@@ -12,11 +12,12 @@ pinned to its queries are kept.
 import hashlib
 import json
 
-from django.db.models import Prefetch
+from django.db.models import Count, Prefetch
 
+from advanced_report_builder.ai import dashboards as dashboard_settings
 from advanced_report_builder.ai import kinds
 from advanced_report_builder.ai.host import get_host
-from advanced_report_builder.models import DashboardReport, Report
+from advanced_report_builder.models import DashboardReport, Report, ReportQuery
 
 
 def _kind_name(instance_type):
@@ -76,7 +77,12 @@ def find(user, text, limit=25):
             for report in reports.order_by('name')[:limit]
         ],
         'dashboards': [
-            {'dashboard_id': dashboard.pk, 'name': dashboard.name, 'layout': layout(dashboard)}
+            {
+                'dashboard_id': dashboard.pk,
+                'name': dashboard.name,
+                **dashboard_settings.describe_dashboard(dashboard),
+                'reports': layout(dashboard),
+            }
             for dashboard in dashboards.order_by('name')[:limit]
         ],
     }
@@ -87,18 +93,29 @@ WIDTH_NAMES = {1: 'full', 2: 'half', 3: 'third', 4: 'quarter', 6: 'sixth'}  # Di
 
 def layout(dashboard):
     """A dashboard's reports in the order it shows them -- top ones first, then left to right, row
-    by row -- with each one's share of a row. A tile report has one entry per tile."""
+    by row -- with each one's share of a row, and its card's settings where they are not every card's. A tile
+    report has one entry per tile."""
     slots = sorted(dashboard.dashboardreport_set.all(), key=lambda slot: (not slot.top, slot.order, slot.pk))
-    return [
-        {
+    versioned = set(
+        ReportQuery.objects.filter(report_id__in={slot.report_id for slot in slots})
+        .values('report_id')
+        .annotate(n=Count('pk'))
+        .filter(n__gt=1)
+        .values_list('report_id', flat=True)
+    )
+    entries = []
+    for slot in slots:
+        entry = {
             'report_id': slot.report_id,
             'name': slot.name_override or slot.report.name,
             'kind': _kind_name(slot.report.instance_type),
             'width': WIDTH_NAMES.get(slot.display_option or dashboard.display_option, 'full'),
             'top': slot.top,
         }
-        for slot in slots
-    ]
+        if card := dashboard_settings.describe_card(slot, versioned=slot.report_id in versioned):
+            entry['card'] = card
+        entries.append(entry)
+    return entries
 
 
 def editable_report(user, report_id):

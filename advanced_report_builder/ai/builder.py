@@ -13,7 +13,7 @@ from collections import defaultdict
 
 from django.db.models import Q
 
-from advanced_report_builder.ai import existing, kinds
+from advanced_report_builder.ai import dashboards, existing, kinds
 from advanced_report_builder.ai.host import get_host
 from advanced_report_builder.models import Dashboard, DashboardReport, Report, ReportQuery
 
@@ -87,9 +87,17 @@ def build(resolved, *, request_id, prefix=''):
     dashboard = resolved.get('dashboard')
     created = None
     # A dashboard is made only to hold new reports: a plan that only changes reports makes none.
+    settings = resolved.get('dashboard_settings') or {}
     if made and dashboard is None and resolved['dashboard_name']:
-        dashboard = created = Dashboard.objects.create(name=f'{prefix}{resolved["dashboard_name"]}', display_option=2)
+        dashboard = created = Dashboard.objects.create(
+            name=f'{prefix}{resolved["dashboard_name"]}', **{'display_option': 2, **settings}
+        )
     layout_changes = []
+    if settings and created is None and dashboard is not None:
+        # Locked and read afresh, as a report is: Undo puts back what it was just before this change.
+        dashboard = Dashboard.objects.select_for_update().get(pk=dashboard.pk)
+        if change := dashboards.change_dashboard(dashboard, settings):
+            layout_changes.append(change)
     versioned = [report.pk for spec, report in zip(edits, changed, strict=True) if spec.get('versions')]
     if versioned:
         # A report given versions shows their dropdown wherever it is on a dashboard, a slot pinned to one
@@ -131,13 +139,21 @@ def build(resolved, *, request_id, prefix=''):
                 DashboardReport.objects.filter(dashboard=dashboard, report_id=move['report_id']).update(
                     display_option=move['width']
                 )
+        for spec, report in made:
+            dashboards.apply_card(DashboardReport.objects.filter(dashboard=dashboard, report=report), spec.get('card'))
+        for move in resolved.get('arrange', []):
+            dashboards.apply_card(
+                DashboardReport.objects.filter(dashboard=dashboard, report_id=move['report_id']), move.get('card')
+            )
         layout_changes += _changes(before, _layout(DashboardReport.objects.filter(dashboard=dashboard)))
     return {
         'reports': [report for _, report in made],
         'changed': changed,
         'snapshots': snapshots,
         # A plan that arranges a dashboard is about it even when it was already laid out as asked.
-        'dashboard': dashboard if made or layout_changes or resolved.get('arrange') or resolved.get('remove') else None,
+        'dashboard': dashboard
+        if made or layout_changes or settings or resolved.get('arrange') or resolved.get('remove')
+        else None,
         'created_dashboard': created,
         'layout_changes': layout_changes,
     }
@@ -355,6 +371,8 @@ def _check_handed_over_slots(layout_changes):
     the replacement, and the slot would go with it -- that edit with it, or the dashboard's place for it."""
     moved = []
     for change in layout_changes or ():
+        if dashboards.is_dashboard_change(change):
+            continue
         if change['after'] is None or change['before']['report_id'] == change['after']['report_id']:
             continue
         if not Report.objects.filter(pk=change['before']['report_id']).exists():
@@ -387,6 +405,10 @@ def _restore_layout(layout_changes):
     # Newest first: a slot changed twice in one build (its dropdown turned on, then moved) is put back
     # through each step in turn.
     for change in reversed(layout_changes or ()):
+        if dashboards.is_dashboard_change(change):
+            # Its own settings: put back only while they are still as the request left them.
+            dashboards.restore_dashboard(change)
+            continue
         if not Report.objects.filter(pk=change['before']['report_id']).exists():
             continue
         if change['after'] is None:

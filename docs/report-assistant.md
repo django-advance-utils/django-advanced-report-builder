@@ -89,6 +89,35 @@ An existing chart can have any of these changed in place. Given a new `value` or
 keep their labels, filters and colours and add up the new way. `read_report` gives every setting, and each series'
 `field` when it adds one up.
 
+## Dashboards
+
+A plan's `dashboard` object sets the dashboard's own settings: on the new dashboard it makes (`dashboard_name`), or
+on the one it gives (`dashboard_id`). Only the settings given change.
+
+| Setting | What it does |
+|---|---|
+| `name` | Renames an existing dashboard. Its address stays the same |
+| `theme` | `classic` or `modern` |
+| `layout` | `rows`, where each report takes a share of a row, or `grid`, where each card can be given its own box |
+| `font_size` | `extra_small`, `small`, `standard`, `large` or `extra_large`, or a percentage of the normal size from 25 to 300 |
+| `width` | The share of a row each report takes unless it has a width of its own |
+
+Each report's `card` sets how it shows on the dashboard. A new report can give one, and `arrange` gives one for a
+report already there:
+
+| Setting | What it does |
+|---|---|
+| `title` | A title on this dashboard instead of the report's name. Not for tiles, whose titles are their items' labels |
+| `size` | `large` doubles its share of a row |
+| `font_size` | Its own text size, as the dashboard's; `""` goes back to the dashboard's |
+| `link_text`, `link_url` | A link at the foot of the card, to a page on the site (`/...`) or a web address (`https://...`); `""` for both takes it off |
+| `show_versions`, `show_options` | Whether its versions and report options dropdowns show |
+| `grid` | On a grid dashboard: its box as `x`, `y`, `w` and `h` in grid cells, 12 columns across. Not for tiles, which have a card each |
+
+`find_existing` (`existing.find`) gives each dashboard's settings, and each card's settings where they differ from
+the defaults. Undo puts a dashboard's settings back only while they're still as the run left them. A setting someone
+has changed since is theirs, and stays.
+
 ## A run, in outline
 
 ```python
@@ -105,7 +134,8 @@ with transaction.atomic():
 ```
 
 Keep `made['snapshots']`, `made['layout_changes']` and the ids of `made['reports']` to undo the run later with
-`builder.undo()`. It refuses (`existing.UndoConflict`) if someone has changed any of it since.
+`builder.undo()`. It refuses (`existing.UndoConflict`) if someone has changed any of it since. `layout_changes`
+covers the dashboard's own settings too, so there is nothing more to keep.
 
 ## Where each part lives
 

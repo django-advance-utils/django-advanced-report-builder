@@ -101,7 +101,7 @@ def tools():
             'name': 'find_existing',
             'description': (
                 'Reports and dashboards whose name contains every word of text, with their ids, and each '
-                "dashboard's layout. Empty text lists the first of each."
+                "dashboard's settings and reports, in order, with their cards. Empty text lists the first of each."
             ),
             'input_schema': _object({'text': {'type': 'string'}}, ['text']),
         },
