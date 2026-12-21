@@ -169,6 +169,38 @@ class ChatTests(AssistantTestBase):
         self.assertEqual(self.chat.messages[-1]['role'], 'user')
         self.assertIn('server log', self.chat.transcript[-1]['text'])
 
+    def test_thinking_from_before_the_site_changed_is_dropped_and_the_chat_goes_on(self):
+        # A chat from before an update: its thinking was made under other tools, which the API won't take back.
+        self.chat.messages = [
+            {'role': 'user', 'content': [{'type': 'text', 'text': 'Hello'}]},
+            {
+                'role': 'assistant',
+                'content': [{'type': 'thinking', 'thinking': '', 'signature': 'x'}, {'type': 'text', 'text': 'Hi'}],
+            },
+            {'role': 'user', 'content': [{'type': 'text', 'text': 'And?'}]},
+            {'role': 'assistant', 'content': [{'type': 'redacted_thinking', 'data': 'x'}]},
+        ]
+        self.chat.save()
+        stale = anthropic.BadRequestError(
+            'messages.1.content.0: Invalid `signature` in `thinking` block. The block is bound to a different '
+            'conversation. The `tools` list differs from the one this block was created with.',
+            response=httpx2.Response(400, request=httpx2.Request('POST', 'https://x')),
+            body=None,
+        )
+        api = self.turn('Make it red', stale, says('Done.'))
+        sent = api.requests[-1]['messages']
+        self.assertEqual(
+            [block['type'] for message in sent for block in message['content']], ['text', 'text', 'text', 'text']
+        )
+        self.assertEqual(self.chat.transcript[-1], {'role': 'assistant', 'text': 'Done.'})
+        # Any other bad request is shown, not retried.
+        other = anthropic.BadRequestError(
+            'messages: bad', response=httpx2.Response(400, request=httpx2.Request('POST', 'https://x')), body=None
+        )
+        api = self.turn('Again', other)
+        self.assertEqual(len(api.requests), 1)
+        self.assertEqual(self.chat.transcript[-1]['role'], 'error')
+
     def test_a_refusal_leaves_nothing_the_next_message_would_trip_on(self):
         refused = mock.Mock(content=[], stop_reason='refusal')
         self.turn('Hello', refused)

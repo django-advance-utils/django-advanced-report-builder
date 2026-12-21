@@ -294,6 +294,45 @@ def _request(config):
     }
 
 
+#: The API's answer when a thinking block is replayed into a conversation it was not made in: here, one whose
+#: system prompt or tools have changed since (the site was updated between two messages of a chat).
+STALE_THINKING = 'bound to a different conversation'
+THINKING_BLOCKS = ('thinking', 'redacted_thinking')
+
+
+def _create(api, chat, request):
+    """Ask the model, with the chat so far. A chat whose earlier thinking was made under another system prompt or
+    tool list (the site updated since) is sent once more without it: that thinking can't be replayed, and the rest of
+    the conversation still stands."""
+    try:
+        return api.beta.messages.create(messages=chat.messages, **request)
+    except anthropic.BadRequestError as error:
+        if STALE_THINKING not in str(error) or not _drop_thinking(chat):
+            raise
+    return api.beta.messages.create(messages=chat.messages, **request)
+
+
+def _drop_thinking(chat):
+    """Take the thinking out of the chat's messages, keeping what was said and done. True if there was any."""
+    dropped = False
+    kept = []
+    for message in chat.messages:
+        content = message['content']
+        if message['role'] == 'assistant' and isinstance(content, list):
+            without = [block for block in content if block.get('type') not in THINKING_BLOCKS]
+            if len(without) != len(content):
+                dropped = True
+                if not without:
+                    # Nothing but thinking: nothing left to say, and the API takes no empty message.
+                    continue
+                message = {**message, 'content': without}
+        kept.append(message)
+    if dropped:
+        chat.messages = kept
+        chat.save(update_fields=['messages'])
+    return dropped
+
+
 def _show(chat, entry):
     chat.transcript.append(entry)
     chat.save(update_fields=['transcript', 'modified'])
@@ -317,7 +356,7 @@ def run_turn(chat_id, text, host, meta=None, api=None):
         turn = Turn(chat, host, meta)
         request = _request(config)
         for _ in range(MAX_STEPS):
-            response = api.beta.messages.create(messages=chat.messages, **request)
+            response = _create(api, chat, request)
             content = [block.to_dict() for block in response.content]
             # A refused or empty reply isn't kept: the API takes no empty assistant message back, and a refusal
             # isn't a turn to build on.
