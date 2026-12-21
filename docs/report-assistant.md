@@ -61,7 +61,7 @@ with its own place on a dashboard. A plan can give everything the single value e
 | `decimal_places` | 0 to 6 |
 | `icon` | `"auto"`, `"none"`, a name from the icon list, or Font Awesome classes such as `"fas fa-truck"` |
 | `style` | `standard`, `gauge`, `progress`, `icon_badge` or `segments`, the styles your project offers. `description` is the line the last three show; `segment_field` (one of `split_fields`) splits a segments tile; `first_item`, `first_by` and `first_descending` (from `model_fields`) choose an icon badge's first record |
-| `columns`, `breakdown_order_by`, `breakdown_descending` | What clicking through lists, and in what order. A column can give `total`, `decimal_places`, `prefix` and `align`, as a table's can; a currency column gets a total line unless given `total: false` |
+| `columns`, `breakdown_order_by`, `breakdown_descending` | What clicking through lists, and in what order. A column can give `total`, `decimal_places`, `prefix` and `align`, as a table's can; a currency column gets a total line unless given `total: false`. A bar chart's click-through columns take the same |
 | `colour`, `text_colour` | The tile's colours |
 
 Each item can also give a `target`, by its slug, and a `colour` of its own. `catalogue.targets()` lists the targets:

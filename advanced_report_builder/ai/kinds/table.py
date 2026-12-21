@@ -462,3 +462,47 @@ class TableKind(ReportKind):
             'descending': not typed.order_by_ascending,
             'page_length': typed.page_length,
         }
+
+
+#: The options a breakdown's columns can take: it lists the rows, so nothing that adds them up or groups them.
+BREAKDOWN_OPTIONS = ('total', 'decimal_places', 'prefix', 'align')
+
+
+def breakdown_columns(columns, options=None, stored=()):
+    """What clicking through lists, as stored: each column with the options the plan gave it, else those it had."""
+    options = options or {}
+    had = {field['field']: field for field in stored or []}
+
+    def column(field, title):
+        if field in options:
+            return _column(field, title, options[field])
+        return {**had[field], 'title': title} if field in had else _column(field, title)
+
+    return [column(field, title) for field, title in columns or []]
+
+
+class BreakdownColumns:
+    """For a kind whose columns are what clicking through lists (a tile's breakdown, a bar's): they take a table's
+    options for what it lists -- a total line, decimal places, a prefix, alignment -- not those that add its rows
+    up; and a currency column gets a total line unless given total false."""
+
+    def column_options(self, entries, catalogue, where, errors):
+        adds_up = ('sum_by', 'group_by', 'filters')
+        for entry in entries or ():
+            if isinstance(entry, dict) and (wrong := [key for key in adds_up if entry.get(key)]):
+                errors.append(
+                    f'{where} column "{entry.get("column", "")}": a breakdown lists the rows, so it takes no '
+                    f'{", ".join(wrong)}; give {", ".join(BREAKDOWN_OPTIONS)}.'
+                )
+        allowed = [
+            {key: value for key, value in entry.items() if key not in adds_up} if isinstance(entry, dict) else entry
+            for entry in entries or ()
+        ]
+        return _column_options(allowed, catalogue, where, errors)
+
+    @staticmethod
+    def breakdown_options(column_options, entries, catalogue, stored=None):
+        """``column_options`` with a total line under the currency columns in ``entries`` -- those not in
+        ``stored`` (the breakdown it has), which keep what they have."""
+        existing = {field['field']: field.get('data_attr', '') for field in stored or []}
+        return with_currency_totals(column_options, entries, catalogue, existing=existing)

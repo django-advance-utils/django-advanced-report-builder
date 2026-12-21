@@ -540,7 +540,7 @@ class TableColumnTests(AssistantTestBase):
                 }
             )
         )
-        self.assertIn("are for a table's columns only", text)
+        self.assertIn('a breakdown lists the rows, so it takes no sum_by', text)
         self.assertIn('page_length is for tables only', text)
 
     def test_columns_are_added_and_taken_out_of_an_existing_table(self):
@@ -1738,3 +1738,28 @@ class CurrencyTotalTests(AssistantTestBase):
         self.assertNotIn('show_totals', self.attrs(typed.breakdown_fields, 'currency_amount'))
         errors = '\n'.join(self.errors({**tiles, 'columns': [{'column': 'currency_amount', 'sum_by': 'sum'}]}))
         self.assertIn('a breakdown lists the rows, so it takes no sum_by', errors)
+
+    def test_a_bar_charts_click_through_totals_money(self):
+        bar = {
+            'kind': 'bar',
+            'name': 'Takings by month',
+            'report_type': 'payment',
+            'date_field': 'date',
+            'period': 'month',
+            'items': [{'label': 'All'}],
+            'columns': ['date', 'company__name', {'column': 'currency_amount', 'align': 'right'}],
+        }
+        report = self.build(bar)['reports'][0]
+        typed = BarChartReport.objects.get(pk=report.pk)
+        self.assertEqual(self.attrs(typed.breakdown_fields, 'currency_amount'), {'alignment': '2', 'show_totals': '1'})
+        self.assertEqual(self.attrs(typed.breakdown_fields, 'date'), {})
+        read = existing.read(self.user, report.pk)['columns']
+        self.assertTrue(read[2]['total'])
+        self.assertEqual(self.draw([report]), [])
+        # A column already there keeps what it has; total false takes it off.
+        self.build({'report_id': report.pk, 'columns': ['currency_amount', 'date']})
+        typed.refresh_from_db()
+        self.assertEqual(self.attrs(typed.breakdown_fields, 'currency_amount'), {'alignment': '2', 'show_totals': '1'})
+        self.build({'report_id': report.pk, 'columns': [{'column': 'currency_amount', 'total': False}]})
+        typed.refresh_from_db()
+        self.assertEqual(self.attrs(typed.breakdown_fields, 'currency_amount'), {'alignment': '2'})
