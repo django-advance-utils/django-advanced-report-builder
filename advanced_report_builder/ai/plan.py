@@ -247,7 +247,8 @@ def resolve_plan(plan, user=None, catalogues=None):
             resolved.append({**spec, 'options': kind.resolve_options(report, catalogue, where, errors)})
             continue
         spec = kind.resolve_new(report, catalogue, where, errors, catalogues)
-        if catalogue is not None:
+        if catalogue is not None or not kind.has_options:
+            # A kind without options refuses them without needing a report type to check them against.
             spec['options'] = kind.resolve_options(report, catalogue, where, errors)
         resolved.append({**spec, 'source_index': index})
     dashboard = None

@@ -1432,6 +1432,7 @@ class OptionsMultiValueAndCustomTests(AssistantTestBase):
                         [{'value': 'median', 'report_type': 'payment'}, {'text': 'x', 'filters': [received()]}],
                     ],
                     'filters': [received()],
+                    'options': [{'name': 'Company', 'field': 'company'}],
                 }
             )
         )
@@ -1443,6 +1444,7 @@ class OptionsMultiValueAndCustomTests(AssistantTestBase):
             'cell A3: value must be one of',
             'cell B3: filters is for a cell with a value',
             'a multi value report has no filters',
+            'a multi value report has no options',
         ):
             self.assertIn(expected, errors)
 
