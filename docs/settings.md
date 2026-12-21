@@ -12,6 +12,15 @@ The Django URL name for the view that renders an individual report.
 REPORT_BUILDER_DETAIL_URL_NAME = 'myapp:view_report'
 ```
 
+### ADVANCED_REPORT_BUILDER_AI_HOST
+
+The `ReportAssistantHost` the report assistant helpers use: an import path, a class or an instance. See
+[Report assistant helpers](report-assistant.md).
+
+```python
+ADVANCED_REPORT_BUILDER_AI_HOST = 'myproject.reports.MyReportAssistantHost'
+```
+
 ### REPORT_BUILDER_DASHBOARD_URL_NAME
 
 The Django URL name for the view that renders a dashboard.

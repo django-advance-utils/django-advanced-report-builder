@@ -1,0 +1,274 @@
+"""What the report assistant can see of a project's reporting: the report types, their columns and
+filters, and the data behind them.
+
+Everything here is read-only and comes from the report builder itself rather than from a second
+description of it. The columns are the ones the report editor offers (``_get_fields``) and the
+filters are the ones its query builder offers (``get_query_builder_report_type_field``), so a plan
+the assistant makes out of them is one a person could have made in the editor -- and a filter rule
+is copied from the builder's own definition, never written by the model.
+"""
+
+from functools import cached_property
+
+from django.apps import apps
+from django.core.exceptions import FieldDoesNotExist, FieldError
+from django.db.models import Count
+
+from advanced_report_builder.ai.host import get_host
+from advanced_report_builder.column_types import CURRENCY_COLUMNS, DATE_FIELDS, LINK_COLUMNS, NUMBER_FIELDS
+from advanced_report_builder.exceptions import ReportError
+from advanced_report_builder.models import ReportType
+from advanced_report_builder.utils import get_report_builder_class
+from advanced_report_builder.views.modals_base import QueryBuilderModalBaseMixin
+
+
+class CatalogueError(ValueError):
+    """A lookup the assistant asked for doesn't exist. The message goes back to the model."""
+
+
+def financial_month():
+    """The month the financial year starts in, as the project's report pages read it (the host's)."""
+    return get_host().financial_month()
+
+
+def report_types():
+    """Every report type a person can build on. No row counts: counting every type's table would be a
+    full count of each on a large database, when only the few shortlisted matter (``count_rows``)."""
+    result = []
+    for report_type in ReportType.objects.filter(hidden=False).select_related('content_type').order_by('name'):
+        model = report_type.content_type.model_class()
+        if model is None or get_report_builder_class(model=model, report_type=report_type) is None:
+            continue
+        result.append({'report_type': report_type.slug, 'name': report_type.name})
+    return result
+
+
+class ReportTypeCatalogue:
+    """The columns, pivots, date fields and filters of one report type."""
+
+    def __init__(self, slug):
+        self.report_type = ReportType.objects.filter(slug=slug, hidden=False).select_related('content_type').first()
+        if self.report_type is None:
+            raise CatalogueError(f'There is no report type "{slug}". Use list_report_types.')
+        self.model = self.report_type.content_type.model_class()
+        self.builder_class = get_report_builder_class(model=self.model, report_type=self.report_type)
+        self._mixin = QueryBuilderModalBaseMixin()
+        self._kinds = {}
+
+    @cached_property
+    def _fields_and_pivots(self):
+        fields, pivots = [], []
+        self._mixin._get_fields(
+            base_model=self.model, fields=fields, report_builder_class=self.builder_class, pivot_fields=pivots
+        )
+        columns = {field['field']: field['label'] for field in fields if 'include' not in field}
+        return columns, {pivot['field']: pivot['label'] for pivot in pivots}
+
+    @property
+    def columns(self):
+        return self._fields_and_pivots[0]
+
+    @property
+    def pivots(self):
+        return self._fields_and_pivots[1]
+
+    @cached_property
+    def date_fields(self):
+        fields = []
+        self._mixin._get_date_fields(base_model=self.model, fields=fields, report_builder_class=self.builder_class)
+        return {field['id']: field['text'] for field in fields}
+
+    @cached_property
+    def link_fields(self):
+        """Columns that link to a record's page: the row's own (``link``) and those of what it belongs to
+        (``company__link``). A kanban card or calendar entry opens one when clicked."""
+        fields = []
+        self._mixin._get_column_link_fields(
+            base_model=self.model, fields=fields, report_builder_class=self.builder_class
+        )
+        return {field['id']: field['text'] for field in fields}
+
+    @cached_property
+    def colour_fields(self):
+        """Columns holding a colour (a company's colour, a user's label): what a kanban card or a calendar entry
+        can be coloured by. Many records have none, and those keep the board's own colour."""
+        fields = []
+        self._mixin._get_colour_fields(base_model=self.model, fields=fields, report_builder_class=self.builder_class)
+        return {field['id']: field['text'] for field in fields}
+
+    @cached_property
+    def date_ranges(self):
+        """Date fields that are two dates -- a deadline given as earliest and latest -- as {field: (start, end)},
+        each a plain date field of its own. A calendar or a split lane cannot draw the pair as one: it takes
+        the start and the end."""
+        ranges = {}
+        for field_id in self.date_fields:
+            column = self._mixin.get_field_details(
+                base_model=self.model, field=field_id, report_builder_class=self.builder_class
+            )[1]
+            if isinstance(getattr(column, 'field', None), list | tuple):
+                ranges[field_id] = (f'{field_id}_min', f'{field_id}_max')
+        return ranges
+
+    def column_kind(self, field_id):
+        """What a column holds, which decides the options it can have in a table: ``date`` (grouped by a
+        period), ``currency`` and ``number`` (summed, averaged, totalled...), ``link`` or ``other``."""
+        if field_id not in self._kinds:
+            try:
+                django_field, column, _, _ = self._mixin.get_field_details(
+                    base_model=self.model, field=field_id, report_builder_class=self.builder_class
+                )
+            except (ReportError, LookupError, AttributeError, FieldDoesNotExist):
+                # A column the editor reaches another way (a related model's own report builder): no options.
+                django_field, column = None, None
+            if django_field is not None and isinstance(django_field, DATE_FIELDS):
+                kind = 'date'
+            elif isinstance(column, CURRENCY_COLUMNS):
+                kind = 'currency'
+            elif django_field is not None and isinstance(django_field, NUMBER_FIELDS):
+                kind = 'number'
+            elif isinstance(column, LINK_COLUMNS):
+                kind = 'link'
+            else:
+                kind = 'other'
+            self._kinds[field_id] = kind
+        return self._kinds[field_id]
+
+    def database_field(self, field_id):
+        """The database path behind a column or date field, e.g. for filtering on it directly."""
+        return self._mixin.get_field_details(
+            base_model=self.model, field=field_id, report_builder_class=self.builder_class
+        )[3]
+
+    @cached_property
+    def order_fields(self):
+        """What a kanban lane can be sorted on: columns backed by a database field, which its queryset is
+        ordered by directly -- an annotation or a computed column would fail there."""
+        fields = []
+        self._mixin._get_fields(
+            base_model=self.model,
+            fields=fields,
+            report_builder_class=self.builder_class,
+            for_select2=True,
+            show_order_by_fields=True,
+            must_have_django_field=True,
+        )
+        return {field['id']: field['text'] for field in fields}
+
+    @cached_property
+    def filters(self):
+        return {
+            definition['id']: definition
+            for definition in self._mixin.get_query_builder_report_type_field(self.report_type.pk)
+            # Comparing one field with another is an editor nicety the assistant has no use for.
+            if not definition['id'].endswith('__field_vs_field')
+        }
+
+    # --- Lookups the model makes ----------------------------------------------------------------
+    def search(self, text, limit=40):
+        """Columns, pivots, date fields and filters whose id or label contains every word of ``text``."""
+        words = [word.lower() for word in (text or '').split()]
+
+        def matches(key, label):
+            haystack = f'{key} {label}'.lower()
+            return all(word in haystack for word in words)
+
+        columns = _first({k: v for k, v in self.columns.items() if matches(k, v)}, limit)
+        kinds = {key: self.column_kind(key) for key in columns}
+        return {
+            'columns': columns,
+            # What a table can do with them: sum, average or total a number or currency, group a date by a period.
+            'number_columns': [key for key, kind in kinds.items() if kind in ('number', 'currency')],
+            'date_columns': [key for key, kind in kinds.items() if kind == 'date'],
+            'pivots': _first({k: v for k, v in self.pivots.items() if matches(k, v)}, limit),
+            'date_fields': _first({k: v for k, v in self.date_fields.items() if matches(k, v)}, limit),
+            'link_fields': _first({k: v for k, v in self.link_fields.items() if matches(k, v)}, limit),
+            'colour_fields': _first({k: v for k, v in self.colour_fields.items() if matches(k, v)}, limit),
+            'filters': [
+                _describe_filter(definition)
+                for key, definition in list(self.filters.items())
+                if matches(key, definition.get('label', ''))
+            ][:limit],
+        }
+
+    def distinct_values(self, filter_id, query=None, limit=50):
+        """The values a text filter's field actually holds, most common first."""
+        definition = self.filter_definition(filter_id)
+        choices = definition.get('values')
+        if choices:
+            # A choice list can run to thousands (every company, every person): the first ``limit``
+            # and how many more, never the lot.
+            listed = dict(list(choices.items())[:limit])
+            return {'choices': listed, 'more': max(len(choices) - len(listed), 0)}
+        field = definition['field']
+        queryset = self.queryset(query)
+        try:
+            rows = list(
+                queryset.order_by()
+                .values_list(field)
+                .annotate(n=Count('pk', distinct=True))
+                .order_by('-n')[: limit + 1]
+            )
+        except FieldError as error:
+            raise CatalogueError(f'Values of {filter_id} cannot be listed: {error}') from error
+        return {
+            'values': [{'value': value, 'rows': count} for value, count in rows[:limit]],
+            'more': len(rows) > limit,
+        }
+
+    def count_rows(self, query=None):
+        return self.queryset(query).count()
+
+    # --- Used by the plan -------------------------------------------------------------------------
+    def filter_definition(self, filter_id):
+        definition = self.filters.get(filter_id)
+        if definition is None:
+            raise CatalogueError(f'"{filter_id}" is not a filter of {self.report_type.name}. Search for one.')
+        return definition
+
+    def queryset(self, query=None):
+        """The rows the host lets the assistant see, filtered by ``query`` as the report pages filter them."""
+        host = get_host()
+        queryset = host.queryset(self.model)
+        if query and query.get('rules'):
+            queryset = host.filter_query().process_query_filters(queryset, query)
+        return queryset
+
+    def pivot_database_field(self, pivot_id):
+        """The field a pivot groups on, walking the includes the pivot id was prefixed with."""
+        return _pivot_field(self.builder_class, pivot_id, prefix='', seen=set())
+
+
+def _pivot_field(builder_class, pivot_id, prefix, seen):
+    for code, pivot in builder_class.pivot_fields.items():
+        if prefix + code == pivot_id:
+            return prefix + pivot['field']
+    for include_field, include in builder_class.includes.items():
+        if not pivot_id.startswith(f'{prefix}{include_field}__') or include['model'] in seen:
+            continue
+        app_label, model, class_name = include['model'].split('.')
+        include_class = get_report_builder_class(model=apps.get_model(app_label, model), class_name=class_name)
+        found = _pivot_field(include_class, pivot_id, f'{prefix}{include_field}__', seen | {include['model']})
+        if found:
+            return found
+    return None
+
+
+def _describe_filter(definition):
+    """A filter as the model needs to see it: what to call it, how, and with which values."""
+    described = {
+        'filter_id': definition['id'],
+        'label': definition.get('label', ''),
+        'operators': definition['operators'],
+    }
+    values = definition.get('values')
+    if values:
+        described['values'] = _first(values, 60)
+        described['multiple'] = bool(definition.get('multiple'))
+    else:
+        described['type'] = definition.get('type', 'string')
+    return described
+
+
+def _first(mapping, limit):
+    return dict(list(mapping.items())[:limit])

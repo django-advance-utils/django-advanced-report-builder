@@ -1,0 +1,96 @@
+# Report assistant helpers
+
+`advanced_report_builder.ai` holds what an AI assistant needs in order to build reports, short of the AI itself. A
+model never writes a report. It looks things up through the catalogue, fills in a plan and hands it back. The plan is
+checked, then built, then every report it made is drawn, all inside one transaction. If anything goes wrong, the
+problems go back to the model to fix and nothing is kept.
+
+The package does not call a model and does not depend on any AI library. The tool loop, which model to use, what it
+costs, and running requests in the background belong to your project. They sit on top of these helpers.
+
+| Module | What it does |
+|---|---|
+| `catalogue` | Lists the report types and, for each, the columns, pivots, date, link and colour fields and filters its editor offers. Also counts rows and lists the values a field actually holds. |
+| `plan` | `PLAN_SCHEMA`, the shape the model fills in, and `resolve_plan()`, which checks every name in a plan against the catalogue. It turns each filter into the rule the editor would save, and refuses reports too big to draw, such as a pivot with hundreds of values or a kanban lane with thousands of cards. It returns every problem at once, as `PlanErrors`. |
+| `builder` | `build()` makes the tables, tiles, bar and pie charts, kanbans and calendars, adds versions to reports, and places, moves and replaces reports on a dashboard. `undo()` puts all of that back; `discard()` deletes what was built. |
+| `verify` | `check_reports()` draws each report as the person would see it, and fetches a table's rows the way its datatable does. It returns what failed to draw. |
+| `existing` | Finds, reads and safely changes reports and dashboards that already exist. |
+
+## Table columns
+
+A table's columns can carry the same options as in the table editor. `search_report_type` (`catalogue.search`)
+lists which columns are `number_columns` and which are `date_columns`.
+
+| Option | Column | What it does |
+|---|---|---|
+| `sum_by` | number, currency | `sum`, `max`, `min`, `count` or `average` over the rows that share every other column |
+| `group_by` | date | Shows the date as its `year`, `quarter`, `month`, `week` or `day`, so rows group by it |
+| `total` | number, currency | A total under the table |
+| `decimal_places` | number, currency | 0 to 6 |
+| `align` | number, currency | `left`, `centre` or `right` |
+| `prefix` | currency | Put before each amount, e.g. `"$"`; `""` for none |
+| `filters` | number, currency, with `sum_by` | Count or add up only the rows these filters match |
+
+In a table that adds up its rows, each text column is one the rows are grouped by. This is the editor's
+"Annotation label", and the builder turns it on. A number or date column there needs its own `sum_by` or `group_by`,
+and a link column can't be in it, because either would make every record a row of its own.
+
+To change an existing table, give `columns` (the whole list), or `add_columns` and `remove_columns`. An `add_columns`
+entry can give `after_column`. If the column is one the table already has, it is changed where it is: its title, plus
+the options given. A column given again with no options keeps the options it had, including ones a plan cannot set.
+`read_report` (`existing.read`) gives each column's options. `page_length` sets the rows per page.
+
+## A run, in outline
+
+```python
+from django.db import transaction
+
+from advanced_report_builder.ai import builder, plan, verify
+
+with transaction.atomic():
+    resolved = plan.resolve_plan(model_plan, user=request.user)   # PlanErrors: back to the model
+    made = builder.build(resolved, request_id=run_id)
+    problems = verify.check_reports(made['reports'], user=request.user, host=request.get_host())
+    if problems:
+        transaction.set_rollback(True)                                # back to the model, nothing kept
+```
+
+Keep `made['snapshots']`, `made['layout_changes']` and the ids of `made['reports']` to undo the run later with
+`builder.undo()`. It refuses (`existing.UndoConflict`) if someone has changed any of it since.
+
+## Fitting it to your project: `ADVANCED_REPORT_BUILDER_AI_HOST`
+
+Anything that depends on your project comes from a `ReportAssistantHost`. The defaults suit a project with no rules of
+its own:
+
+| Method or attribute | Default |
+|---|---|
+| `visible_reports(user)`, `visible_dashboards(user)` | Every report and dashboard. Override these to apply your permissions. |
+| `queryset(model)` | The model's rows, narrowed by `ADVANCED_REPORT_BUILDER_RESTRICT_QUERYSET` when that is set. |
+| `filter_query_class`, `financial_month()` | `FilterQueryMixin`, which reads `FINANCIAL_YEAR_START_MONTH`. |
+| `carry_over(old_report, report)` | A report built to replace another takes its tags. Carry your own permissions over here too. |
+| `snapshot`, `fingerprint`, `restore` | A copy of the report's own rows and queries, put back as they were. |
+| `report_url(report, query=None)`, `report_url_name` | Uses `REPORT_BUILDER_DETAIL_URL_NAME`. A version is drawn from the `pk-<slug>-query<report>-<query>` slug. |
+| `refused_statuses` | `301, 302, 401, 403`: the page would not show the person the report, so the check stops. |
+| `user_agent` | `Report assistant`. |
+
+To change any of these, subclass the host and name your class in settings:
+
+```python
+# myproject/reports.py
+from advanced_report_builder.ai.host import ReportAssistantHost
+
+
+class MyReportAssistantHost(ReportAssistantHost):
+    def visible_reports(self, user):
+        return super().visible_reports(user).filter(owner=user)
+
+
+# settings.py
+ADVANCED_REPORT_BUILDER_AI_HOST = 'myproject.reports.MyReportAssistantHost'
+```
+
+The render check runs requests through your middleware in the same process and on the same database connection as
+the run. That way it can see reports that haven't been committed yet. With django-tenants, a host name that belongs to
+another tenant raises `verify.WrongTenant`. If sentry-sdk is installed, a report that raises while it is drawn is
+counted as one of the problems and is not reported to Sentry.

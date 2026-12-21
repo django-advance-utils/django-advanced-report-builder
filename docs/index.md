@@ -37,4 +37,5 @@ A Django application that provides a fully featured, dynamic report-building int
 - [Field extensions](field-extensions.md)
 - [Record navigation](record-nav.md)
 - [Targets](targets.md)
+- [Report assistant helpers](report-assistant.md)
 - [Settings](settings.md)

@@ -1,0 +1,150 @@
+"""What the report assistant's helpers need from the project they run in.
+
+The helpers (:mod:`.catalogue`, :mod:`.plan`, :mod:`.builder`, :mod:`.verify`) know only the report builder. Who
+may see which reports, how a report is drawn at a URL, the financial year, what a replacement carries over from
+the report it replaces and how a changed report is put back: those are the project's, and come from a
+:class:`ReportAssistantHost`.
+
+The defaults suit a project with no rules of its own: everyone sees every report and dashboard, data is narrowed
+by ``ADVANCED_REPORT_BUILDER_RESTRICT_QUERYSET`` when that is set, and a changed report is put back from a copy of
+its own rows. A project with more subclasses it and names the subclass in ``ADVANCED_REPORT_BUILDER_AI_HOST``::
+
+    ADVANCED_REPORT_BUILDER_AI_HOST = 'myproject.reports.ReportAssistantHost'
+
+The setting may also be the class itself, or an instance.
+"""
+
+import hashlib
+import json
+from functools import cache
+
+from django.conf import settings
+from django.core import serializers
+from django.urls import reverse
+from django.utils.module_loading import import_string
+
+from advanced_report_builder.filter_query import FilterQueryMixin
+from advanced_report_builder.models import Dashboard, Report, ReportQuery
+from advanced_report_builder.restrict import get_restrict_hook
+
+
+class ReportAssistantHost:
+    #: The URL name of the page that draws one report from its slug, e.g. ``'reports:view_report'``; None for
+    #: ``REPORT_BUILDER_DETAIL_URL_NAME``. The render check requests each built report there; override
+    #: :meth:`report_url` for a page that takes more.
+    report_url_name = None
+    #: The User-Agent the render check sends.
+    user_agent = 'Report assistant'
+    #: What the report page answers when it will not show the person a report -- signed out, or refused. The
+    #: render check then stops: no change to the plan would get past it. A 404 is not among them, as a report
+    #: that is not there answers that too.
+    refused_statuses = (301, 302, 401, 403)
+    #: The FilterQueryMixin filters are applied through, which gives the financial year.
+    filter_query_class = FilterQueryMixin
+
+    # --- What the person may see ---------------------------------------------------------------------
+    def visible_reports(self, user):
+        """The reports ``user`` may find, read, change and replace."""
+        return Report.objects.all()
+
+    def visible_dashboards(self, user):
+        """The dashboards ``user`` may add reports to and lay out."""
+        return Dashboard.objects.all()
+
+    def queryset(self, model):
+        """The rows of ``model`` the assistant may look at to count, list values and check sizes: the project's
+        ``ADVANCED_REPORT_BUILDER_RESTRICT_QUERYSET`` hook applied, with no request (a run has none)."""
+        queryset = model._default_manager.all()
+        hook = get_restrict_hook()
+        return hook(queryset, None) if hook else queryset
+
+    # --- Filters --------------------------------------------------------------------------------------
+    def filter_query(self):
+        return self.filter_query_class()
+
+    def financial_month(self):
+        """The month the financial year starts in, as the project's report pages read it."""
+        return self.filter_query().get_financial_month()
+
+    # --- Building -------------------------------------------------------------------------------------
+    def carry_over(self, old_report, report):
+        """Give ``report``, built to take ``old_report``'s place on a dashboard, what goes with that place: its tags
+        here. A project with permissions of its own on reports carries those over too, or anyone could open it."""
+        report.report_tags.set(old_report.report_tags.all())
+
+    # --- Changing a report in place, and putting it back ------------------------------------------------
+    def _rows(self, report):
+        """The rows a change in place touches: the report, its own kind's row and its queries."""
+        report = Report.objects.get(pk=report.pk)
+        typed = getattr(report, report.instance_type)
+        return [report, typed, *report.reportquery_set.order_by('pk')]
+
+    def snapshot(self, report):
+        """Everything needed to put ``report`` back as it is now (see :meth:`restore`)."""
+        return {
+            'report_id': report.pk,
+            'name': report.name,
+            'payload': json.loads(serializers.serialize('json', self._rows(report))),
+        }
+
+    #: Changed on every save, by anyone, without changing the report: left out of a fingerprint.
+    FINGERPRINT_IGNORED = ('version', 'modified', 'created')
+
+    def fingerprint(self, report):
+        """A digest of ``report`` as :meth:`snapshot` sees it, but for what every save changes."""
+        rows = json.loads(serializers.serialize('json', self._rows(report)))
+        for row in rows:
+            for field in self.FINGERPRINT_IGNORED:
+                row['fields'].pop(field, None)
+        return hashlib.sha256(json.dumps(rows, sort_keys=True, default=str).encode('utf-8')).hexdigest()
+
+    def snapshot_query_names(self, saved):
+        """The names of the queries a :meth:`snapshot` holds."""
+        return [
+            row['fields']['name'] for row in saved['payload'] if row['model'] == 'advanced_report_builder.reportquery'
+        ]
+
+    def restore(self, saved, query_ids=None):
+        """Put a report back from its :meth:`snapshot`: its rows as they were, and any query added since deleted.
+
+        The queries keep their ids, so the dashboard slots pinned to them stay pinned. ``query_ids`` is for a
+        project whose own snapshots re-create queries: it maps each old id to its new one. Nothing is re-created
+        here, so it is left as it is. Returns whether there was a report to put back."""
+        if not Report.objects.filter(pk=saved['report_id']).exists():
+            return False
+        rows = list(serializers.deserialize('json', json.dumps(saved['payload'])))
+        kept = [row.object.pk for row in rows if isinstance(row.object, ReportQuery)]
+        ReportQuery.objects.filter(report_id=saved['report_id']).exclude(pk__in=kept).delete()
+        for row in rows:
+            row.save()
+        return True
+
+    # --- Drawing --------------------------------------------------------------------------------------
+    def report_url(self, report, query=None):
+        """Where ``report`` is drawn, showing ``query`` (one of its versions) when given."""
+        url_name = self.report_url_name or getattr(settings, 'REPORT_BUILDER_DETAIL_URL_NAME', '')
+        if not url_name:
+            raise NotImplementedError(
+                'Set REPORT_BUILDER_DETAIL_URL_NAME (or report_url_name on the ADVANCED_REPORT_BUILDER_AI_HOST '
+                'class) so the report assistant can draw the reports it builds.'
+            )
+        slug = report.slug if query is None else f'pk-{report.slug}-query{report.pk}-{query.pk}'
+        return reverse(url_name, kwargs={'slug': slug})
+
+
+@cache
+def _configured():
+    host = getattr(settings, 'ADVANCED_REPORT_BUILDER_AI_HOST', None) or ReportAssistantHost
+    if isinstance(host, str):
+        host = import_string(host)
+    return host() if isinstance(host, type) else host
+
+
+def get_host():
+    """The project's :class:`ReportAssistantHost`, made once."""
+    return _configured()
+
+
+def reset_host():
+    """Forget the host made from the setting: for tests that change it."""
+    _configured.cache_clear()
