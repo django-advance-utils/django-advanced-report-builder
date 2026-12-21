@@ -142,8 +142,13 @@ class LineKind(SeriesKind):
 
     def build(self, spec, name, note, number=0):
         report = LineChartReport.objects.create(
-            name=name, report_type=spec['catalogue'].report_type, notes=note, axis_scale=3,
-            date_field=spec['date_field'], axis_value_type=COUNT, fields=_series(spec, self.colour_key),
+            name=name,
+            report_type=spec['catalogue'].report_type,
+            notes=note,
+            axis_scale=3,
+            date_field=spec['date_field'],
+            axis_value_type=COUNT,
+            fields=_series(spec, self.colour_key),
         )
         _save_queries(report, spec)
         return report
