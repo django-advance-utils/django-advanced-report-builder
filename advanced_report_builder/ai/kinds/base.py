@@ -34,11 +34,6 @@ def _column(field, title, data_attr=None):
     return column
 
 
-def stored_columns(spec):
-    """The plan's columns as a report stores them (a table's, with their options, are the table's own)."""
-    return [_column(field, title) for field, title in spec['columns']]
-
-
 def _save_query(report, query, name='Standard'):
     return ReportQuery.objects.create(report=report, name=name, query=query)
 
