@@ -111,6 +111,7 @@ report already there:
 | `size` | `large` doubles its share of a row |
 | `font_size` | Its own text size, as the dashboard's; `""` goes back to the dashboard's |
 | `link_text`, `link_url` | A link at the foot of the card, to a page on the site (`/...`) or a web address (`https://...`); `""` for both takes it off |
+| `fill`, `colour`, `text_colour` | Tiles only: how the tile's colour fills it on this dashboard (`theme`, `pale` or `solid`; the modern theme is pale unless told otherwise), and its colour and text colour there, as `#RRGGBB` (`""` takes one off). As the tile's Fill, Colour and Text colour on the dashboard |
 | `show_versions`, `show_options` | Whether its versions and report options dropdowns show |
 | `grid` | On a grid dashboard: its box as `x`, `y`, `w` and `h` in grid cells, 12 columns across. A tiles report's tiles share the box, side by side |
 
@@ -122,6 +123,14 @@ down just enough to make room. Undo puts them all back.
 `find_existing` (`existing.find`) gives each dashboard's settings, and each card's settings where they differ from
 the defaults. Undo puts a dashboard's settings back only while they're still as the run left them. A setting someone
 has changed since is theirs, and stays.
+
+## Shared or only on a dashboard
+
+A report's `shared` says whether it's in the list of reports (`true`) or only on its dashboards (`false`), as the
+dashboard's report editor offers. A new report made for a dashboard (the plan gives `dashboard_name` or
+`dashboard_id`) is only on it unless the plan gives `shared: true`. One that takes another's place is as that one
+was. One made with no dashboard is always shared. On an existing report, `shared` changes it, and Undo puts it back.
+A report that would be on no dashboard can't be unshared, since nothing would show it.
 
 ## Report options
 

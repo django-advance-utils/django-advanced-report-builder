@@ -1566,3 +1566,103 @@ class GridTopTests(AssistantTestBase):
     def client_logged_in(self):
         self.client.force_login(self.user)
         return self.client
+
+
+class TileFillTests(AssistantTestBase):
+    """A tile's fill and colours on a dashboard, as its card gives them: what the tile editor's Fill, Colour and Text
+    colour set there."""
+
+    def test_a_tile_is_made_solid_red_and_read_back(self):
+        made = self.build(
+            {'kind': 'tiles', 'name': 'Counts', 'report_type': 'company', 'items': [{'label': 'A'}]},
+            dashboard_name='Board',
+            dashboard={'theme': 'modern'},
+        )
+        counts = made['reports'][0]
+        changed = self.build(
+            dashboard_id=made['dashboard'].pk,
+            arrange=[
+                {'report_id': counts.pk, 'card': {'fill': 'solid', 'colour': '#c0392b', 'text_colour': '#ffffff'}}
+            ],
+        )
+        slot = DashboardReport.objects.get(report=counts)
+        self.assertEqual(slot.options, {'tile_fill': 2, 'tile_colour': 'C0392B', 'tile_text_colour': 'FFFFFF'})
+        self.assertEqual(
+            existing.find(self.user, 'board')['dashboards'][0]['reports'][0]['card'],
+            {'fill': 'solid', 'colour': '#C0392B', 'text_colour': '#FFFFFF'},
+        )
+        self.assertEqual(self.draw([counts]), [])
+        page = self.client_logged_in().get(f'/dashboards/{made["dashboard"].slug}/').content.decode()
+        self.assertIn('arb-tile-solid', page)
+        self.assertIn('--arb-tile-colour: #C0392B', page)
+        # Back to the theme's fill and the report's own colour; Undo of the first change puts it as it was.
+        self.build(
+            dashboard_id=made['dashboard'].pk,
+            arrange=[{'report_id': counts.pk, 'card': {'fill': 'theme', 'colour': ''}}],
+        )
+        self.assertEqual(DashboardReport.objects.get(report=counts).options, {'tile_text_colour': 'FFFFFF'})
+        builder.undo(
+            [], changed['snapshots'], dashboard_id=made['dashboard'].pk, layout_changes=changed['layout_changes']
+        )
+
+    def test_fill_and_colours_are_for_tiles(self):
+        made = self.build(table(), dashboard_name='Board')
+        errors = '\n'.join(
+            self.errors(
+                dashboard_id=made['dashboard'].pk,
+                arrange=[{'report_id': made['reports'][0].pk, 'card': {'fill': 'solid', 'colour': '#ff0000'}}],
+            )
+        )
+        self.assertIn("fill is for a tile's card", errors)
+        self.assertIn("colour is for a tile's card", errors)
+        errors = '\n'.join(
+            self.errors(
+                {
+                    'kind': 'tiles',
+                    'name': 'T',
+                    'report_type': 'company',
+                    'items': [{'label': 'A'}],
+                    'card': {'fill': 'striped', 'colour': 'red'},
+                },
+                dashboard_name='New',
+            )
+        )
+        self.assertIn('fill must be one of theme, pale, solid', errors)
+        self.assertIn('colour must be a colour as #RRGGBB', errors)
+
+    def client_logged_in(self):
+        self.client.force_login(self.user)
+        return self.client
+
+
+class SharedTests(AssistantTestBase):
+    """Reports made for a dashboard are only on it, not in the list of reports, unless a plan says they're shared;
+    and a plan can change whether one is."""
+
+    def test_reports_made_for_a_dashboard_are_private_to_it(self):
+        made = self.build(table(), table('Shared one', shared=True), dashboard_name='Board')
+        self.assertEqual([report.shared for report in made['reports']], [False, True])
+        self.assertTrue(self.build(table('On its own'))['reports'][0].shared)
+        self.assertIs(existing.read(self.user, made['reports'][0].pk)['shared'], False)
+
+    def test_shared_is_changed_and_undone(self):
+        report = self.build(table(shared=True), dashboard_name='Board')['reports'][0]
+        changed = self.build({'report_id': report.pk, 'shared': False})
+        self.assertFalse(Report.objects.get(pk=report.pk).shared)
+        builder.undo([], changed['snapshots'], layout_changes=changed['layout_changes'])
+        self.assertTrue(Report.objects.get(pk=report.pk).shared)
+
+    def test_tiles_can_be_unshared_and_given_options(self):
+        tiles = self.build(
+            {'kind': 'tiles', 'name': 'Counts', 'report_type': 'payment', 'items': [{'label': 'All'}], 'shared': True},
+            dashboard_name='Board',
+        )['reports'][0]
+        self.build({'report_id': tiles.pk, 'shared': False, 'options': [{'name': 'Company', 'field': 'company'}]})
+        self.assertFalse(Report.objects.get(pk=tiles.pk).shared)
+        self.assertEqual(list(tiles.reportoption_set.values_list('field', flat=True)), ['company'])
+
+    def test_a_report_on_no_dashboard_cannot_be_unshared(self):
+        alone = self.build(table('On its own'))['reports'][0]
+        errors = '\n'.join(self.errors({'report_id': alone.pk, 'shared': False}, table('New', shared=False)))
+        self.assertIn('it is on no dashboard, so with shared false nothing would show it', errors)
+        self.assertIn('a report not shared is only on its dashboards', errors)

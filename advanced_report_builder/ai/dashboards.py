@@ -8,7 +8,7 @@ A change to an existing dashboard is recorded among a build's ``layout_changes``
 
 from django.core.exceptions import ValidationError
 
-from advanced_report_builder.ai.common import MAX_NAME, WIDTHS, _text
+from advanced_report_builder.ai.common import HEX, MAX_NAME, WIDTHS, _text
 from advanced_report_builder.globals import (
     FONT_SIZE_MAX,
     FONT_SIZE_MIN,
@@ -20,6 +20,7 @@ from advanced_report_builder.globals import (
     DashboardTheme,
     DisplaySizeOption,
     FontSize,
+    TileFill,
 )
 from advanced_report_builder.models import Dashboard, DashboardReport, validate_card_link_url
 
@@ -73,6 +74,10 @@ DASHBOARD_SCHEMA = {
     },
 }
 
+#: How a tile's colour fills it on a dashboard (DashboardReport.options['tile_fill']); theme is the default, kept out.
+FILLS = {'theme': None, 'pale': TileFill.PALE.value, 'solid': TileFill.SOLID.value}
+FILL_NAMES = {number: name for name, number in FILLS.items()}
+
 CARD_SCHEMA = {
     'type': ['object', 'null'],
     'description': 'Its card on the dashboard. Only what is given changes.',
@@ -89,6 +94,23 @@ CARD_SCHEMA = {
         'font_size': {
             **_FONT_SIZE,
             'description': f'Its own text size: {_FONT_SIZE["description"]} "" for the dashboard\'s.',
+        },
+        'fill': {
+            'type': ['string', 'null'],
+            'enum': [*FILLS, None],
+            'description': (
+                "Tiles only: how the tile's colour fills it here. pale: a light wash of the colour, the number in it "
+                '(the modern theme does this unless told otherwise). solid: the colour behind the number, the text '
+                "white. theme: as the dashboard's theme does."
+            ),
+        },
+        'colour': {
+            'type': ['string', 'null'],
+            'description': 'Tiles only: the tile\'s colour on this dashboard, as #RRGGBB ("" for its report\'s).',
+        },
+        'text_colour': {
+            'type': ['string', 'null'],
+            'description': 'Tiles only: its text colour here, as #RRGGBB ("" for one that shows up on the colour).',
         },
         'link_text': {
             'type': ['string', 'null'],
@@ -253,12 +275,39 @@ def resolve_card(card, where, errors, *, grid, tiles=False):
                 'font_size_type': size[0],
                 'font_size': size[1] if size[0] == FontSize.CUSTOM else None,
             }
+    if tile_options := _tile(card, where, errors, tiles=tiles):
+        fields['options'] = {**fields.get('options', {}), **tile_options}
     fields.update(_link(card, where, errors))
     if 'grid' in card:
         box = _grid(card['grid'], where, errors, grid=grid, tiles=tiles)
         if box is not False:
             fields.update(box)
     return fields
+
+
+def _tile(card, where, errors, *, tiles):
+    """A tile's fill and colours on this dashboard, as {option: value or None} for its slot's options."""
+    options = {}
+    if card.get('fill') is not None:
+        if not tiles:
+            errors.append(f"{where}: fill is for a tile's card.")
+        elif card['fill'] not in FILLS:
+            errors.append(f'{where}: fill must be one of {", ".join(FILLS)}.')
+        else:
+            options['tile_fill'] = FILLS[card['fill']]
+    for key, option in (('colour', 'tile_colour'), ('text_colour', 'tile_text_colour')):
+        value = card.get(key)
+        if value is None:
+            continue
+        if not tiles:
+            errors.append(f"{where}: {key} is for a tile's card; a report's own colour is set on the report.")
+        elif value == '':
+            options[option] = None
+        elif isinstance(value, str) and HEX.match(value.strip()):
+            options[option] = value.strip().lstrip('#').upper()
+        else:
+            errors.append(f'{where}: {key} must be a colour as #RRGGBB ("" to take it off).')
+    return options
 
 
 def _link(card, where, errors):
@@ -430,4 +479,11 @@ def describe_card(slot, versioned=False):
         card['show_options'] = False
     if slot.grid_w:
         card['grid'] = {'x': slot.grid_x, 'y': slot.grid_y, 'w': slot.grid_w, 'h': slot.grid_h}
+    options = slot.options or {}
+    fill = options.get('tile_fill')
+    if fill is not None and fill in FILL_NAMES:
+        card['fill'] = FILL_NAMES[fill]
+    for key, option in (('colour', 'tile_colour'), ('text_colour', 'tile_text_colour')):
+        if options.get(option):
+            card[key] = f'#{options[option]}'
     return card
