@@ -3,6 +3,7 @@ from django import forms
 from django.contrib import messages
 from django.contrib.auth.mixins import LoginRequiredMixin, UserPassesTestMixin
 from django.contrib.auth.views import redirect_to_login
+from django.db import transaction
 from django.http import Http404, JsonResponse
 from django.shortcuts import get_object_or_404, redirect
 from django.urls import reverse, reverse_lazy
@@ -29,9 +30,9 @@ class AssistantView(SignedIn, MainMenu, TemplateView):
     def get_context_data(self, **kwargs):
         context = super().get_context_data(**kwargs)
         chats = AssistantChat.objects.filter(user=self.request.user).order_by('-modified')
-        chat_id = self.request.GET.get('chat')
+        chat_id = self.request.GET.get('chat', '')
         context['chats'] = chats[:50]
-        context['chat'] = chats.filter(pk=chat_id).first() if chat_id else None
+        context['chat'] = chats.filter(pk=chat_id).first() if chat_id.isdigit() else None
         config = AssistantSettings.load()
         context['has_key'] = assistant.has_key(config)
         context['model'] = config.get_model_display()
@@ -41,7 +42,8 @@ class AssistantView(SignedIn, MainMenu, TemplateView):
 def _chat(request, chat_id):
     if not request.user.is_authenticated:
         raise Http404
-    return get_object_or_404(AssistantChat, pk=chat_id, user=request.user)
+    # A chat whose thread died with a restart is let go here, so it can carry on.
+    return assistant.recover(get_object_or_404(AssistantChat, pk=chat_id, user=request.user))
 
 
 def _state(chat):
@@ -82,10 +84,13 @@ class AssistantPoll(SignedIn, View):
 
 class AssistantUndo(SignedIn, View):
     def post(self, request, chat_id, number):
-        chat = _chat(request, chat_id)
-        if chat.running:
-            return JsonResponse({'error': 'Wait for the answer to the last message.'}, status=409)
-        problem = assistant.undo_run(chat, number)
+        _chat(request, chat_id)
+        with transaction.atomic():
+            # Locked, so a message sent meanwhile (another tab) waits rather than being written over.
+            chat = AssistantChat.objects.select_for_update().get(pk=chat_id)
+            if chat.running:
+                return JsonResponse({'error': 'Wait for the answer to the last message.'}, status=409)
+            problem = assistant.undo_run(chat, number)
         state = _state(chat)
         if problem:
             state['error'] = problem
@@ -94,7 +99,12 @@ class AssistantUndo(SignedIn, View):
 
 class AssistantDelete(SignedIn, View):
     def post(self, request, chat_id):
-        _chat(request, chat_id).delete()
+        chat = _chat(request, chat_id)
+        if chat.running:
+            # Its thread would lose the record of a plan it builds, and with it the Undo.
+            messages.warning(request, 'Wait for the answer before deleting the chat.')
+            return redirect(f'{reverse("report_builder_examples:assistant")}?chat={chat.pk}')
+        chat.delete()
         return redirect('report_builder_examples:assistant')
 
 

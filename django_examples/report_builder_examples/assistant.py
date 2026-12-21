@@ -9,6 +9,7 @@ chat pod can use it as the chat page does.
 import json
 import logging
 import os
+import threading
 
 import anthropic
 from django.conf import settings
@@ -20,6 +21,11 @@ from advanced_report_builder.ai.common import _FILTER
 from report_builder_examples.models import AssistantChat, AssistantSettings
 
 logger = logging.getLogger(__name__)
+
+#: The chats whose turn is running on a thread of this process. A chat marked running that isn't here lost its
+#: thread -- the server restarted mid-turn -- and nothing will ever finish it.
+_live = set()
+_live_lock = threading.Lock()
 
 #: The most requests to the model one message may take, tools included: a guard against a loop, well above
 #: what building a dashboard takes.
@@ -136,8 +142,16 @@ class Turn:
 
     def query(self, inputs):
         """The query the plan would save for ``inputs['filters']``."""
+        filters = inputs.get('filters') or []
+        if isinstance(filters, str):
+            try:
+                filters = json.loads(filters)
+            except json.JSONDecodeError:
+                filters = None
+        if not isinstance(filters, list) or not all(isinstance(entry, dict) for entry in filters):
+            raise ToolError('filters must be a list of filter objects.')
         errors = []
-        query = rules._query(self.catalogue(inputs['report_type']), inputs.get('filters') or [], 'filters', errors)
+        query = rules._query(self.catalogue(inputs['report_type']), filters, 'filters', errors)
         if errors:
             raise ToolError('\n'.join(errors))
         return query
@@ -211,10 +225,23 @@ class Turn:
         return result, {'run': number, 'links': links}
 
     def call(self, name, inputs):
-        """``(result, what the page shows)``, or :class:`ToolError`."""
+        """``(result, what the page shows)``, or :class:`ToolError` -- whatever went wrong, so the model hears of it
+        and the turn goes on."""
         if name not in TOOL_NAMES:
             raise ToolError(f'There is no tool "{name}".')
-        return getattr(self, name)(inputs)
+        if not isinstance(inputs, dict):
+            raise ToolError(f'{name} takes an object.')
+        try:
+            return getattr(self, name)(inputs)
+        except ToolError:
+            raise
+        except (catalogue.CatalogueError, existing.ExistingError, verify.CannotCheck) as error:
+            raise ToolError(str(error)) from error
+        except KeyError as error:
+            raise ToolError(f'{name} needs {error.args[0]}.') from error
+        except Exception as error:
+            logger.exception('Report assistant tool %s failed', name)
+            raise ToolError(f'{name} failed: {error.__class__.__name__}: {error}') from error
 
 
 TOOL_NAMES = {
@@ -282,8 +309,12 @@ def run_turn(chat_id, text, host, meta=None, api=None):
         request = _request(config)
         for _ in range(MAX_STEPS):
             response = api.beta.messages.create(messages=chat.messages, **request)
-            chat.messages.append({'role': 'assistant', 'content': [block.to_dict() for block in response.content]})
-            chat.save(update_fields=['messages'])
+            content = [block.to_dict() for block in response.content]
+            # A refused or empty reply isn't kept: the API takes no empty assistant message back, and a refusal
+            # isn't a turn to build on.
+            if content and response.stop_reason != 'refusal':
+                chat.messages.append({'role': 'assistant', 'content': content})
+                chat.save(update_fields=['messages'])
             said = '\n\n'.join(block.text for block in response.content if block.type == 'text').strip()
             if said:
                 _show(chat, {'role': 'assistant', 'text': said})
@@ -354,15 +385,34 @@ def _rewind_unanswered(chat):
 
 def run_in_background(chat, text, host, meta):
     """Start :func:`run_turn` on a thread of its own; the page polls the chat for what it says and does."""
-    import threading
 
     def run():
         try:
             run_turn(chat.pk, text, host, meta)
         finally:
+            with _live_lock:
+                _live.discard(chat.pk)
             close_old_connections()
 
+    with _live_lock:
+        _live.add(chat.pk)
     threading.Thread(target=run, daemon=True).start()
+
+
+def is_live(chat_id):
+    with _live_lock:
+        return chat_id in _live
+
+
+def recover(chat):
+    """A chat marked running whose thread has gone is let go, with a word on the page, so it can carry on."""
+    if not chat.running or is_live(chat.pk):
+        return chat
+    if AssistantChat.objects.filter(pk=chat.pk, running=True).update(running=False):
+        chat.refresh_from_db()
+        _rewind_unanswered(chat)
+        _show(chat, {'role': 'error', 'text': 'The answer was cut off (the server restarted). Send it again.'})
+    return chat
 
 
 # --- Undo --------------------------------------------------------------------------------------------

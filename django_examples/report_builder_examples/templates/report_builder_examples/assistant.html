@@ -28,6 +28,7 @@
 {% block content %}
 <div class="assistant">
     <div class="assistant-chats">
+        {% for message in messages %}<div class="alert alert-warning p-2 small">{{ message }}</div>{% endfor %}
         <a class="btn btn-primary btn-sm btn-block mb-3" href="{% url 'report_builder_examples:assistant' %}">New chat</a>
         {% for each in chats %}
             <a class="chat{% if chat and each.pk == chat.pk %} active{% endif %}"
@@ -110,6 +111,7 @@
             undo.className = 'btn btn-outline-secondary btn-sm mt-2';
             undo.textContent = 'Undo';
             undo.onclick = function () {
+                undo.disabled = true;  // once: a second click would find it already undone
                 post(undoUrl.replace('/0/undo/0/', '/' + chatId + '/undo/' + item.run + '/'), {});
             };
             div.appendChild(undo);

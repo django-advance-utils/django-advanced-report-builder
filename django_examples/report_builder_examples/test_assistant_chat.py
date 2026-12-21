@@ -169,6 +169,48 @@ class ChatTests(AssistantTestBase):
         self.assertEqual(self.chat.messages[-1]['role'], 'user')
         self.assertIn('server log', self.chat.transcript[-1]['text'])
 
+    def test_a_refusal_leaves_nothing_the_next_message_would_trip_on(self):
+        refused = mock.Mock(content=[], stop_reason='refusal')
+        self.turn('Hello', refused)
+        self.assertEqual(self.chat.transcript[-1]['text'], 'The model declined to answer that.')
+        api = self.turn('Something else', says('OK.'))
+        self.assertTrue(all(message['content'] for message in api.requests[0]['messages']))
+
+    def test_anything_a_tool_raises_goes_back_to_the_model(self):
+        with (
+            mock.patch.object(assistant.catalogue, 'targets', side_effect=RuntimeError('database gone')),
+            self.assertLogs('report_builder_examples.assistant', 'ERROR'),
+        ):
+            api = self.turn('x', calls(('list_targets', {}), ('count_rows', {})), says('Hm.'))
+        first, second = self.tool_results(api, 1)
+        self.assertTrue(first['is_error'])
+        self.assertIn('RuntimeError: database gone', first['content'])
+        self.assertEqual(second['content'], 'count_rows needs report_type.')
+        self.assertEqual(self.chat.transcript[-1], {'role': 'assistant', 'text': 'Hm.'})
+
+    def test_filters_given_as_text_are_read_and_anything_else_refused(self):
+        active = json.dumps([{'filter_id': 'active', 'operator': 'equal', 'value': True}])
+        api = self.turn(
+            'x',
+            calls(('count_rows', {'report_type': 'company', 'filters': active}),
+                  ('count_rows', {'report_type': 'company', 'filters': ['active']})),
+            says('Hm.'),
+        )  # fmt: skip
+        first, second = self.tool_results(api, 1)
+        self.assertEqual(json.loads(first['content']), {'rows': 3})
+        self.assertIn('filters must be a list of filter objects', second['content'])
+
+    def test_a_chat_whose_thread_died_is_let_go(self):
+        AssistantChat.objects.filter(pk=self.chat.pk).update(running=True)
+        self.chat.refresh_from_db()
+        chat = assistant.recover(self.chat)
+        self.assertFalse(chat.running)
+        self.assertIn('cut off', chat.transcript[-1]['text'])
+        # One that is still running on a thread is left alone.
+        AssistantChat.objects.filter(pk=self.chat.pk).update(running=True)
+        with mock.patch.object(assistant, 'is_live', return_value=True):
+            self.assertTrue(assistant.recover(AssistantChat.objects.get(pk=self.chat.pk)).running)
+
 
 @override_settings(ALLOWED_HOSTS=['testserver'])
 class PageTests(AssistantTestBase):
@@ -219,16 +261,29 @@ class PageTests(AssistantTestBase):
 
     def test_sending_starts_a_turn_and_the_page_polls_it(self):
         AssistantSettings.objects.create(api_key='sk-test')
-        with mock.patch.object(assistant, 'run_in_background') as start:
+        # The turn's thread stands in as running throughout.
+        with (
+            mock.patch.object(assistant, 'run_in_background') as start,
+            mock.patch.object(assistant, 'is_live', return_value=True),
+        ):
             response = self.client.post('/assistant/send/', {'text': 'Hello'})
             chat = AssistantChat.objects.get(pk=response.json()['chat_id'])
             self.assertTrue(chat.running)
             # A second message while the first is answered is turned away.
             again = self.client.post('/assistant/send/', {'text': 'Again', 'chat_id': chat.pk})
+            state = self.client.get(f'/assistant/{chat.pk}/').json()
         self.assertEqual(again.status_code, 409)
         start.assert_called_once()
-        state = self.client.get(f'/assistant/{chat.pk}/').json()
         self.assertEqual(state['transcript'], [{'role': 'user', 'text': 'Hello'}])
         other = UserProfile.objects.create_user('other', 'other@example.com', 'secret')
         self.client.force_login(other)
         self.assertEqual(self.client.get(f'/assistant/{chat.pk}/').status_code, 404)
+
+    def test_a_running_chat_is_not_deleted(self):
+        chat = AssistantChat.objects.create(user=self.user, running=True)
+        with mock.patch.object(assistant, 'is_live', return_value=True):
+            self.client.post(f'/assistant/{chat.pk}/delete/')
+        self.assertTrue(AssistantChat.objects.filter(pk=chat.pk).exists())
+
+    def test_a_chat_id_that_is_not_a_number_is_no_chat(self):
+        self.assertEqual(self.client.get('/assistant/?chat=abc').status_code, 200)
