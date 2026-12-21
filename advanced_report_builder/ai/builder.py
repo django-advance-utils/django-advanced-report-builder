@@ -102,7 +102,8 @@ def build(resolved, *, request_id, prefix=''):
     settings = resolved.get('dashboard_settings') or {}
     if made and dashboard is None and resolved['dashboard_name']:
         dashboard = created = Dashboard.objects.create(
-            name=f'{prefix}{resolved["dashboard_name"]}', **{'display_option': 2, **settings}
+            name=f'{prefix}{resolved["dashboard_name"]}',
+            **{'display_option': 2, 'layout': dashboards.NEW_LAYOUT, **settings},
         )
     layout_changes = []
     if settings and created is None and dashboard is not None:

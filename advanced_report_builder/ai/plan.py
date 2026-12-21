@@ -275,7 +275,7 @@ def resolve_plan(plan, user=None, catalogues=None):
     _check_after(reports[:MAX_REPORTS], resolved, dashboard, errors)
     replaced = {spec['replaces'] for spec in resolved if spec.get('replaces')}
     dashboard_settings = dashboards.resolve_dashboard(plan.get('dashboard'), dashboard, errors)
-    layout = dashboard_settings.get('layout') or (dashboard.layout if dashboard else dashboards.LAYOUTS['rows'])
+    layout = dashboard_settings.get('layout') or (dashboard.layout if dashboard else dashboards.NEW_LAYOUT)
     grid = layout == dashboards.LAYOUTS['grid']
     _check_cards(reports[:MAX_REPORTS], resolved, dashboard, plan.get('dashboard_name'), grid, errors)
     arrange = _check_arrange(plan.get('arrange'), dashboard, errors, replaced, grid)

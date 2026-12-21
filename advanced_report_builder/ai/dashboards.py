@@ -26,6 +26,8 @@ from advanced_report_builder.models import Dashboard, DashboardReport, validate_
 
 THEMES = {'classic': DashboardTheme.CLASSIC.value, 'modern': DashboardTheme.MODERN.value}
 LAYOUTS = {'rows': DashboardLayout.ROWS.value, 'grid': DashboardLayout.GRID.value}
+#: A new dashboard's layout unless the plan gives one: a grid, whose cards can be moved and resized.
+NEW_LAYOUT = LAYOUTS['grid']
 FONT_SIZES = {
     'extra_small': FontSize.EXTRA_SMALL.value,
     'small': FontSize.SMALL.value,
@@ -63,7 +65,10 @@ DASHBOARD_SCHEMA = {
         'layout': {
             'type': ['string', 'null'],
             'enum': [*LAYOUTS, None],
-            'description': 'rows (each report a share of a row) or grid (12 columns; each card can be given its box).',
+            'description': (
+                'rows (each report a share of a row) or grid (12 columns; each card can be given its box). A new '
+                'dashboard is a grid unless given rows.'
+            ),
         },
         'font_size': {**_FONT_SIZE, 'description': f"The size of its reports' text: {_FONT_SIZE['description']}"},
         'width': {
