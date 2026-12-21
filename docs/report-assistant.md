@@ -194,3 +194,22 @@ The render check runs requests through your middleware in the same process and o
 the run. That way it can see reports that haven't been committed yet. With django-tenants, a host name that belongs to
 another tenant raises `verify.WrongTenant`. If sentry-sdk is installed, a report that raises while it is drawn is
 counted as one of the problems and is not reported to Sentry.
+
+## The example app's assistant
+
+The example app has a working assistant built on these helpers: **Assistant** in its menu. It is one way to do the
+part this package leaves to you, in `report_builder_examples/assistant.py`:
+
+- **AI settings** (staff only) takes an Anthropic API key, the model and the effort. The key is kept in the example's
+  database, never in a file, so it can't be committed; the page shows only its last four characters. With no key
+  saved, the `ANTHROPIC_API_KEY` environment variable is used.
+- Each message is answered on a thread of its own, which the page polls. The model is offered the lookups
+  (`list_report_types`, `search_report_type`, `list_values`, `count_rows`, `list_targets`, `find_existing`,
+  `read_report`) and `submit_plan`, whose input is `plan.plan_schema()`. A plan is checked, built and drawn in one
+  transaction. If anything fails, the problems go back to the model as the tool's error and nothing is kept.
+- Each plan built is shown with links to what it made and changed, and an **Undo** button (`builder.undo()`). The
+  model hears of an undo with the next message.
+- `run_turn(chat_id, text, host)` knows nothing of pages, so a dashboard pod can answer messages the same way.
+
+The example needs the `anthropic` package (in `requirements.txt`): rebuild the image with
+`docker compose up -d --build` after pulling.

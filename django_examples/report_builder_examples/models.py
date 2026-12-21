@@ -506,3 +506,39 @@ class Event(models.Model):
         title = 'Event'
         fields = ['name', 'description', 'start_date_time_dt', 'end_date_time_dt', 'duration', 'collink_1']
         includes = {'user_profile': {'title': 'User', 'model': 'report_builder_examples.UserProfile.ReportBuilder'}}
+
+
+class AssistantSettings(models.Model):
+    """The report assistant's settings, kept in the example's database (never in git): one row."""
+
+    MODELS = (
+        ('claude-opus-5-5', 'Claude Opus 5.5'),
+        ('claude-sonnet-5-5', 'Claude Sonnet 5.5'),
+        ('claude-haiku-5-5', 'Claude Haiku 5.5'),
+        ('claude-fable-5-2', 'Claude Fable 5.2'),
+    )
+    EFFORTS = (('low', 'Low'), ('medium', 'Medium'), ('high', 'High'), ('xhigh', 'Extra high'), ('max', 'Max'))
+
+    api_key = models.CharField(max_length=300, blank=True)
+    model = models.CharField(max_length=100, choices=MODELS, default='claude-opus-5-5')
+    effort = models.CharField(max_length=10, choices=EFFORTS, default='high')
+
+    @classmethod
+    def load(cls):
+        return cls.objects.order_by('pk').first() or cls()
+
+
+class AssistantChat(TimeStampedModel):
+    """One conversation with the report assistant."""
+
+    user = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE)
+    title = models.CharField(max_length=200, blank=True)
+    #: The conversation as the API takes it back: every block, thinking included, as it came.
+    messages = models.JSONField(default=list)
+    #: What the page shows: the person's messages, the replies, each lookup and each plan built.
+    transcript = models.JSONField(default=list)
+    #: Each plan built, with what undoing it needs.
+    runs = models.JSONField(default=list)
+    #: Told to the model with the person's next message, e.g. that they undid a run.
+    notes = models.JSONField(default=list)
+    running = models.BooleanField(default=False)
