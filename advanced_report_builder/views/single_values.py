@@ -6,7 +6,7 @@ from django.conf import settings
 from django.contrib.humanize.templatetags.humanize import intcomma
 from django.core.exceptions import FieldDoesNotExist, FieldError, ValidationError
 from django.db.models import BooleanField, Count
-from django.forms import ChoiceField, FileField, ModelChoiceField
+from django.forms import ChoiceField, FileField, HiddenInput, ModelChoiceField
 from django.shortcuts import get_object_or_404
 from django.urls import reverse
 from django.utils.safestring import mark_safe
@@ -724,11 +724,12 @@ class SingleValueModal(
             'prefix',
             'tile_colour',
             'font_colour',
-            'icon_type',
-            'icon_name',
+            'icon_choice',
             HTML(self.icon_preview_html()),
             'icon',
             'icon_upload',
+            'icon_type',
+            'icon_name',
             'description',
             'segment_field',
             'item_field',
@@ -788,28 +789,52 @@ class SingleValueModal(
             search_string=kwargs.get('search'),
         )
 
+    #: The icon chooser's own choices, before the icons: each is an icon_type.
+    ICON_CHOICES = (
+        ('none', 'None', SingleValueReport.IconType.NONE),
+        # No "%" in a label: the Select2 widget decodeURI()s each one, and a lone "%" stops it drawing at all.
+        ('auto', 'Automatic (money, percentage, average or count)', SingleValueReport.IconType.AUTOMATIC),
+        ('image', 'Upload an image…', SingleValueReport.IconType.IMAGE),
+        ('custom', 'Font Awesome classes', SingleValueReport.IconType.CUSTOM),
+    )
+    ICON_PREFIX = 'icon:'
+
+    @classmethod
+    def icon_choice_of(cls, icon_type, icon_name):
+        """The chooser's value for a report's icon_type and icon_name."""
+        if icon_type == SingleValueReport.IconType.LIST:
+            return f'{cls.ICON_PREFIX}{icon_name or ""}'
+        return next((value for value, _, kind in cls.ICON_CHOICES if kind == icon_type), 'none')
+
     # noinspection PyUnusedLocal
     def setup_icon_fields(self, form):
-        """The icon: a choice from the list (by name), or an image uploaded into the database. Each choice shows only
-        the field it needs."""
+        """The icon: one chooser that lists None, Automatic and an uploaded image, then every icon with its picture.
+        Picking an icon is all it takes. It sets the stored icon_type and icon_name, which the form keeps hidden."""
         icons = get_single_value_icons()
+        icon_type = SingleValueReport.IconType
         # Typing Font Awesome's own classes isn't offered: few people know them (an icon the list lacks goes in the
         # REPORT_BUILDER_ICONS setting). A report that already has some keeps the choice, so it still shows its icon.
-        if form.instance.icon_type != SingleValueReport.IconType.CUSTOM:
-            form.fields['icon_type'].choices = [
-                choice for choice in form.fields['icon_type'].choices if choice[0] != SingleValueReport.IconType.CUSTOM
-            ]
-        # Each choice drawn with its icon, in the list and once chosen (Select2 with the icons as its data).
-        icon_list = Select2(attrs={'html_template': self.ICON_OPTION_TEMPLATE})
-        icon_list.select_data = [{'id': '', 'text': '-'}] + [
-            {'id': name, 'text': label, 'icon': classes} for name, (label, classes) in icons.items()
+        own = [(value, label) for value, label, kind in self.ICON_CHOICES if kind != icon_type.CUSTOM]
+        if form.instance.icon_type == icon_type.CUSTOM:
+            own.append(('custom', 'Font Awesome classes'))
+        listed = [(f'{self.ICON_PREFIX}{name}', label) for name, (label, _) in icons.items()]
+        # Each icon drawn with its picture, in the list and once chosen (Select2 with the icons as its data).
+        chooser = Select2(attrs={'html_template': self.ICON_OPTION_TEMPLATE})
+        chooser.select_data = [{'id': value, 'text': label} for value, label in own] + [
+            {'id': f'{self.ICON_PREFIX}{name}', 'text': label, 'icon': classes}
+            for name, (label, classes) in icons.items()
         ]
-        form.fields['icon_name'] = ChoiceField(
+        form.fields['icon_choice'] = ChoiceField(
             required=False,
-            choices=[('', '-'), *[(name, label) for name, (label, _) in icons.items()]],
-            label='Choose icon',
-            widget=icon_list,
+            choices=own + listed,
+            label='Icon',
+            widget=chooser,
+            initial=self.icon_choice_of(form.instance.icon_type, form.instance.icon_name),
         )
+        # What is stored, set from the chooser when the form is cleaned.
+        for name in ('icon_type', 'icon_name'):
+            form.fields[name].widget = HiddenInput()
+            form.fields[name].required = False
         image = form.instance.icon_image if form.instance.pk else None
         form.fields['icon_upload'] = FileField(
             required=False,
@@ -818,15 +843,12 @@ class SingleValueModal(
                 'PNG, JPEG, GIF or WebP, up to 256 KB.' + (' Leave empty to keep the one it has.' if image else '')
             ),
         )
-        icon_type = SingleValueReport.IconType
         form.add_trigger(
-            'icon_type',
+            'icon_choice',
             'onchange',
             [
-                {'selector': '#div_id_icon_name', 'values': {icon_type.LIST: 'show'}, 'default': 'hide'},
-                {'selector': '#arb_icon_preview', 'values': {icon_type.LIST: 'show'}, 'default': 'hide'},
-                {'selector': '#div_id_icon', 'values': {icon_type.CUSTOM: 'show'}, 'default': 'hide'},
-                {'selector': '#div_id_icon_upload', 'values': {icon_type.IMAGE: 'show'}, 'default': 'hide'},
+                {'selector': '#div_id_icon', 'values': {'custom': 'show'}, 'default': 'hide'},
+                {'selector': '#div_id_icon_upload', 'values': {'image': 'show'}, 'default': 'hide'},
             ],
         )
 
@@ -878,17 +900,20 @@ class SingleValueModal(
         'document.createTextNode(item.text)); }'
     )
 
-    @staticmethod
-    def icon_preview_html():
-        """The chosen icon from the list, drawn beside it as it changes; and the image the report has, if any."""
-        classes = {name: icon_classes for name, (_, icon_classes) in get_single_value_icons().items()}
+    @classmethod
+    def icon_preview_html(cls):
+        """The chosen icon from the list, drawn large beside the chooser as it changes."""
+        classes = {
+            f'{cls.ICON_PREFIX}{name}': icon_classes for name, (_, icon_classes) in get_single_value_icons().items()
+        }
         return (
             '<div id="arb_icon_preview" class="form-group row"><div class="col-sm-3"></div>'
             '<div class="col-sm-9"><i style="font-size: 2.5rem; color: #62235f;"></i></div></div>'
             '<script>(function () {'
             f'var icons = {json.dumps(classes)};'
-            'function show() { $("#arb_icon_preview i").attr("class", icons[$("#id_icon_name").val()] || ""); }'
-            '$("#id_icon_name").on("change", show); show();'
+            'function show() { var chosen = icons[$("#id_icon_choice").val()] || "";'
+            ' $("#arb_icon_preview i").attr("class", chosen); $("#arb_icon_preview").toggle(!!chosen); }'
+            '$("#id_icon_choice").on("change", show); show();'
             '})();</script>'
         )
 
@@ -911,7 +936,18 @@ class SingleValueModal(
 
     def clean_icon(self, form, cleaned_data):
         icon_type = SingleValueReport.IconType
+        choice = cleaned_data.get('icon_choice')
+        if not choice and 'icon_choice' in form.data:
+            choice = 'none'  # the chooser cleared
+        if choice:
+            # The chooser decides; a post without it (a script's) gives icon_type and icon_name itself.
+            if choice.startswith(self.ICON_PREFIX):
+                cleaned_data['icon_type'] = icon_type.LIST
+                cleaned_data['icon_name'] = choice[len(self.ICON_PREFIX) :]
+            else:
+                cleaned_data['icon_type'] = next(kind for value, _, kind in self.ICON_CHOICES if value == choice)
         chosen = int(cleaned_data.get('icon_type') or icon_type.NONE)
+        cleaned_data['icon_type'] = chosen
         upload = cleaned_data.get('icon_upload')
         if upload:
             if upload.size > SINGLE_VALUE_IMAGE_MAX_BYTES:
@@ -926,7 +962,7 @@ class SingleValueModal(
         if chosen == icon_type.IMAGE and not (upload or form.instance.icon_image):
             form.add_error('icon_upload', 'Please choose an image.')
         elif chosen == icon_type.LIST and not cleaned_data.get('icon_name'):
-            form.add_error('icon_name', 'Please choose an icon.')
+            form.add_error('icon_choice' if choice else 'icon_name', 'Please choose an icon.')
         elif chosen == icon_type.CUSTOM and not cleaned_data.get('icon'):
             form.add_error('icon', 'Please give the Font Awesome classes, e.g. "fas fa-truck".')
 
