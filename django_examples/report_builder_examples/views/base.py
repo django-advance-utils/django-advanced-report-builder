@@ -14,6 +14,7 @@ class MainMenu(AjaxHelpers, MenuMixin):
             ('report_builder_examples:index', 'Reports'),
             ('report_builder_examples:dashboards_index', 'Dashboard'),
             ('report_builder_examples:targets_index', 'Targets'),
+            ('report_builder_examples:assistant', 'Assistant'),
             MenuItem(
                 url='admin:index',
                 menu_display='Admin',

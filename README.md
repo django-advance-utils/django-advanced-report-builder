@@ -28,4 +28,5 @@ Full documentation is available in the [docs](docs/index.md) directory:
 - [Custom columns](docs/custom-columns.md)
 - [Field extensions](docs/field-extensions.md)
 - [Targets](docs/targets.md)
+- [Report assistant helpers](docs/report-assistant.md)
 - [Settings](docs/settings.md)
