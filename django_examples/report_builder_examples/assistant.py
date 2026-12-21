@@ -91,7 +91,10 @@ def tools():
         },
         {
             'name': 'list_targets',
-            'description': 'The targets a tile can be measured against: slug, name, type and period.',
+            'description': (
+                'The targets a tile is measured against, or a line chart draws (monthly ones): slug, name, type and '
+                'period.'
+            ),
             'input_schema': _object({}),
         },
         {

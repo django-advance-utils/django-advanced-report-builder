@@ -1,6 +1,7 @@
 """The kinds of report a plan can hold, each a :class:`~advanced_report_builder.ai.kinds.base.ReportKind`.
 
-The report builder's own are registered here: ``table``, ``tiles``, ``bar``, ``pie``, ``kanban`` and ``calendar``.
+The report builder's own are registered here: ``table``, ``tiles``, ``bar``, ``line``, ``pie``, ``funnel``,
+``kanban`` and ``calendar``.
 A project adds its own, or replaces one, by naming them in ``ADVANCED_REPORT_BUILDER_AI_KINDS`` (dotted paths to
 the classes), or with :func:`register`. A kind with the name of one already registered takes its place.
 
@@ -17,7 +18,9 @@ DEFAULT_KINDS = (
     'advanced_report_builder.ai.kinds.table.TableKind',
     'advanced_report_builder.ai.kinds.single_value.TilesKind',
     'advanced_report_builder.ai.kinds.bar.BarKind',
+    'advanced_report_builder.ai.kinds.line.LineKind',
     'advanced_report_builder.ai.kinds.pie.PieKind',
+    'advanced_report_builder.ai.kinds.funnel.FunnelKind',
     'advanced_report_builder.ai.kinds.kanban.KanbanKind',
     'advanced_report_builder.ai.kinds.calendar.CalendarKind',
 )
@@ -94,6 +97,13 @@ def _merged(attribute):
     properties = {}
     for key, kinds in _owners(attribute).items():
         prop = {name: value for name, value in getattr(kinds[0], attribute)[key].items() if name != 'description'}
+        # Choices several kinds give are all offered -- a tile's value and a chart's -- each kind checking its own.
+        for kind in kinds[1:]:
+            for choice in getattr(kind, attribute)[key].get('enum', ()):
+                if 'enum' in prop and choice not in prop['enum']:
+                    # Before the None that says it can be left out, which stays last.
+                    at = prop['enum'].index(None) if None in prop['enum'] else len(prop['enum'])
+                    prop['enum'] = [*prop['enum'][:at], choice, *prop['enum'][at:]]
         described = [(kind.plural, getattr(kind, attribute)[key].get('description', '')) for kind in kinds]
         if len(kinds) == 1:
             prop['description'] = f'{described[0][0]} only: {described[0][1]}'.rstrip(': ')

@@ -44,8 +44,8 @@ def report_types():
 
 
 def targets():
-    """The targets a tile can be measured against: each one's slug (what a plan gives), name, what it counts
-    (count, money or percentage) and its period."""
+    """The targets a tile can be measured against, or a line chart draw: each one's slug (what a plan gives), name,
+    what it counts (count, money or percentage) and its period."""
     kinds = {value: label.lower() for value, label in Target.TargetType.choices}
     return [
         {
@@ -96,10 +96,18 @@ class ReportTypeCatalogue:
     @cached_property
     def number_fields(self):
         """Columns that hold a number, as the single value editor offers them for its field and numerator: what a
-        tile can sum, average or take a percentage of."""
+        tile can sum, average or take a percentage of, and a chart's series add up."""
         fields = []
         self._mixin._get_number_fields(base_model=self.model, fields=fields, report_builder_class=self.builder_class)
         return {field['id']: field['text'] for field in fields}
+
+    @cached_property
+    def bar_fields(self):
+        """Fields a bar chart can have a bar per value of -- choices, what a row belongs to, yes/no -- as its editor
+        offers them."""
+        from advanced_report_builder.views.bar_charts import category_field_choices
+
+        return dict(category_field_choices(self.report_type))
 
     @cached_property
     def model_fields(self):
@@ -230,11 +238,13 @@ class ReportTypeCatalogue:
             'date_fields': _first({k: v for k, v in self.date_fields.items() if matches(k, v)}, limit),
             'link_fields': _first({k: v for k, v in self.link_fields.items() if matches(k, v)}, limit),
             'colour_fields': _first({k: v for k, v in self.colour_fields.items() if matches(k, v)}, limit),
-            # What a tile can sum, average or take a percentage of (its field and numerator).
+            # What a tile or chart can sum, average or take a percentage of (its field and numerator).
             'number_fields': _first({k: v for k, v in self.number_fields.items() if matches(k, v)}, limit),
             # What a tile's style shows: the first item (any of model_fields), or segments (split_fields).
             'model_fields': _first({k: v for k, v in self.model_fields.items() if matches(k, v)}, limit),
             'split_fields': _first({k: v for k, v in self.split_fields.items() if matches(k, v)}, limit),
+            # What a bar chart can have a bar per value of (its category_field).
+            'bar_fields': _first({k: v for k, v in self.bar_fields.items() if matches(k, v)}, limit),
             'filters': [
                 _describe_filter(definition)
                 for key, definition in list(self.filters.items())
