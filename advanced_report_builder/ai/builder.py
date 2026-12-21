@@ -1,47 +1,25 @@
 """Turns a checked plan into report builder records: reports, their queries, and a dashboard.
 
+Each kind of report is built by its module in :mod:`.kinds`; this module makes them, changes existing ones, and
+does what a plan does to a dashboard -- placing, replacing, arranging, removing -- with Undo and Discard.
+
 Each report a request builds has the request's marker written into its notes, so a person can see
 where it came from. That is provenance only: what a request built is found again by the ids the
 caller recorded from :func:`build`, never by the marker -- the report builder's Duplicate copies
 notes, and a person's copy must not go with a Discard.
 """
 
-import json
 from collections import defaultdict
 
 from django.db.models import Q
-from django.utils.html import escape
 
-from advanced_report_builder.ai import existing
+from advanced_report_builder.ai import existing, kinds
 from advanced_report_builder.ai.host import get_host
-from advanced_report_builder.ai.plan import UNCHANGED, version_base, with_rules
-from advanced_report_builder.models import (
-    BarChartReport,
-    CalendarReport,
-    CalendarReportDataSet,
-    CalendarReportDescription,
-    Dashboard,
-    DashboardReport,
-    KanbanReport,
-    KanbanReportDescription,
-    KanbanReportLane,
-    PieChartReport,
-    Report,
-    ReportQuery,
-    SingleValueReport,
-    TableReport,
-)
-from advanced_report_builder.utils import encode_attribute
+from advanced_report_builder.ai.kinds.base import _save_query
+from advanced_report_builder.ai.rules import version_base, with_rules
+from advanced_report_builder.models import Dashboard, DashboardReport, Report, ReportQuery
 
-COUNT = 4  # ANNOTATION_CHOICE_COUNT
 MARKER_PREFIX = '[ai-report:'
-
-#: Series and slice colours, in order. Distinct next to each other and readable on white.
-PALETTE = [
-    '3B708A', 'D97A1F', '2D8360', '7A4FBF', 'BA536C', '2F8FBF', 'C25E2A', 'E7AD63',
-    '34B1A6', '9B4FA8', 'A95D5D', '5336BE', '2AA0A0', '801C70', '6B8E23', '8A8D8F',
-]  # fmt: skip
-TILE_COLOURS = ['3B708A', 'D97A1F', '2D8360', '7A4FBF', 'BA536C', '2F8FBF']
 
 
 def marker(request_id):
@@ -79,7 +57,8 @@ def build(resolved, *, request_id, prefix=''):
     changed = []
     edits = []
     snapshots = []
-    tile_number = 0
+    # How many of each kind this plan has built so far: a tile report takes the next of the tile colours.
+    numbers = defaultdict(int)
     for spec in resolved['reports']:
         if spec.get('edit') is not None:
             # Locked and read afresh inside the build's transaction: the copy the plan was checked
@@ -95,14 +74,8 @@ def build(resolved, *, request_id, prefix=''):
             snapshots.append(saved)
             continue
         name = f'{prefix}{spec["name"]}'
-        maker = {
-            'table': _table, 'tiles': _tiles, 'bar': _bar, 'pie': _pie, 'kanban': _kanban, 'calendar': _calendar,
-        }[spec['kind']]  # fmt: skip
-        if spec['kind'] == 'tiles':
-            report = maker(spec, name, note, TILE_COLOURS[tile_number % len(TILE_COLOURS)])
-            tile_number += 1
-        else:
-            report = maker(spec, name, note)
+        report = kinds.BY_KIND[spec['kind']].build(spec, name, note, number=numbers[spec['kind']])
+        numbers[spec['kind']] += 1
         if spec.get('replaces'):
             _carry_over(spec['replaces'], report)
         made.append((spec, report))
@@ -205,42 +178,16 @@ def remap_queries(layout_changes, query_ids):
 
 
 def _edit(spec, prefix):
-    """Change an existing report in place: its row, its fields, and its query only if replaced."""
+    """Change an existing report in place: its row, its kind's own settings, and its query only if replaced."""
     report = spec['edit']
     typed = getattr(report, report.instance_type)
     if spec['name']:
         typed.name = f'{prefix}{spec["name"]}' if prefix and not spec['name'].startswith(prefix) else spec['name']
-    if spec['kind'] == 'tiles':
-        # Its own settings only: its queries are its tiles, each with a dashboard slot of its own.
-        if spec['colour']:
-            typed.tile_colour = spec['colour']
-        if spec['text_colour']:
-            typed.font_colour = spec['text_colour']
-        typed.save()
-        return Report.objects.get(pk=report.pk)
-    if spec['kind'] == 'table':
-        if spec['columns'] is not None or spec.get('add_columns') or spec.get('remove_columns'):
-            typed.table_fields = _grouped(_table_columns(spec, typed.table_fields), spec['catalogue'])
-        if spec.get('page_length'):
-            typed.page_length = spec['page_length']
-        if spec['pivots'] is not None:
-            typed.pivot_fields = [{'field': p, 'title': spec['catalogue'].pivots[p]} for p in spec['pivots']] or None
-        if spec['order_by'] is not UNCHANGED:
-            typed.order_by_field = spec['order_by'] or None
-        if spec['descending'] is not None:
-            typed.order_by_ascending = not spec['descending']
-    else:
-        if spec['items'] is not None:
-            typed.fields = _series(spec, 'positive_bar_colour' if spec['kind'] == 'bar' else 'pie_colour')
-        if spec['kind'] == 'bar':
-            if spec['columns'] is not None:
-                typed.breakdown_fields = _columns(spec) or None
-                typed.show_breakdown = bool(spec['columns'])
-            for field in ('date_field', 'stacked'):
-                if spec[field] is not None:
-                    setattr(typed, field, spec[field])
-            if spec['period'] is not None:
-                typed.axis_scale = spec['period']
+    module = kinds.BY_KIND[spec['kind']]
+    if not module.EDITABLE:
+        # Its own settings only, such as a tile report's colours.
+        return module.edit_settings(spec, typed)
+    module.edit(spec, typed)
     typed.save()
     # From here on the report as just saved: a query's save() saves its report too, and the copy
     # the plan was checked with still has the old name -- saving that would undo a rename.
@@ -500,256 +447,7 @@ def _place(dashboard, report, spec, query=None, name=None):
     ).save()
 
 
-def _column(field, title, data_attr=None):
-    column = {'field': field, 'title': title}
-    if data_attr:
-        column['data_attr'] = data_attr
-    return column
-
-
-def _columns(spec):
-    """The columns as the report stores them; a table's with the options the plan gave each."""
-    options = spec.get('column_options') or {}
-    return [_column(field, title, options.get(field)) for field, title in spec['columns']]
-
-
-def _grouped(columns, catalogue):
-    """``columns`` made to group their rows where any adds them up or shows a date as its period: each plain column
-    is then one the rows are grouped by (the editor's "annotation label"), or every record would be a row of its
-    own."""
-    attributes = [column.get('data_attr', '') for column in columns]
-    if not any('annotations_' in attribute for attribute in attributes):
-        return columns
-    grouped = []
-    for column, attribute in zip(columns, attributes, strict=True):
-        plain = 'annotations_' not in attribute and 'annotation_label-1' not in attribute
-        if plain and catalogue.column_kind(column['field']) == 'other':
-            column = {**column, 'data_attr': '-'.join(filter(None, (attribute, 'annotation_label-1')))}
-        grouped.append(column)
-    return grouped
-
-
-def _table_columns(spec, stored):
-    """An existing table's columns after the change: the plan's whole list if it gave one -- each column keeping the
-    options it had unless the plan gives it new ones -- else the ones it has, less those taken out, plus those
-    added."""
-    options = spec.get('column_options') or {}
-    had = {column['field']: column for column in stored or []}
-
-    def kept(field, title):
-        if field in options:
-            return _column(field, title, options[field])
-        return {**had[field], 'title': title} if field in had else _column(field, title)
-
-    if spec['columns'] is not None:
-        return [kept(field, title) for field, title in spec['columns']]
-    columns = [column for column in stored or [] if column['field'] not in spec.get('remove_columns', ())]
-    for added in spec.get('add_columns', ()):
-        if added['changed']:
-            columns = [kept(added['column'], added['title']) if c['field'] == added['column'] else c for c in columns]
-            continue
-        column = _column(added['column'], added['title'], options.get(added['column']))
-        at = next((i + 1 for i, c in enumerate(columns) if c['field'] == added['after']), len(columns))
-        columns.insert(at, column)
-    return columns
-
-
-def _save_query(report, query, name='Standard'):
-    return ReportQuery.objects.create(report=report, name=name, query=query)
-
-
-def _save_queries(report, spec):
-    """A new report's query, or one per version: each the report's filters and its own, in order."""
-    if not spec.get('versions'):
-        _save_query(report, spec['query'])
-        return
-    for version in spec['versions']:
-        _save_query(report, with_rules(spec['query'], version['rules']), name=version['name'])
-
-
-def _table(spec, name, note):
-    report = TableReport(
-        name=name,
-        report_type=spec['catalogue'].report_type,
-        notes=note,
-        table_fields=_grouped(_columns(spec), spec['catalogue']),
-        pivot_fields=[{'field': pivot, 'title': spec['catalogue'].pivots[pivot]} for pivot in spec['pivots']] or None,
-        order_by_field=spec['order_by'],
-        order_by_ascending=not spec['descending'],
-        page_length=spec.get('page_length') or 25,
-    )
-    report.save()
-    _save_queries(report, spec)
-    return report
-
-
-def _tiles(spec, name, note, colour):
-    """One count report; each item is a saved query, which a dashboard shows as its own tile."""
-    columns = _columns(spec)
-    report = SingleValueReport(
-        name=name,
-        report_type=spec['catalogue'].report_type,
-        notes=note,
-        single_value_type=SingleValueReport.SingleValueType.COUNT,
-        tile_colour=spec.get('colour') or colour,
-        font_colour=spec.get('text_colour'),
-        show_breakdown=bool(columns),
-        breakdown_fields=columns or None,
-    )
-    report.save()
-    for item in spec['items']:
-        rules = spec['query']['rules'] + item['rules']
-        _save_query(report, {'condition': 'AND', 'valid': True, 'rules': rules}, name=item['label'])
-    return report
-
-
-def _series(spec, colour_key):
-    return [
-        {
-            'field': 'id',
-            'title': item['label'],
-            'data_attr': f'{colour_key}-{PALETTE[number % len(PALETTE)]}-has_filter-1-filter-{_encode(item["rules"])}',
-        }
-        for number, item in enumerate(spec['items'])
-    ]
-
-
-def _bar(spec, name, note):
-    columns = _columns(spec)
-    report = BarChartReport(
-        name=name,
-        report_type=spec['catalogue'].report_type,
-        notes=note,
-        axis_scale=spec['period'],
-        date_field=spec['date_field'],
-        axis_value_type=COUNT,
-        fields=_series(spec, 'positive_bar_colour'),
-        stacked=spec['stacked'],
-        show_totals=True,
-        show_blank_dates=True,
-        show_breakdown=bool(columns),
-        breakdown_fields=columns or None,
-    )
-    report.save()
-    _save_queries(report, spec)
-    return report
-
-
-def _pie(spec, name, note):
-    # A pie plots every row of every series, so it has to collapse to one row: counts, one filtered
-    # series per slice.
-    report = PieChartReport(
-        name=name,
-        report_type=spec['catalogue'].report_type,
-        notes=note,
-        axis_value_type=COUNT,
-        style=PieChartReport.PieChartStyle.DOUGHNUT,
-        fields=_series(spec, 'pie_colour'),
-    )
-    report.save()
-    _save_queries(report, spec)
-    return report
-
-
 def _carry_over(old_report_id, report):
     """Give a replacement what goes with the place it takes -- its tags, and whatever else the host carries
     over, such as who may see it. All go with it on Discard."""
     get_host().carry_over(Report.objects.get(pk=old_report_id), report)
-
-
-def _description_text(columns, as_html=True):
-    """What a card or entry shows under its heading: a line per column, each titled. Written here from the plan's
-    columns, never by the model -- the report builder renders it as a template, so a title can hold no template
-    delimiters. A kanban card shows it as HTML, its titles escaped and its lines broken with <br>; a calendar entry
-    as text, its titles as they are and its lines broken with newlines."""
-
-    def line(field, title):
-        title = title.replace('{', '(').replace('}', ')').replace('%', '')
-        return f'{escape(title) if as_html else title}: {{{{ {field} }}}}'
-
-    return ('<br>' if as_html else '\n').join(line(field, title) for field, title in columns)
-
-
-def _descriptions(model, owner, name, as_html=True):
-    """The description a lane or set of entries uses: one per report type and set of lines, shared by every lane
-    that shows the same."""
-    made = {}
-
-    def description(lane):
-        if not lane['columns']:
-            return None
-        report_type = lane['catalogue'].report_type
-        text = _description_text(lane['columns'], as_html)
-        if (report_type.pk, text) not in made:
-            made[report_type.pk, text] = model.objects.create(
-                **owner, name=f'{name} {len(made) + 1}' if made else name, report_type=report_type, description=text
-            )
-        return made[report_type.pk, text]
-
-    return description
-
-
-def _lane_query(lane):
-    """A lane's or a set of entries' whole query -- a kanban or calendar has no query of its own."""
-    return {'condition': 'AND', 'valid': True, 'rules': lane['rules']}
-
-
-def _kanban(spec, name, note):
-    """One lane per item -- or a lane per day, week or month of a split one -- every card titled by its heading,
-    described by its columns, coloured by its colour field and opening its link."""
-    report = KanbanReport.objects.create(name=name, report_type=spec['catalogue'].report_type, notes=note)
-    description = _descriptions(KanbanReportDescription, {'kanban_report': report}, 'Card')
-    for lane in spec['items']:
-        split = lane['split'] or {}
-        KanbanReportLane.objects.create(
-            kanban_report=report,
-            name=lane['label'],
-            report_type=lane['catalogue'].report_type,
-            heading_field=lane['heading'],
-            kanban_report_description=description(lane),
-            link_field=lane['link'],
-            background_colour_field=lane['colour_field'],
-            order_by_field=lane['order_by'],
-            order_by_ascending=not lane['descending'],
-            multiple_type=split.get('multiple_type', KanbanReportLane.MULTIPLE_TYPE_NA),
-            multiple_type_label=split.get('label'),
-            multiple_type_date_field=split.get('date_field'),
-            multiple_type_end_date_field=split.get('end_date_field'),
-            multiple_start_period=split.get('start_period'),
-            multiple_end_period=split.get('end_period'),
-            query_data=_lane_query(lane),
-        )
-    return Report.objects.get(pk=report.pk)
-
-
-def _calendar(spec, name, note):
-    """One set of entries per item, each from its start date to its end date (the start again when it has none)."""
-    report = CalendarReport.objects.create(
-        name=name, report_type=spec['catalogue'].report_type, notes=note, view_type=spec['view']
-    )
-    # An entry's description is set as text (innerText): newlines, and titles not escaped.
-    description = _descriptions(CalendarReportDescription, {'calendar_report': report}, 'Entry', as_html=False)
-    for lane in spec['items']:
-        lines = description(lane)
-        CalendarReportDataSet.objects.create(
-            calendar_report=report,
-            name=lane['label'],
-            report_type=lane['catalogue'].report_type,
-            heading_field=lane['heading'],
-            display_type=CalendarReportDataSet.DISPLAY_TYPE_NAME_AND_DESCRIPTION
-            if lines
-            else CalendarReportDataSet.DISPLAY_TYPE_HEADING_ONLY,
-            calendar_report_description=lines,
-            start_date_field=lane['date_field'],
-            end_date_type=CalendarReportDataSet.END_DATE_TYPE_FIELD,
-            end_date_field=lane['end_date_field'] or lane['date_field'],
-            link_field=lane['link'],
-            background_colour_field=lane['colour_field'],
-            query_data=_lane_query(lane),
-        )
-    return Report.objects.get(pk=report.pk)
-
-
-def _encode(rules):
-    """A series' own filter as a field's data_attr carries it, encoded the report builder's own way."""
-    return encode_attribute(json.dumps({'condition': 'AND', 'valid': True, 'rules': rules}))

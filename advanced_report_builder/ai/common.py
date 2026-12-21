@@ -1,0 +1,297 @@
+"""What every kind of report in a plan shares: the limits, the shapes the model fills in for filters, columns and
+items, and the small checks each kind's own resolving uses."""
+
+import re
+
+from advanced_report_builder.ai.catalogue import CatalogueError, ReportTypeCatalogue
+from advanced_report_builder.ai.rules import _rules
+
+PERIODS = {'day': 5, 'week': 4, 'month': 3, 'quarter': 2, 'year': 1}  # ANNOTATION_VALUE_*
+
+
+WIDTHS = {'full': 1, 'half': 2, 'third': 3, 'quarter': 4, 'sixth': 6}  # DisplayOption
+
+
+SUM_BY = {'sum': 1, 'max': 2, 'min': 3, 'count': 4, 'average': 5}  # ANNOTATION_CHOICE_*
+
+
+ALIGNS = {'left': 0, 'centre': 1, 'right': 2}  # ALIGNMENT_CHOICE_*
+
+
+PAGE_LENGTHS = (10, 25, 50, 100, 150, 200)
+
+#: A pivot lists every value of its field down the side of the table; past this it stops being a
+#: filter and becomes a wall (a pivot on every project ran a page to 14,000 pixels).
+MAX_PIVOT_VALUES = 30
+
+
+MAX_SERIES = 16
+
+
+MAX_TILES = 24
+
+
+MAX_REPORTS = 20
+
+
+MAX_LANES = 10
+
+
+#: A kanban lane draws every card it holds, with no paging: past this a lane stops being a board and
+#: becomes a page a person scrolls for ever (and a slow one to draw).
+MAX_CARDS = 150
+
+
+#: A calendar draws every entry of every set at once, whichever month it shows.
+MAX_ENTRIES = 2000
+
+
+#: Report and dashboard names are 200 characters; this leaves room for a prefix in front.
+MAX_NAME = 150
+
+
+MAX_LABEL = 100
+#: A split lane draws a lane for every day, week or month in its range, side by side.
+MAX_SPLIT = 14
+
+
+#: A version is one entry in the report's dropdown; past this the dropdown stops being a choice.
+MAX_VERSIONS = 8
+
+
+MAX_VERSION_NAME = 100
+
+#: A part of a report an edit does not mention, as opposed to one it sets to nothing.
+UNCHANGED = object()
+
+# --- The shapes the model fills in -------------------------------------------------------------------
+# --- The shape the model fills in -----------------------------------------------------------------
+_FILTER = {
+    'type': 'object',
+    'description': (
+        'One filter, by the filter_id search_report_type returned. value is one of the listed values '
+        '(key or label) for a filter with values, otherwise text or a number; null for is_null / '
+        'is_not_null. A list of values with equal/contains/begins_with means "any of these"; with '
+        'not_equal it means "none of these".'
+    ),
+    'properties': {
+        'filter_id': {'type': 'string'},
+        'operator': {'type': 'string'},
+        'value': {},
+    },
+    'required': ['filter_id', 'operator', 'value'],
+}
+
+
+_COLUMN = {
+    'type': 'object',
+    'properties': {
+        'column': {'type': 'string', 'description': 'A column id from search_report_type.'},
+        'title': {'type': 'string', 'description': 'The heading, as the reader says it.'},
+        # A table's columns only, each where search_report_type lists the column as one it can take.
+        'sum_by': {
+            'type': ['string', 'null'],
+            'enum': [*SUM_BY, None],
+            'description': (
+                'table, a number_column: add it up across the rows that share every other column, so the table has '
+                'one row per group -- e.g. companies and the sum of their payments. average is the mean.'
+            ),
+        },
+        'group_by': {
+            'type': ['string', 'null'],
+            'enum': [*PERIODS, None],
+            'description': 'table, a date_column: show it as its period, so rows group by it -- e.g. sales by month.',
+        },
+        'total': {'type': 'boolean', 'description': 'table, a number_column: a total of it under the table.'},
+        'decimal_places': {'type': ['integer', 'null'], 'description': 'table, a number_column.'},
+        'prefix': {
+            'type': ['string', 'null'],
+            'description': 'table, a currency column: put before each amount, e.g. "$"; "" for none.',
+        },
+        'align': {'type': ['string', 'null'], 'enum': [*ALIGNS, None], 'description': 'table, a number_column.'},
+        'filters': {
+            'type': 'array',
+            'items': _FILTER,
+            'description': 'table, a number_column with sum_by: count or add up only the rows these match.',
+        },
+        'after_column': {'type': ['string', 'null'], 'description': 'add_columns only: the column to go after.'},
+    },
+    'required': ['column', 'title'],
+}
+
+
+_SERIES = {
+    'type': 'object',
+    'properties': {
+        'label': {'type': 'string'},
+        'filters': {'type': 'array', 'items': _FILTER},
+        # A kanban lane or a calendar set only: each falls back to the report's own when left out.
+        'report_type': {
+            'type': ['string', 'null'],
+            'description': (
+                "kanban/calendar: this lane or set's own report type, when it is not the report's -- e.g. "
+                "payments beside contracts' end dates. It then takes none of the report's filters or settings: "
+                'give its own heading, columns, dates and link, as ids of its type.'
+            ),
+        },
+        'heading': {'type': ['string', 'null']},
+        'columns': {'type': 'array', 'items': _COLUMN},
+        'link': {'type': ['string', 'null']},
+        'colour_field': {'type': ['string', 'null']},
+        'order_by': {'type': ['string', 'null']},
+        'descending': {'type': 'boolean'},
+        'date_field': {'type': ['string', 'null']},
+        'end_date_field': {'type': ['string', 'null']},
+        'split': {
+            'type': ['object', 'null'],
+            'description': (
+                'kanban only: draw this lane as one lane per day, week or month over a date range, side by side '
+                '-- "deliveries by week for the next 6 weeks". by: day/week/month. date_field: the date each card '
+                'falls on; end_date_field too for cards that span two dates (in a lane while it overlaps). from / '
+                'to: date ranges by name -- the lanes start where "from" starts and end where "to" ends, e.g. '
+                'from "This week" to "6 weeks time". label: put before each lane\'s date, e.g. "Week".'
+            ),
+            'properties': {
+                'by': {'type': 'string', 'enum': ['day', 'week', 'month']},
+                'date_field': {'type': 'string'},
+                'end_date_field': {'type': ['string', 'null']},
+                'from': {'type': 'string'},
+                'to': {'type': 'string'},
+                'label': {'type': 'string'},
+            },
+            'required': ['by', 'date_field', 'from', 'to'],
+        },
+    },
+    'required': ['label', 'filters'],
+}
+
+
+_SERIES_VERSION = {
+    'type': 'object',
+    'properties': {'name': {'type': 'string'}, 'filters': {'type': 'array', 'items': _FILTER}},
+    'required': ['name', 'filters'],
+}
+
+
+# --- Small checks ------------------------------------------------------------------------------------
+def _is_id(value):
+    return isinstance(value, int) and not isinstance(value, bool)
+
+
+def _text(value):
+    """``value`` if it is a string, else ''. A model's plan can hold anything where a name is wanted, and a
+    list or object cannot be looked up in a dict."""
+    return value if isinstance(value, str) else ''
+
+
+HEX = re.compile(r'^#([0-9A-Fa-f]{6})$')
+
+
+def _colour(value, where, label, errors):
+    """A colour as the report builder stores it (six hex digits, no #), or None when not given."""
+    if value in (None, ''):
+        return None
+    match = HEX.match(str(value).strip())
+    if not match:
+        errors.append(f'{where}: {label} must be a colour as #RRGGBB, not "{value}".')
+        return None
+    return match.group(1).upper()
+
+
+def _checked(ids, known, noun, where, errors):
+    unknown = [value for value in ids if value not in known]
+    for value in unknown:
+        errors.append(f'{where}: "{value}" is not a {noun} of this report type. Search for one.')
+    return [value for value in ids if value in known]
+
+
+#: Where a column's label ends in one of these, the part before says what it is: "Company -> Name"
+#: is the company, "Account manager -> Display Name" the account manager.
+GENERIC_ENDINGS = {'name', 'display name', 'link', 'title', 'id'}
+
+
+def default_title(label):
+    parts = [part.strip() for part in label.split('->')]
+    while len(parts) > 1 and parts[-1].lower() in GENERIC_ENDINGS:
+        parts.pop()
+    return parts[-1]
+
+
+def _columns(columns, catalogue, where, errors):
+    """``[(column id, title)]``; a column may come as a bare id, titled from its label."""
+    result = []
+    for entry in columns:
+        column, title = (entry, '') if isinstance(entry, str) else (entry.get('column', ''), entry.get('title', ''))
+        if column not in catalogue.columns:
+            errors.append(f'{where}: "{column}" is not a column of this report type. Search for one.')
+            continue
+        result.append((column, (title or '').strip() or default_title(catalogue.columns[column])))
+    return result
+
+
+def _link(link, catalogue, where, errors):
+    """The link column a table, card or entry opens: the one given, else the record's own, else the nearest thing
+    it belongs to. None where the report type has no links at all."""
+    if link:
+        if link in catalogue.link_fields:
+            return link
+        errors.append(f'{where}: link "{link}" is not a link_field of {catalogue.report_type.name}. Search for one.')
+        return None
+    links = [key for key in catalogue.link_fields if not key.endswith('_icon')]
+    if 'link' in links:
+        return 'link'
+    # The nearest: a row's company is a better link than its company's account manager.
+    return min(links, key=lambda key: (key.count('__'), len(key)), default=None)
+
+
+def _catalogue_for(slug, catalogues, where, errors):
+    """``slug``'s catalogue from the run's shared ones, or None with the problem added. A report type that is not
+    found is never remembered: the cache outlives this plan, and a resubmitted plan must hear about it again
+    rather than quietly lose the report or lane."""
+    if catalogues.get(slug) is None:
+        try:
+            catalogues[slug] = ReportTypeCatalogue(slug)
+        except CatalogueError as error:
+            errors.append(f'{where}: {error}')
+            return None
+    return catalogues[slug]
+
+
+def _check_single_date(value, label, catalogue, where, errors):
+    """``value`` is one date of ``catalogue`` -- not a pair of dates, which a calendar or a split lane cannot draw
+    as one. Returns whether it is."""
+    if not value:
+        errors.append(f'{where}: needs a {label}, from the date fields search_report_type lists.')
+        return False
+    if value not in catalogue.date_fields:
+        errors.append(
+            f'{where}: {label} "{value}" is not a date field of {catalogue.report_type.name}. Search for one.'
+        )
+        return False
+    if value in catalogue.date_ranges:
+        start, end = catalogue.date_ranges[value]
+        pair = (
+            f'"{start}" as the start and "{end}" as the end'
+            if start in catalogue.date_fields and end in catalogue.date_fields
+            else 'one of its two dates'
+        )
+        errors.append(f'{where}: {label} "{value}" is two dates (earliest and latest), not one. Use {pair}.')
+        return False
+    return True
+
+
+def series_items(report, catalogue, where, errors, limit, needed=True):
+    """A report's items -- tiles, a chart's series, a pie's slices -- each a label and the rules its own filters
+    add. ``needed``: a new report must have at least one."""
+    items = report.get('items') or []
+    if needed and not items:
+        errors.append(f'{where}: a {report.get("kind")} needs at least one entry in items.')
+    if len(items) > limit:
+        errors.append(f'{where}: at most {limit} items.')
+    return [
+        {
+            'label': (item.get('label') or '').strip() or f'Item {number + 1}',
+            'rules': _rules(catalogue, item.get('filters') or [], f'{where} item {number + 1}', errors),
+        }
+        for number, item in enumerate(items[:limit])
+    ]

@@ -58,6 +58,17 @@ with transaction.atomic():
 Keep `made['snapshots']`, `made['layout_changes']` and the ids of `made['reports']` to undo the run later with
 `builder.undo()`. It refuses (`existing.UndoConflict`) if someone has changed any of it since.
 
+## Where each part lives
+
+| Module | What it holds |
+| --- | --- |
+| `ai/plan.py` | `PLAN_SCHEMA`, `resolve_plan`, and the checks every report shares (name, filters, columns, versions, width), plus what a plan does to a dashboard |
+| `ai/builder.py` | `build`, `undo`, `discard`, and placing, replacing and arranging on a dashboard |
+| `ai/existing.py` | finding reports and dashboards, `read`, snapshots and undo |
+| `ai/rules.py` | filters: turning a plan's filter into a stored query rule, and versions |
+| `ai/common.py` | the plan's shared limits, schema parts and helpers |
+| `ai/kinds/` | one module per kind of report (`table`, `single_value`, `bar`, `pie`, `kanban`, `calendar`, with `boards` for what a kanban and a calendar share): its own part of the schema, its checks (`resolve`, `resolve_edit`), how it is built (`build`, `edit`) and read back (`read`) |
+
 ## Fitting it to your project: `ADVANCED_REPORT_BUILDER_AI_HOST`
 
 Anything that depends on your project comes from a `ReportAssistantHost`. The defaults suit a project with no rules of

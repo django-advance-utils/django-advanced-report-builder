@@ -10,23 +10,23 @@ pinned to its queries are kept.
 """
 
 import hashlib
-import html
 import json
-import re
 
 from django.db.models import Prefetch
 
+from advanced_report_builder.ai import kinds
 from advanced_report_builder.ai.host import get_host
-from advanced_report_builder.models import CalendarReport, CalendarReportDataSet, DashboardReport, Report
-from advanced_report_builder.utils import decode_attribute, split_attr
-from advanced_report_builder.variable_date import VariableDate
+from advanced_report_builder.ai.kinds import boards
+from advanced_report_builder.models import DashboardReport, Report
 
-#: What can be changed in place. A tile report is one query per tile, each with its own dashboard
-#: slot; changing its queries would drop those slots, so tiles are added rather than edited.
-EDITABLE = {'tablereport': 'table', 'barchartreport': 'bar', 'piechartreport': 'pie'}
-#: What each kind of report is called in a plan. Kanbans and calendars are built new, never changed in place.
-KINDS = {**EDITABLE, 'singlevaluereport': 'tiles', 'kanbanreport': 'kanban', 'calendarreport': 'calendar'}
-PERIOD_NAMES = {5: 'day', 4: 'week', 3: 'month', 2: 'quarter', 1: 'year'}
+#: What can be changed in place: report builder instance type -> its kind in a plan. A tile report is one query
+#: per tile, each with its own dashboard slot; changing its queries would drop those slots, so tiles are added
+#: rather than edited.
+EDITABLE = kinds.EDITABLE
+#: What each kind of report is called in a plan.
+KINDS = {module.INSTANCE_TYPE: kind for kind, module in kinds.BY_KIND.items()}
+#: Kanbans and calendars: read, never changed in place -- a change is a new one built with replaces.
+BOARDS = tuple(kinds.BY_KIND[kind].INSTANCE_TYPE for kind in kinds.BOARDS)
 
 
 class ExistingError(ValueError):
@@ -125,10 +125,11 @@ def editable_report(user, report_id, tiles=False):
 
 
 def read(user, report_id):
-    """A report as the plan describes one, with its filters exactly as stored."""
+    """A report as the plan describes one, with its filters exactly as stored; its kind's own settings from its
+    kind's module."""
     board = visible_reports(user).filter(pk=report_id, instance_type__in=BOARDS).first()
     if board is not None:
-        return _read_board(board)
+        return boards.read_board(board, kinds.BY_INSTANCE_TYPE[board.instance_type])
     report = editable_report(user, report_id)
     typed = getattr(report, report.instance_type)
     described = {
@@ -143,234 +144,18 @@ def read(user, report_id):
             DashboardReport.objects.filter(report=report).values_list('dashboard__name', flat=True).distinct()
         ),
     }
-    if report.instance_type == 'tablereport':
-        described.update(
-            columns=[read_column(field) for field in typed.table_fields or []],
-            pivots=[p['field'] for p in typed.pivot_fields or []],
-            order_by=typed.order_by_field,
-            descending=not typed.order_by_ascending,
-            page_length=typed.page_length,
-        )
-    else:
-        described['items'] = [
-            {'label': f.get('title', ''), 'stored_filter': _series_filter(f)} for f in typed.fields or []
-        ]
-    if report.instance_type == 'barchartreport':
-        described.update(
-            date_field=typed.date_field,
-            period=PERIOD_NAMES.get(typed.axis_scale),
-            stacked=typed.stacked,
-            columns=[{'column': f['field'], 'title': f.get('title', '')} for f in typed.breakdown_fields or []],
-        )
+    described.update(kinds.BY_INSTANCE_TYPE[report.instance_type].read(report, typed))
     return described
-
-
-#: Kanbans and calendars: read, never changed in place -- a change is a new one built with replaces.
-BOARDS = ('kanbanreport', 'calendarreport')
-SPLIT_NAMES = {1: 'day', 2: 'day', 3: 'week', 4: 'week', 5: 'month', 6: 'month'}  # KanbanReportLane.MULTIPLE_TYPE_*
-VIEW_NAMES = {1: 'month', 2: 'week', 3: 'list', 4: 'day', 5: 'year'}  # CALENDAR_VIEW_TYPE_*
-#: One line of the card text the builder writes: "Title: {{ field }}".
-CARD_LINE = re.compile(r'^(?P<title>.*?): \{\{ (?P<field>[\w]+) \}\}$')
-
-
-def _card_columns(description, as_html=True):
-    """The columns a lane's or a set's card text shows, read back from the text the builder writes for them: a
-    kanban card's titles escaped (``as_html``), a calendar entry's as plain text. A description written by hand in
-    the editor is not that shape, and is given as its text instead -- a rebuild could not keep it."""
-    if description is None:
-        return {'columns': []}
-    lines = re.split(r'<br>|\n', description.description or '')
-    matched = [CARD_LINE.match(line.strip()) for line in lines if line.strip()]
-    if matched and all(matched):
-        return {
-            'columns': [
-                {'column': m['field'], 'title': html.unescape(m['title']) if as_html else m['title']} for m in matched
-            ]
-        }
-    return {'columns': [], 'card_text': description.description}
 
 
 def rebuild_losses(report):
     """What building a kanban's or calendar's successor from ``read`` would lose: settings a plan cannot give,
     made in the report editor. [] when a successor can carry everything over."""
-    losses = []
-    if report.instance_type == 'kanbanreport':
-        for lane in report.kanbanreport.kanbanreportlane_set.select_related('kanban_report_description'):
-            if 'card_text' in _card_columns(lane.kanban_report_description):
-                losses.append(f'lane "{lane.name}" has card text written in the report editor')
-            if lane.heading_colour_field:
-                losses.append(f'lane "{lane.name}" colours its headings')
-            if not plan_expressible(lane.query_data):
-                losses.append(f'lane "{lane.name}" has filters a plan cannot give (alternatives across fields)')
-    elif report.instance_type == 'calendarreport':
-        calendar = report.calendarreport
-        if calendar.height != CalendarReport._meta.get_field('height').default:
-            losses.append(f'it is {calendar.height} pixels tall')
-        for entries in calendar.calendarreportdataset_set.select_related('calendar_report_description'):
-            if 'card_text' in _card_columns(entries.calendar_report_description, as_html=False):
-                losses.append(f'set "{entries.name}" has entry text written in the report editor')
-            if entries.end_date_type != CalendarReportDataSet.END_DATE_TYPE_FIELD:
-                losses.append(f'set "{entries.name}" ends its entries after a duration')
-            if entries.display_type == CalendarReportDataSet.DISPLAY_TYPE_DESCRIPTION_ONLY:
-                losses.append(f'set "{entries.name}" shows its description without a heading')
-            if (
-                entries.display_type == CalendarReportDataSet.DISPLAY_TYPE_HEADING_ONLY
-                and entries.calendar_report_description_id
-            ):
-                # A successor would show the description this set keeps hidden.
-                losses.append(f'set "{entries.name}" hides its description')
-            if not plan_expressible(entries.query_data):
-                losses.append(f'set "{entries.name}" has filters a plan cannot give (alternatives across fields)')
-    return losses
+    module = kinds.BY_INSTANCE_TYPE.get(report.instance_type)
+    return module.losses(report) if module is not None and hasattr(module, 'losses') else []
 
 
-def plan_expressible(query):
-    """Whether a stored query can be given again as a plan's filters, which are all to be met: each rule a
-    filter, or a group of one filter's alternatives ("any of" -- or, negated, "none of") on one operator, as
-    plan.filter_rule makes from a list. Alternatives across fields, or deeper groups, cannot; nor can a rule
-    comparing two fields, which the catalogue does not offer as a filter."""
-
-    def a_filter(rule):
-        return bool(rule.get('id')) and not rule['id'].endswith('__field_vs_field')
-
-    if not query:
-        return True
-    if query.get('not') or query.get('condition', 'AND') != 'AND':
-        return False
-    for rule in query.get('rules') or []:
-        if 'rules' not in rule:
-            if not a_filter(rule):
-                return False
-            continue
-        inner = rule['rules']
-        if rule.get('not') or not inner or any('rules' in nested or not a_filter(nested) for nested in inner):
-            return False
-        if len({(nested['id'], nested.get('operator')) for nested in inner}) != 1:
-            return False
-        negative = inner[0].get('operator', '').startswith('not_')
-        if rule.get('condition', 'AND') != ('AND' if negative else 'OR'):
-            return False
-    return True
-
-
-def _range_name(range_type):
-    return dict(VariableDate.RANGE_TYPE_CHOICES).get(range_type, range_type)
-
-
-def _read_board(report):
-    """A kanban or calendar in the plan's shape, to build its successor from with replaces. Each item's
-    stored_filter is its whole query as saved; its rules give a filter's filter_id (as id), operator and value."""
-    typed = getattr(report, report.instance_type)
-    described = {
-        'report_id': report.pk,
-        'kind': KINDS[report.instance_type],
-        'name': report.name,
-        'report_type': report.report_type.slug if report.report_type else None,
-        'changeable': 'no -- build a new one with replaces, giving every item again',
-        'dashboards': list(
-            DashboardReport.objects.filter(report=report).values_list('dashboard__name', flat=True).distinct()
-        ),
-    }
-    items = []
-    if report.instance_type == 'kanbanreport':
-        lanes = typed.kanbanreportlane_set.select_related('report_type', 'kanban_report_description')
-        for lane in lanes.order_by('order'):
-            item = {
-                'label': lane.name,
-                'report_type': lane.report_type.slug if lane.report_type else None,
-                'heading': lane.heading_field,
-                **_card_columns(lane.kanban_report_description),
-                'link': lane.link_field,
-                'colour_field': lane.background_colour_field,
-                'order_by': lane.order_by_field,
-                'descending': not lane.order_by_ascending,
-                'stored_filter': lane.query_data,
-            }
-            if lane.multiple_type in SPLIT_NAMES:
-                item['split'] = {
-                    'by': SPLIT_NAMES[lane.multiple_type],
-                    'date_field': lane.multiple_type_date_field,
-                    'end_date_field': lane.multiple_type_end_date_field,
-                    'from': _range_name(lane.multiple_start_period),
-                    'to': _range_name(lane.multiple_end_period),
-                    'label': lane.multiple_type_label or '',
-                }
-            items.append(item)
-    else:
-        described['view'] = VIEW_NAMES.get(typed.view_type, 'month')
-        sets = typed.calendarreportdataset_set.select_related('report_type', 'calendar_report_description')
-        for entries in sets.order_by('order'):
-            items.append(
-                {
-                    'label': entries.name,
-                    'report_type': entries.report_type.slug if entries.report_type else None,
-                    'heading': entries.heading_field,
-                    **_card_columns(entries.calendar_report_description, as_html=False),
-                    'link': entries.link_field,
-                    'colour_field': entries.background_colour_field,
-                    'date_field': entries.start_date_field,
-                    # The builder gives a one-day entry its start again as its end.
-                    'end_date_field': None
-                    if entries.end_date_field == entries.start_date_field
-                    else entries.end_date_field,
-                    'stored_filter': entries.query_data,
-                }
-            )
-    described['items'] = items
-    if losses := rebuild_losses(report):
-        # A successor would drop these, so it cannot be built: plan.py refuses replaces of this report.
-        described['changeable'] = (
-            f'no -- not even by replacing it: {"; ".join(losses)}. Change it in the report editor.'
-        )
-    return described
-
-
-SUM_BY_NAMES = {1: 'sum', 2: 'max', 3: 'min', 4: 'count', 5: 'average'}  # ANNOTATION_CHOICE_*
-ALIGN_NAMES = {0: 'left', 1: 'centre', 2: 'right'}  # ALIGNMENT_CHOICE_*
-
-
-def read_column(field):
-    """A table column in the plan's shape: its id, title and the options the plan can give it. Options the table
-    editor sets that a plan cannot give are kept when the column is given again without options of its own."""
-    attributes = split_attr(field)
-    column = {'column': field['field'], 'title': field.get('title', '')}
-
-    def number(key):
-        try:
-            return int(attributes[key])
-        except (KeyError, ValueError):
-            return None
-
-    if number('annotations_type') in SUM_BY_NAMES:
-        column['sum_by'] = SUM_BY_NAMES[number('annotations_type')]
-    if number('annotations_value') in PERIOD_NAMES:
-        column['group_by'] = PERIOD_NAMES[number('annotations_value')]
-    if attributes.get('show_totals') == '1':
-        column['total'] = True
-    if number('decimal_places'):
-        column['decimal_places'] = number('decimal_places')
-    if number('alignment') in ALIGN_NAMES:
-        column['align'] = ALIGN_NAMES[number('alignment')]
-    if number('currency_prefix_type') == 1:
-        column['prefix'] = ''
-    elif number('currency_prefix_type') == 2 and attributes.get('currency_prefix'):
-        column['prefix'] = decode_attribute(attributes['currency_prefix'])
-    if attributes.get('has_filter') == '1':
-        column['stored_filter'] = _series_filter(field)
-    return column
-
-
-def _series_filter(field):
-    """A chart series' own filter, read back out of its data_attr the report builder's own way."""
-    encoded = split_attr(field).get('filter')
-    if not encoded:
-        return None
-    try:
-        return json.loads(decode_attribute(encoded))
-    except ValueError:
-        return None
-
-
+# --- Snapshot and undo -----------------------------------------------------------------------------
 # --- Snapshot and undo -----------------------------------------------------------------------------
 def snapshot(report):
     """Everything needed to put ``report`` back as it is now, as the host keeps it."""
