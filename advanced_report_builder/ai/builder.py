@@ -146,8 +146,13 @@ def build(resolved, *, request_id, prefix=''):
             dashboards.apply_card(
                 DashboardReport.objects.filter(dashboard=dashboard, report_id=move['report_id']), move.get('card')
             )
-        raised = {move['report_id'] for move in resolved.get('arrange', []) if move.get('top')}
-        raised |= {report.pk for spec, report in made if spec.get('top')}
+        # A report given its own box in this plan keeps it.
+        raised = {
+            move['report_id']
+            for move in resolved.get('arrange', [])
+            if move.get('top') and 'grid_w' not in (move.get('card') or {})
+        }
+        raised |= {report.pk for spec, report in made if spec.get('top') and 'grid_w' not in (spec.get('card') or {})}
         if raised:
             # On a grid, top alone does not lift a report above those with boxes of their own.
             dashboards.raise_to_top(dashboard.pk, raised)

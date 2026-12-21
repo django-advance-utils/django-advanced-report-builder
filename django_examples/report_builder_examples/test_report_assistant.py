@@ -1530,6 +1530,15 @@ class GridTopTests(AssistantTestBase):
         self.assertEqual(self.boxes(made['reports'][0]), [(0, 0, 12, None)])
         self.assertEqual(self.boxes(companies), [(0, 2, 12, 6)])
 
+    def test_a_box_given_with_top_is_kept(self):
+        board, companies, counts = self.grid_board()
+        self.build(
+            dashboard_id=board.pk,
+            arrange=[{'report_id': counts.pk, 'top': True, 'card': {'grid': {'x': 0, 'y': 6, 'w': 12, 'h': 2}}}],
+        )
+        self.assertEqual(self.boxes(counts), [(0, 6, 6, 2), (6, 6, 6, 2)])
+        self.assertEqual(self.boxes(companies), [(0, 0, 12, 6)])
+
     def test_top_on_a_dashboard_in_rows_changes_no_boxes(self):
         made = self.build(
             table(),
