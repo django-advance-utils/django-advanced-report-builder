@@ -1,3 +1,5 @@
+import copy
+
 from django.apps import apps
 from django.core.exceptions import FieldDoesNotExist
 from django_datatables.columns import ColumnNameError
@@ -40,6 +42,9 @@ class ReportBuilderFieldUtils:
             col_type_override = columns[0]
             if isinstance(field, str) and '__' in field and col_type_override.model_path == '':
                 # I think there is a bug in datatables where the model path isn't always set! hence the following code
+                # On a copy: the column can be the related model's report builder's own, shared by every report type
+                # that reaches it, and one given this path would reach the model through it twice.
+                col_type_override = copy.copy(col_type_override)
                 field_parts = field.split('__')[:-1]
                 model_path = '__'.join(field_parts) + '__'
                 col_type_override.model_path = model_path
