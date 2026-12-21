@@ -112,7 +112,12 @@ report already there:
 | `font_size` | Its own text size, as the dashboard's; `""` goes back to the dashboard's |
 | `link_text`, `link_url` | A link at the foot of the card, to a page on the site (`/...`) or a web address (`https://...`); `""` for both takes it off |
 | `show_versions`, `show_options` | Whether its versions and report options dropdowns show |
-| `grid` | On a grid dashboard: its box as `x`, `y`, `w` and `h` in grid cells, 12 columns across. Not for tiles, which have a card each |
+| `grid` | On a grid dashboard: its box as `x`, `y`, `w` and `h` in grid cells, 12 columns across. A tiles report's tiles share the box, side by side |
+
+On a grid dashboard, a report with a box is drawn where its box is, and one without comes after all of those, so
+`top` alone can't lift a report above the others. Putting reports at the top of a grid dashboard (`top` on a new
+report, or in `arrange`) gives them boxes in a band along the top, side by side, and moves the boxes already there
+down just enough to make room. Undo puts them all back.
 
 `find_existing` (`existing.find`) gives each dashboard's settings, and each card's settings where they differ from
 the defaults. Undo puts a dashboard's settings back only while they're still as the run left them. A setting someone

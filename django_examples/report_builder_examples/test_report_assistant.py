@@ -14,7 +14,7 @@ from urllib.parse import urlencode
 from django.db import transaction
 from django.test import TestCase, override_settings
 
-from advanced_report_builder.ai import builder, existing, kinds, plan, verify
+from advanced_report_builder.ai import builder, dashboards, existing, kinds, plan, verify
 from advanced_report_builder.ai.catalogue import CatalogueError, ReportTypeCatalogue, report_types, targets
 from advanced_report_builder.ai.host import ReportAssistantHost, get_host, reset_host
 from advanced_report_builder.ai.kinds.base import COUNT, SeriesKind, _save_queries, _series
@@ -1283,7 +1283,7 @@ class DashboardSettingsTests(AssistantTestBase):
                 arrange=[{'report_id': counts.pk, 'card': {'grid': {'x': 10, 'y': 0, 'w': 4, 'h': 2}}}],
             )
         )
-        self.assertIn('arrange 1 card: a tile report has a card per tile', text)
+        self.assertIn('arrange 1 card: grid x and w must fit the 12 columns', text)
         self.assertIn(
             'dashboard settings need the dashboard', '\n'.join(self.errors(table(), dashboard={'theme': 'modern'}))
         )
@@ -1481,5 +1481,88 @@ class OptionsMultiValueAndCustomTests(AssistantTestBase):
         self.assertIn('the custom1 view draws no report type, so it takes no filters', errors)
 
     def client_for(self):
+        self.client.force_login(self.user)
+        return self.client
+
+
+class GridTopTests(AssistantTestBase):
+    """On a grid dashboard, top alone cannot lift reports above those with boxes of their own: putting them at the top
+    gives them boxes in a band along the top and moves the rest down. And a tile report's tiles share a box."""
+
+    def grid_board(self):
+        made = self.build(
+            table(),
+            {'kind': 'tiles', 'name': 'Counts', 'report_type': 'company', 'items': [{'label': 'A'}, {'label': 'B'}]},
+            dashboard_name='Board',
+            dashboard={'layout': 'grid'},
+        )
+        board, (companies, counts) = made['dashboard'], made['reports']
+        # As a person leaves one: the table given a box at the top, the tiles none -- so drawn below it.
+        DashboardReport.objects.filter(report=companies).update(grid_x=0, grid_y=0, grid_w=12, grid_h=6)
+        DashboardReport.objects.filter(report=counts).update(top=False)
+        return board, companies, counts
+
+    def boxes(self, report):
+        return [
+            (slot.grid_x, slot.grid_y, slot.grid_w, slot.grid_h)
+            for slot in DashboardReport.objects.filter(report=report).order_by('order', 'pk')
+        ]
+
+    def test_top_on_a_grid_puts_them_in_a_band_and_moves_the_rest_down(self):
+        board, companies, counts = self.grid_board()
+        made = self.build(dashboard_id=board.pk, arrange=[{'report_id': counts.pk, 'top': True}])
+        self.assertEqual(self.boxes(counts), [(0, 0, 6, None), (6, 0, 6, None)])
+        self.assertEqual(self.boxes(companies), [(0, 2, 12, 6)])
+        response = self.client_logged_in().get(f'/dashboards/{board.slug}/')
+        content = response.content.decode()
+        # The tiles come before the table on the page, at the top of the grid.
+        self.assertLess(content.index('gs-y="0"'), content.index('gs-y="2"'))
+        builder.undo([], made['snapshots'], dashboard_id=board.pk, layout_changes=made['layout_changes'])
+        self.assertEqual(self.boxes(counts), [(None, None, None, None)] * 2)
+        self.assertEqual(self.boxes(companies), [(0, 0, 12, 6)])
+
+    def test_a_new_report_at_the_top_of_a_grid_gets_a_box_there(self):
+        board, companies, _ = self.grid_board()
+        made = self.build(
+            {'kind': 'tiles', 'name': 'More', 'report_type': 'company', 'items': [{'label': 'C'}], 'top': True},
+            dashboard_id=board.pk,
+        )
+        self.assertEqual(self.boxes(made['reports'][0]), [(0, 0, 12, None)])
+        self.assertEqual(self.boxes(companies), [(0, 2, 12, 6)])
+
+    def test_a_box_given_with_top_is_kept(self):
+        board, companies, counts = self.grid_board()
+        self.build(
+            dashboard_id=board.pk,
+            arrange=[{'report_id': counts.pk, 'top': True, 'card': {'grid': {'x': 0, 'y': 6, 'w': 12, 'h': 2}}}],
+        )
+        self.assertEqual(self.boxes(counts), [(0, 6, 6, 2), (6, 6, 6, 2)])
+        self.assertEqual(self.boxes(companies), [(0, 0, 12, 6)])
+
+    def test_top_on_a_dashboard_in_rows_changes_no_boxes(self):
+        made = self.build(
+            table(),
+            {'kind': 'tiles', 'name': 'Counts', 'report_type': 'company', 'items': [{'label': 'A'}], 'top': True},
+            dashboard_name='Rows',
+        )
+        self.assertEqual(self.boxes(made['reports'][1]), [(None, None, None, None)])
+
+    def test_a_tile_reports_tiles_share_its_box(self):
+        board, _, counts = self.grid_board()
+        self.build(
+            dashboard_id=board.pk,
+            arrange=[{'report_id': counts.pk, 'card': {'grid': {'x': 0, 'y': 6, 'w': 9, 'h': 2}}}],
+        )
+        self.assertEqual(self.boxes(counts), [(0, 6, 4, 2), (4, 6, 5, 2)])
+        self.assertEqual(
+            dashboards.share_box({'grid_x': 0, 'grid_y': 0, 'grid_w': 4, 'grid_h': 4}, 3),
+            [
+                {'grid_x': 0, 'grid_y': 0, 'grid_w': 2, 'grid_h': 2},
+                {'grid_x': 2, 'grid_y': 0, 'grid_w': 2, 'grid_h': 2},
+                {'grid_x': 0, 'grid_y': 2, 'grid_w': 4, 'grid_h': 2},
+            ],
+        )
+
+    def client_logged_in(self):
         self.client.force_login(self.user)
         return self.client

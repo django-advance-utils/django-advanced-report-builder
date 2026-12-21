@@ -154,8 +154,9 @@ def plan_schema():
                 'description': (
                     'Move, resize or change the cards of reports already on the dashboard (dashboard_id). after: put '
                     'this report straight after that one. top: true moves it into the top row (headline tiles), '
-                    'false out of it; without after it goes first there. width: its share of a row there. card: its '
-                    'title, size, text size, link, dropdowns and box on a grid.'
+                    'false out of it; without after it goes first there. On a grid dashboard, top gives it a box in a '
+                    'band along the top and moves the other boxes down to make room. width: its share of a row there. '
+                    'card: its title, size, text size, link, dropdowns and box on a grid.'
                 ),
                 'items': {
                     'type': 'object',

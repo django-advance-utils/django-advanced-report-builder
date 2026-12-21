@@ -13,12 +13,15 @@ from advanced_report_builder.globals import (
     FONT_SIZE_MAX,
     FONT_SIZE_MIN,
     GRID_COLUMNS,
+    GRID_DEFAULT_HEIGHT,
+    GRID_DEFAULT_HEIGHTS,
+    GRID_FIT_TYPES,
     DashboardLayout,
     DashboardTheme,
     DisplaySizeOption,
     FontSize,
 )
-from advanced_report_builder.models import Dashboard, validate_card_link_url
+from advanced_report_builder.models import Dashboard, DashboardReport, validate_card_link_url
 
 THEMES = {'classic': DashboardTheme.CLASSIC.value, 'modern': DashboardTheme.MODERN.value}
 LAYOUTS = {'rows': DashboardLayout.ROWS.value, 'grid': DashboardLayout.GRID.value}
@@ -103,7 +106,8 @@ CARD_SCHEMA = {
             'type': ['object', 'null'],
             'description': (
                 f'A grid dashboard only: its box, in grid cells -- x (0 to {GRID_COLUMNS - 1}, from the left), y (rows '
-                f'from the top), w (1 to {GRID_COLUMNS} columns) and h (rows). null puts it back where rows would.'
+                f'from the top), w (1 to {GRID_COLUMNS} columns) and h (rows). null puts it back where rows would. '
+                "A tile report's tiles share the box, side by side."
             ),
             'properties': {
                 'x': {'type': 'integer'},
@@ -286,9 +290,6 @@ def _grid(box, where, errors, *, grid, tiles):
     if not grid:
         errors.append(f"{where}: grid places a card on a grid dashboard; set the dashboard's layout to grid.")
         return False
-    if tiles:
-        errors.append(f"{where}: a tile report has a card per tile; place them on the dashboard's grid by hand.")
-        return False
     if box is None:
         return {'grid_x': None, 'grid_y': None, 'grid_w': None, 'grid_h': None}
     if not isinstance(box, dict) or not all(_whole(box.get(key)) for key in 'xywh'):
@@ -307,18 +308,89 @@ def _grid(box, where, errors, *, grid, tiles):
 
 
 def apply_card(slots, fields):
-    """Give each slot (DashboardReport) the card ``fields``: its options merged, a key set to None taken out."""
+    """Give each slot (DashboardReport) the card ``fields``: its options merged, a key set to None taken out. A grid
+    box given to a report with several slots (its tiles) is shared by them, side by side."""
     if not fields:
         return
     options = fields.get('options')
     plain = {field: value for field, value in fields.items() if field != 'options'}
+    slots = list(slots)
+    boxes = {}
+    if plain.get('grid_w') and len(slots) > 1:
+        boxes = dict(zip((slot.pk for slot in slots), share_box(plain, len(slots)), strict=True))
     for slot in slots:
-        for field, value in plain.items():
+        for field, value in {**plain, **boxes.get(slot.pk, {})}.items():
             setattr(slot, field, value)
         if options is not None:
             merged = {**(slot.options or {}), **options}
             slot.options = {key: value for key, value in merged.items() if value is not None} or None
         slot.save()
+
+
+def share_box(box, count):
+    """``box`` (grid_x, grid_y, grid_w, grid_h) split into ``count`` boxes side by side, in rows of as many as fit
+    at least 2 columns wide; the last in a row takes what is left over."""
+    per_row = max(1, min(count, box['grid_w'] // 2))
+    rows = -(-count // per_row)
+    height = max(1, box['grid_h'] // rows)
+    shared = []
+    for number in range(count):
+        row, column = divmod(number, per_row)
+        in_row = min(per_row, count - row * per_row)
+        width = box['grid_w'] // in_row
+        last = column == in_row - 1
+        shared.append(
+            {
+                'grid_x': box['grid_x'] + column * width,
+                'grid_y': box['grid_y'] + row * height,
+                'grid_w': box['grid_w'] - width * (in_row - 1) if last else width,
+                'grid_h': height,
+            }
+        )
+    return shared
+
+
+def raise_to_top(dashboard_id, report_ids):
+    """On a grid dashboard, put the top reports in a band along its top, each with a box of its own, and move the
+    boxes already there down just enough to make room.
+
+    A grid draws a report with a box where its box is, and one without after all of those: top alone cannot lift
+    one above reports that have boxes. ``report_ids``: the reports a plan has just put at the top -- given a box in
+    the band even if they had one. The dashboard's other top reports join them when they have none. Nothing changes
+    on a dashboard laid out in rows, nor on a grid where nothing has a box yet (it draws its top reports first)."""
+    dashboard = Dashboard.objects.get(pk=dashboard_id)
+    if dashboard.layout != LAYOUTS['grid']:
+        return
+    slots = list(
+        DashboardReport.objects.filter(dashboard=dashboard).select_related('report').order_by('-top', 'order', 'pk')
+    )
+    top = [slot for slot in slots if slot.top and (slot.report_id in report_ids or not slot.grid_w)]
+    others = [slot for slot in slots if slot not in top and slot.grid_w]
+    if not top or not others:
+        return
+    per_row = min(len(top), 4)
+    width = GRID_COLUMNS // per_row
+    y = 0
+    for start in range(0, len(top), per_row):
+        row = top[start : start + per_row]
+        heights = []
+        for column, slot in enumerate(row):
+            instance_type = slot.report.instance_type
+            height = GRID_DEFAULT_HEIGHTS.get(instance_type, GRID_DEFAULT_HEIGHT)
+            heights.append(height)
+            last = column == len(row) - 1
+            slot.grid_x = column * width
+            slot.grid_y = y
+            slot.grid_w = GRID_COLUMNS - width * (len(row) - 1) if last else width
+            # A single value with no height of its own grows to fit what it shows.
+            slot.grid_h = None if instance_type in GRID_FIT_TYPES else height
+            slot.save(update_fields=['grid_x', 'grid_y', 'grid_w', 'grid_h'])
+        y += max(heights)
+    shift = max(0, y - min(slot.grid_y or 0 for slot in others))
+    if shift:
+        for slot in others:
+            slot.grid_y = (slot.grid_y or 0) + shift
+            slot.save(update_fields=['grid_y'])
 
 
 # --- Reading back ---------------------------------------------------------------------------------------
