@@ -1,7 +1,7 @@
 """Reports and dashboards that already exist: finding them, reading them, and changing them safely.
 
-The assistant can add reports to a dashboard someone already has, and change a table, bar chart or
-doughnut in place. It reads a report in the plan's own shape, but its filters exactly as stored --
+The assistant can add reports to a dashboard someone already has, and change any report it can build
+in place. It reads a report in the plan's own shape, but its filters exactly as stored --
 the rules a person built in the editor are never re-encoded, only kept or replaced.
 
 A change to an existing report is a change for everyone who uses it, so each one is snapshotted

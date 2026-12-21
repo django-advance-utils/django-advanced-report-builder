@@ -23,8 +23,10 @@ from advanced_report_builder.models import (
     CalendarReportDataSet,
     Dashboard,
     DashboardReport,
+    FunnelChartReport,
     KanbanReportLane,
     LineChartReport,
+    PieChartReport,
     Report,
     ReportQuery,
     ReportTag,
@@ -741,7 +743,7 @@ class SingleValueTests(AssistantTestBase):
             'target "Paid share" is a percentage target, which a count value is not measured against',
             'Report 9 ("I"): part_filters are only for a percent or percent_of_count value',
             'breakdown_order_by orders the columns clicking through lists: give columns',
-            'Report 10 ("Companies"): value is for tiles only',
+            'Report 10 ("Companies"): value is for tiles, bar charts, line charts, pies and funnels only',
             'Report 10 ("Companies") item 1: target is for tiles only',
         ):
             self.assertIn(expected, text)
@@ -981,3 +983,187 @@ class ModelMistakesTests(AssistantTestBase):
         Report.objects.filter(pk=report.pk).delete()
         with self.assertRaisesMessage(existing.ExistingError, 'has been deleted since the plan was checked'):
             builder.build(resolved, request_id='test')
+
+
+def a_chart(kind, name='Payments', **extra):
+    return {'kind': kind, 'name': name, 'report_type': 'payment', **extra}
+
+
+ALL = {'label': 'All', 'filters': []}
+
+
+class ChartTests(AssistantTestBase):
+    """Every chart counts its rows or adds up a number field, and each takes the settings its editor offers."""
+
+    @classmethod
+    def setUpTestData(cls):
+        super().setUpTestData()
+        acme = Company.objects.get(name='Acme')
+        for amount, received in ((100, True), (250, False), (40, True)):
+            Payment.objects.create(
+                company=acme, date=datetime.date(2026, 3, 1), amount=amount, quantity=1, received=received
+            )
+        cls.takings = Target.objects.create(
+            slug='takings', name='Takings', target_type=Target.TargetType.MONEY, default_value=5000
+        )
+        cls.share = Target.objects.create(
+            slug='paid-share', name='Paid share', target_type=Target.TargetType.PERCENTAGE, default_percentage=80
+        )
+        cls.yearly = Target.objects.create(
+            slug='yearly', name='Yearly', target_type=Target.TargetType.COUNT, period_type=5, default_value=10
+        )
+
+    def test_each_chart_adds_up_a_field_is_built_and_draws(self):
+        made = self.build(
+            a_chart(
+                'bar', 'By company', value='sum', field='currency_amount', category_field='company',
+                orientation='horizontal', x_label='Company', y_label='Taken', items=[ALL],
+            ),
+            a_chart(
+                'line', 'Over time', value='average', field='currency_amount', date_field='date', period='month',
+                show_totals=True, targets=['takings'], items=[ALL, {'label': 'Received', 'filters': [RECEIVED]}],
+            ),
+            a_chart('pie', 'Received', value='sum', field='quantity', style='pie', items=[ALL]),
+            a_chart(
+                'funnel', 'Stages', value='max', field='currency_amount',
+                items=[ALL, {'label': 'Received', 'filters': [RECEIVED]}],
+            ),
+        )  # fmt: skip
+        bar, line, pie, funnel = made['reports']
+        bar = BarChartReport.objects.get(pk=bar.pk)
+        self.assertTrue(bar.is_by_field())
+        self.assertEqual(
+            (bar.category_field, bar.axis_value_type, bar.bar_chart_orientation, bar.x_label, bar.show_breakdown),
+            ('company', 1, BarChartReport.BarChartOrientation.HORIZONTAL, 'Company', False),
+        )
+        self.assertEqual(bar.fields[0]['field'], 'currency_amount')
+        line = LineChartReport.objects.get(pk=line.pk)
+        self.assertEqual((line.axis_value_type, line.axis_scale, line.has_targets), (5, 3, True))
+        self.assertEqual(list(line.targets.all()), [self.takings])
+        self.assertEqual(PieChartReport.objects.get(pk=pie.pk).style, PieChartReport.PieChartStyle.PIE)
+        self.assertEqual(FunnelChartReport.objects.get(pk=funnel.pk).axis_value_type, 2)
+        self.assertEqual(self.draw(made['reports']), [])
+        read = existing.read(self.user, made['reports'][1].pk)
+        self.assertEqual(
+            {key: read[key] for key in ('value', 'field', 'period', 'targets', 'show_totals')},
+            {
+                'value': 'average',
+                'field': 'currency_amount',
+                'period': 'month',
+                'targets': ['takings'],
+                'show_totals': True,
+            },
+        )
+        self.assertEqual(existing.read(self.user, bar.pk)['category_field'], 'company')
+
+    def test_a_series_can_add_up_a_field_of_its_own(self):
+        bar = self.build(
+            a_chart(
+                'bar', date_field='date', value='sum', field='currency_amount',
+                items=[{'label': 'Amount'}, {'label': 'Quantity', 'field': 'quantity'}],
+            )
+        )['reports'][0]  # fmt: skip
+        fields = [f['field'] for f in BarChartReport.objects.get(pk=bar.pk).fields]
+        self.assertEqual(fields, ['currency_amount', 'quantity'])
+        read = existing.read(self.user, bar.pk)
+        self.assertEqual([item['field'] for item in read['items']], ['currency_amount', 'quantity'])
+        self.assertNotIn('field', read)
+        self.assertEqual(self.draw([bar]), [])
+
+    def test_mistakes_are_explained(self):
+        text = '\n'.join(
+            self.errors(
+                a_chart('bar', 'A', date_field='date', field='quantity', items=[ALL]),
+                a_chart('line', 'B', date_field='date', value='sum', items=[ALL]),
+                a_chart('pie', 'C', value='sum', field='date', items=[ALL]),
+                a_chart('funnel', 'D', value='median', items=[ALL]),
+                a_chart('bar', 'E', category_field='date', items=[ALL]),
+                a_chart('bar', 'F', category_field='received', date_field='date', columns=['date'], items=[ALL]),
+                a_chart('line', 'G', date_field='date', targets=['paid-share', 'nothing'], x_label=5, items=[ALL]),
+                a_chart('pie', 'H', style='flat', orientation='horizontal', items=[ALL]),
+                a_chart('line', 'I', date_field='date', period='week', targets=['takings', 'yearly'], items=[ALL]),
+            )
+        )
+        for expected in (
+            'Report 1 ("A"): field is for a sum, average, max or min; a count counts the rows.',
+            'Report 2 ("B") item 1: a sum needs field',
+            'Report 3 ("C"): field "date" is not a number field of Payment',
+            'Report 4 ("D"): value must be one of count, sum, average, max, min.',
+            'Report 5 ("E"): category_field "date" is not a field bars can be for of Payment. Use one of its',
+            'Report 6 ("F"): bars for a field have no dates; leave out date_field.',
+            'Report 6 ("F"): bars for a field have no columns to click through to.',
+            'Report 7 ("G"): target "Paid share" is a percentage; a chart draws counts and money.',
+            'Report 7 ("G"): there is no target "nothing". Use list_targets.',
+            'Report 7 ("G"): x_label must be text.',
+            'Report 8 ("H"): style must be one of doughnut, pie.',
+            'Report 8 ("H"): orientation is for bar charts only.',
+            'Report 9 ("I"): target "Yearly" is yearly; a chart draws monthly targets only.',
+            'Report 9 ("I"): targets are monthly; a line with targets needs period month.',
+        ):
+            self.assertIn(expected, text)
+
+    def test_a_chart_changes_in_place(self):
+        bar = self.build(a_chart('bar', date_field='date', items=[ALL, {'label': 'Received', 'filters': [RECEIVED]}]))[
+            'reports'
+        ][0]
+        # Counting to summing: its series keep their labels and filters, and add up the field.
+        self.build({'report_id': bar.pk, 'value': 'sum', 'field': 'currency_amount', 'stacked': False})
+        chart = BarChartReport.objects.get(pk=bar.pk)
+        self.assertEqual(
+            [(f['title'], f['field']) for f in chart.fields],
+            [('All', 'currency_amount'), ('Received', 'currency_amount')],
+        )
+        self.assertEqual((chart.axis_value_type, chart.stacked), (1, False))
+        self.assertIn('has_filter-1-filter-', chart.fields[1]['data_attr'])
+        # A bar per company now, then back to dates.
+        self.build({'report_id': bar.pk, 'category_field': 'company'})
+        self.assertTrue(BarChartReport.objects.get(pk=bar.pk).is_by_field())
+        self.assertEqual(self.draw([bar]), [])
+        self.assertIn('need dates', '\n'.join(self.errors({'report_id': bar.pk, 'period': 'month'})))
+        self.build({'report_id': bar.pk, 'date_field': 'date', 'period': 'month', 'end_date_field': 'modified'})
+        chart = BarChartReport.objects.get(pk=bar.pk)
+        self.assertEqual((chart.is_by_field(), chart.axis_scale, chart.date_field_type), (False, 3, 2))
+        self.assertTrue(chart.show_blank_dates)
+        self.assertEqual(self.draw([bar]), [])
+        # Back to counting.
+        self.build({'report_id': bar.pk, 'value': 'count'})
+        self.assertEqual({f['field'] for f in BarChartReport.objects.get(pk=bar.pk).fields}, {'id'})
+        self.assertIn('needs field', '\n'.join(self.errors({'report_id': bar.pk, 'value': 'sum'})))
+
+    def test_a_line_takes_targets_and_a_pie_its_style_in_place(self):
+        line, pie = self.build(
+            a_chart('line', date_field='date', targets=['takings'], items=[ALL]),
+            a_chart('pie', 'Slices', items=[ALL]),
+        )['reports']
+        self.build({'report_id': line.pk, 'targets': [], 'y_label': 'Payments'}, {'report_id': pie.pk, 'style': 'pie'})
+        line = LineChartReport.objects.get(pk=line.pk)
+        self.assertEqual((line.has_targets, line.targets.count(), line.y_label), (False, 0, 'Payments'))
+        self.assertEqual(existing.read(self.user, pie.pk)['style'], 'pie')
+
+    def test_undo_puts_a_chart_and_its_targets_back(self):
+        line = self.build(a_chart('line', date_field='date', targets=['takings'], items=[ALL]))['reports'][0]
+        host = get_host()
+        saved = host.snapshot(line)
+        self.build({'report_id': line.pk, 'targets': []})
+        host.restore(saved)
+        self.assertEqual(list(LineChartReport.objects.get(pk=line.pk).targets.all()), [self.takings])
+
+    def test_settings_the_editor_made_that_a_plan_cannot_give_are_named(self):
+        bar = self.build(a_chart('bar', date_field='date', items=[ALL]))['reports'][0]
+        chart = BarChartReport.objects.get(pk=bar.pk)
+        chart.fields[0]['data_attr'] += '-multiple_columns-1-multiple_column_field-company'
+        chart.save()
+        self.assertEqual(
+            kinds.get('bar').losses(Report.objects.get(pk=bar.pk)),
+            ['series "All" is split into one series per company'],
+        )
+
+    def test_the_schema_offers_every_value_and_where_bars_can_be(self):
+        report = plan.plan_schema()['properties']['reports']['items']['properties']
+        self.assertEqual(report['value']['enum'][-3:], ['max', 'min', None])
+        self.assertIn('tiles', report['value']['description'])
+        self.assertIn('bar charts', report['value']['description'])
+        self.assertIn('bar_fields', report['category_field']['description'])
+        self.assertIn('line', report['kind']['enum'])
+        self.assertIn('funnel', report['kind']['enum'])
+        self.assertEqual(ReportTypeCatalogue('payment').search('rec')['bar_fields'], {'received': 'Received'})

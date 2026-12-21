@@ -52,6 +52,10 @@ from advanced_report_builder.views.targets.utils import TargetUtils
 SCRIPT_ESCAPES = {ord('<'): '\\u003C', ord('>'): '\\u003E', ord('&'): '\\u0026'}
 
 
+#: A target's line when it has no colour of its own.
+TARGET_COLOUR = '8A8D8F'
+
+
 class ChartJSTable(DatatableTable):
     def __init__(self, *args, **kwargs):
         pk = kwargs.pop('pk', None)
@@ -114,14 +118,15 @@ class ChartJSTable(DatatableTable):
                     target_value = self.process_target_results(data_dict=data_dict, target=target)
                     new_data_structure.append(target_value)
                 label = target.name + ' Target'
-                colour = '#' + target.default_colour
+                # A target's colour can be left blank: grey then, rather than no chart at all.
+                colour = '#' + (target.default_colour or TARGET_COLOUR)
                 results.append(
                     {
                         'label': label,
                         'data': new_data_structure,
                         'borderWidth': 1,
                         'backgroundColor': [colour for _ in range(len(new_data_structure))],
-                        'borderColor': '#' + target.default_colour,
+                        'borderColor': colour,
                     }
                 )
         return results

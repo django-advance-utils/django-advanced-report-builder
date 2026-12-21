@@ -55,7 +55,8 @@ def _save_queries(report, spec):
 def _series(spec, colour_key):
     return [
         {
-            'field': 'id',
+            # What the series adds up: a chart's number field, or its rows (id) for a count.
+            'field': item.get('field') or 'id',
             'title': item['label'],
             'data_attr': f'{colour_key}-{PALETTE[number % len(PALETTE)]}-has_filter-1-filter-{_encode(item["rules"])}',
         }

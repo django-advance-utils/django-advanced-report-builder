@@ -12,7 +12,7 @@ costs, and running requests in the background belong to your project. They sit o
 |---|---|
 | `catalogue` | Lists the report types and, for each, the columns, pivots, date, number, link and colour fields and filters its editor offers, and the targets a tile can be measured against. Also counts rows and lists the values a field actually holds. |
 | `plan` | `PLAN_SCHEMA`, the shape the model fills in, and `resolve_plan()`, which checks every name in a plan against the catalogue. It turns each filter into the rule the editor would save, and refuses reports too big to draw, such as a pivot with hundreds of values or a kanban lane with thousands of cards. It returns every problem at once, as `PlanErrors`. |
-| `builder` | `build()` makes the tables, tiles, bar and pie charts, kanbans and calendars, adds versions to reports, and places, moves and replaces reports on a dashboard. `undo()` puts all of that back; `discard()` deletes what was built. |
+| `builder` | `build()` makes the tables, tiles, bar, line, pie and funnel charts, kanbans and calendars, adds versions to reports, and places, moves and replaces reports on a dashboard. `undo()` puts all of that back; `discard()` deletes what was built. |
 | `verify` | `check_reports()` draws each report as the person would see it, and fetches a table's rows the way its datatable does. It returns what failed to draw. |
 | `existing` | Finds, reads and safely changes reports and dashboards that already exist. |
 
@@ -68,6 +68,27 @@ An existing tile report can have any of these settings changed in place, and eac
 `items` naming tiles by their label. Its tiles' own filters can't change, because each tile has its own place on
 dashboards. `read_report` gives every setting and each tile.
 
+## Charts
+
+A chart's `items` are its series: a bar chart's coloured bars, a line chart's lines, a pie's slices or a funnel's
+stages, widest first. Each is a label and the filters it adds to the report's. Every chart takes:
+
+| Setting | What it does |
+|---|---|
+| `value` | What each series adds up: `count` of the rows (the default), or the `sum`, `average`, `max` or `min` of `field` |
+| `field` | The number field added up: one of the type's `number_fields`. An item can give a `field` of its own, to put two amounts on one chart |
+
+| Chart | Its own settings |
+|---|---|
+| `bar` | `date_field` and `period` (a bar per `day`, `week`, `month`, `quarter` or `year`), or `category_field` for a bar per value of a field (one of the type's `bar_fields`: choices, what a row belongs to, yes/no). `end_date_field` counts each row in every period from `date_field` to it. `stacked`, `orientation` (`vertical` or `horizontal`), `x_label`, `y_label`, `show_totals`, `show_blank_dates`. `columns` are what clicking a bar for dates lists |
+| `line` | `date_field` and `period` (`month` by default), `x_label`, `y_label`, `show_totals`, and `targets`: monthly targets drawn as lines, by their slugs from `list_targets`, on a line by the month |
+| `pie` | `style`: `doughnut` (the default) or `pie` |
+| `funnel` | Nothing more |
+
+An existing chart can have any of these changed in place. Given a new `value` or `field` without `items`, its series
+keep their labels, filters and colours and add up the new way. `read_report` gives every setting, and each series'
+`field` when it adds one up.
+
 ## A run, in outline
 
 ```python
@@ -102,7 +123,8 @@ Keep `made['snapshots']`, `made['layout_changes']` and the ids of `made['reports
 Every kind of report is a `ReportKind` (`advanced_report_builder.ai.kinds.base`). The base does what every kind
 has: a name, filters, columns, a width, versions, a change in place, reading back, and refusing settings a kind
 doesn't take. A kind gives only its own part. Two in-between bases hold what pairs of kinds share: `SeriesKind`,
-whose items are a chart's series or slices (bar, pie), and `BoardKind`, whose items are lanes or sets of entries
+whose items are a chart's series or slices, with `ChartKind` under it for what every chart adds up (bar, line,
+pie, funnel), and `BoardKind`, whose items are lanes or sets of entries
 with their own report type (kanban, calendar).
 
 | A kind gives | What it is |
@@ -118,6 +140,9 @@ with their own report type (kanban, calendar).
 A kind can override more than this. `TilesKind` has its own `resolve_change()` and `change()`, because its saved
 queries are its tiles, and `BoardKind` has its own `describe()`. `field()` and `choice()` check a catalogue field or
 a named choice with the same wording for every kind.
+
+The report builder has its own line kind (`advanced_report_builder.ai.kinds.line.LineKind`); this simpler one,
+registered as `line`, takes its place, to show how little a kind needs:
 
 ```python
 from advanced_report_builder.ai.kinds.base import COUNT, SeriesKind, _save_queries, _series
