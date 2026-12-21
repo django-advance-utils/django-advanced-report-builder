@@ -18,6 +18,7 @@ from advanced_report_builder.ai import builder, dashboards, existing, kinds, pla
 from advanced_report_builder.ai.catalogue import CatalogueError, ReportTypeCatalogue, report_types, targets
 from advanced_report_builder.ai.host import ReportAssistantHost, get_host, reset_host
 from advanced_report_builder.ai.kinds.base import COUNT, SeriesKind, _save_queries, _series
+from advanced_report_builder.globals import DashboardLayout
 from advanced_report_builder.models import (
     BarChartReport,
     CalendarReportDataSet,
@@ -1181,6 +1182,7 @@ class DashboardSettingsTests(AssistantTestBase):
             table(),
             {'kind': 'tiles', 'name': 'Counts', 'report_type': 'company', 'items': [{'label': 'A'}, {'label': 'B'}]},
             dashboard_name='Board',
+            dashboard={'layout': 'rows'},
         )
         return made['dashboard'], made['reports']
 
@@ -1763,3 +1765,18 @@ class CurrencyTotalTests(AssistantTestBase):
         self.build({'report_id': report.pk, 'columns': [{'column': 'currency_amount', 'total': False}]})
         typed.refresh_from_db()
         self.assertEqual(self.attrs(typed.breakdown_fields, 'currency_amount'), {'alignment': '2'})
+
+
+class NewDashboardLayoutTests(AssistantTestBase):
+    """A dashboard the assistant makes is a grid, whose cards can be moved and resized, unless the plan says rows."""
+
+    def test_a_new_dashboard_is_a_grid_unless_given_rows(self):
+        grid = self.build(table(), dashboard_name='Grid by default')['dashboard']
+        self.assertEqual(grid.layout, DashboardLayout.GRID)
+        rows = self.build(table(), dashboard_name='Rows', dashboard={'layout': 'rows'})['dashboard']
+        self.assertEqual(rows.layout, DashboardLayout.ROWS)
+        # A card can be given its box on the new one without saying grid.
+        made = self.build({**table(), 'card': {'grid': {'x': 0, 'y': 0, 'w': 6, 'h': 4}}}, dashboard_name='Boxed')
+        slot = DashboardReport.objects.get(dashboard=made['dashboard'])
+        self.assertEqual((slot.grid_x, slot.grid_y, slot.grid_w, slot.grid_h), (0, 0, 6, 4))
+        self.assertEqual(self.draw(made['reports']), [])

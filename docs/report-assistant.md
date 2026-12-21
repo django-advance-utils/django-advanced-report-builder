@@ -102,7 +102,7 @@ on the one it gives (`dashboard_id`). Only the settings given change.
 |---|---|
 | `name` | Renames an existing dashboard. Its address stays the same |
 | `theme` | `classic` or `modern` |
-| `layout` | `rows`, where each report takes a share of a row, or `grid`, where each card can be given its own box |
+| `layout` | `rows`, where each report takes a share of a row, or `grid`, where each card can be given its own box. A new dashboard is a grid unless given `rows` |
 | `font_size` | `extra_small`, `small`, `standard`, `large` or `extra_large`, or a percentage of the normal size from 25 to 300 |
 | `width` | The share of a row each report takes unless it has a width of its own |
 
