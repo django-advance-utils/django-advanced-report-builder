@@ -40,6 +40,10 @@ entry can give `after_column`. If the column is one the table already has, it is
 the options given. A column given again with no options keeps the options it had, including ones a plan cannot set.
 `read_report` (`existing.read`) gives each column's options. `page_length` sets the rows per page.
 
+A currency column gets a total line at the foot of the table unless it's given `total: false`, which also takes a
+total off a column that has one. On a change, only currency columns new to the table get one: columns already there
+keep what they have.
+
 ## Tiles
 
 A tile report (`kind: "tiles"`) is a single value report. Each of its `items` is a tile of its own: one saved query,
@@ -57,7 +61,7 @@ with its own place on a dashboard. A plan can give everything the single value e
 | `decimal_places` | 0 to 6 |
 | `icon` | `"auto"`, `"none"`, a name from the icon list, or Font Awesome classes such as `"fas fa-truck"` |
 | `style` | `standard`, `gauge`, `progress`, `icon_badge` or `segments`, the styles your project offers. `description` is the line the last three show; `segment_field` (one of `split_fields`) splits a segments tile; `first_item`, `first_by` and `first_descending` (from `model_fields`) choose an icon badge's first record |
-| `columns`, `breakdown_order_by`, `breakdown_descending` | What clicking through lists, and in what order |
+| `columns`, `breakdown_order_by`, `breakdown_descending` | What clicking through lists, and in what order. A column can give `total`, `decimal_places`, `prefix` and `align`, as a table's can; a currency column gets a total line unless given `total: false` |
 | `colour`, `text_colour` | The tile's colours |
 
 Each item can also give a `target`, by its slug, and a `colour` of its own. `catalogue.targets()` lists the targets:

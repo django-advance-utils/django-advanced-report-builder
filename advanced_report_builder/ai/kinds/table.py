@@ -80,6 +80,9 @@ def _resolve_column_changes(report, existing, catalogue, resolved, where, errors
     resolved['add_columns'] = []
     resolved['remove_columns'] = []
     stored = {field['field']: field.get('data_attr', '') for field in existing.tablereport.table_fields or []}
+    resolved['column_options'] = with_currency_totals(
+        resolved['column_options'], [*(report.get('columns') or []), *added], catalogue, existing=stored
+    )
     if not added and not removed:
         if resolved['columns'] is not None:
             # The whole list: each column keeps the options it had unless it is given its own.
@@ -192,6 +195,37 @@ def _column_options(entries, catalogue, where, errors):
             attributes += ['has_filter-1', f'filter-{encode_attribute(json.dumps(query))}']
         options[column] = '-'.join(attributes)
     return options
+
+
+def with_currency_totals(column_options, entries, catalogue, existing=None):
+    """``column_options`` with a total line under each currency column in ``entries`` that is new (not one of
+    ``existing``, {column: its stored attributes}, which keep what they have) and isn't given ``total: false``: an
+    amount of money is added up at the foot of the table unless asked not to be. ``total: false`` takes a total off a
+    column that has one."""
+    options = dict(column_options)
+    existing = existing or {}
+    for entry in entries or ():
+        column = entry if isinstance(entry, str) else entry.get('column', '') if isinstance(entry, dict) else ''
+        if column not in catalogue.columns:
+            continue
+        if isinstance(entry, dict) and entry.get('total') is False:
+            attributes = options.get(column, existing.get(column, ''))
+            if 'show_totals-' in attributes:
+                options[column] = _without(attributes, 'show_totals')
+            continue
+        if column in existing or catalogue.column_kind(column) != 'currency':
+            continue
+        attributes = options.get(column, '')
+        if 'show_totals-' not in attributes:
+            options[column] = '-'.join(filter(None, (attributes, 'show_totals-1')))
+    return options
+
+
+def _without(attributes, key):
+    """``attributes`` (key-value-key-value, as a column stores them) less ``key``."""
+    parts = attributes.split('-')
+    pairs = [(parts[i], parts[i + 1]) for i in range(0, len(parts) - 1, 2)]
+    return '-'.join(f'{name}-{value}' for name, value in pairs if name != key)
 
 
 def _check_pivot_size(catalogue, pivot, query, where, errors):
@@ -350,6 +384,7 @@ class TableKind(ReportKind):
 
     def resolve(self, report, resolved, catalogue, where, errors, catalogues=None):
         """A new table's own parts: its link, columns, pivots, ordering and rows per page."""
+        resolved['column_options'] = with_currency_totals(resolved['column_options'], report.get('columns'), catalogue)
         resolved['link'] = _link(report.get('link'), catalogue, where, errors)
         resolved['page_length'] = _page_length(report.get('page_length'), where, errors)
         if not resolved['columns']:
