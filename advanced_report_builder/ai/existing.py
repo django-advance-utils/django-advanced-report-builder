@@ -16,17 +16,21 @@ from django.db.models import Prefetch
 
 from advanced_report_builder.ai import kinds
 from advanced_report_builder.ai.host import get_host
-from advanced_report_builder.ai.kinds import boards
 from advanced_report_builder.models import DashboardReport, Report
 
-#: What can be changed in place: report builder instance type -> its kind in a plan. A tile report is one query
-#: per tile, each with its own dashboard slot; changing its queries would drop those slots, so tiles are added
-#: rather than edited.
-EDITABLE = kinds.EDITABLE
-#: What each kind of report is called in a plan.
-KINDS = {module.INSTANCE_TYPE: kind for kind, module in kinds.BY_KIND.items()}
-#: Kanbans and calendars: read, never changed in place -- a change is a new one built with replaces.
-BOARDS = tuple(kinds.BY_KIND[kind].INSTANCE_TYPE for kind in kinds.BOARDS)
+
+def _kind_name(instance_type):
+    """What a stored report is called in a plan: its kind's name, else the report builder's own."""
+    kind = kinds.for_instance_type(instance_type)
+    return kind.kind if kind is not None else instance_type
+
+
+def _editable(instance_type):
+    """What ``find`` tells the model can be changed of a report of this type in place."""
+    kind = kinds.for_instance_type(instance_type)
+    if kind is None or not kind.editable:
+        return False
+    return kind.editable_summary or True
 
 
 class ExistingError(ValueError):
@@ -65,12 +69,9 @@ def find(user, text, limit=25):
             {
                 'report_id': report.pk,
                 'name': report.name,
-                'kind': KINDS.get(report.instance_type, report.instance_type),
+                'kind': _kind_name(report.instance_type),
                 'report_type': report.report_type.slug if report.report_type else None,
-                # A tile report's name and colours can be changed, though not its tiles.
-                'editable': 'name and colours only'
-                if report.instance_type == TILES
-                else report.instance_type in EDITABLE,
+                'editable': _editable(report.instance_type),
             }
             for report in reports.order_by('name')[:limit]
         ],
@@ -92,7 +93,7 @@ def layout(dashboard):
         {
             'report_id': slot.report_id,
             'name': slot.name_override or slot.report.name,
-            'kind': KINDS.get(slot.report.instance_type, slot.report.instance_type),
+            'kind': _kind_name(slot.report.instance_type),
             'width': WIDTH_NAMES.get(slot.display_option or dashboard.display_option, 'full'),
             'top': slot.top,
         }
@@ -100,59 +101,34 @@ def layout(dashboard):
     ]
 
 
-#: A tile report can have its name and colours changed -- they are the report's own settings -- but not
-#: its queries, each of which is a tile with its own dashboard slot.
-TILES = 'singlevaluereport'
-
-
-def editable_report(user, report_id, tiles=False):
-    """A report ``user`` can see and the plan may change. ``tiles`` lets a tile report through, for its
-    name and colours only."""
+def editable_report(user, report_id):
+    """A report ``user`` can see and the plan may change in place: one whose kind is ``editable``."""
     report = visible_reports(user).filter(pk=report_id).first()
     if report is None:
         raise ExistingError(f'There is no report {report_id} you can see. Use find_existing.')
-    if report.instance_type == TILES and not tiles:
+    kind = kinds.for_instance_type(report.instance_type)
+    if kind is None or not kind.editable:
         raise ExistingError(
-            f'"{report.name}" is tiles: its settings and its tiles\' targets and colours can be changed, not its '
-            "tiles' own filters. For other tiles, add a new tile report."
-        )
-    if report.instance_type not in EDITABLE and report.instance_type != TILES:
-        raise ExistingError(
-            f'"{report.name}" is a {KINDS.get(report.instance_type, report.instance_type)}, which cannot be changed '
-            "in place. Build a new report instead (replaces puts it in the old one's place on a dashboard)."
+            f'"{report.name}" is a {_kind_name(report.instance_type)}, which cannot be changed in place. Build a new '
+            "report instead (replaces puts it in the old one's place on a dashboard)."
         )
     return report
 
 
 def read(user, report_id):
-    """A report as the plan describes one, with its filters exactly as stored; its kind's own settings from its
-    kind's module."""
-    board = visible_reports(user).filter(pk=report_id, instance_type__in=BOARDS).first()
-    if board is not None:
-        return boards.read_board(board, kinds.BY_INSTANCE_TYPE[board.instance_type])
-    report = editable_report(user, report_id, tiles=True)
-    typed = getattr(report, report.instance_type)
-    described = {
-        'report_id': report.pk,
-        'kind': KINDS[report.instance_type],
-        'name': report.name,
-        'report_type': report.report_type.slug if report.report_type else None,
-        'stored_queries': [
-            {'name': query.name, 'query': query.query} for query in report.reportquery_set.order_by('order', 'pk')
-        ],
-        'dashboards': list(
-            DashboardReport.objects.filter(report=report).values_list('dashboard__name', flat=True).distinct()
-        ),
-    }
-    described.update(kinds.BY_INSTANCE_TYPE[report.instance_type].read(report, typed))
-    return described
+    """A report as the plan describes one, with its filters exactly as stored, as its kind describes it."""
+    report = visible_reports(user).filter(pk=report_id).first()
+    kind = kinds.for_instance_type(report.instance_type) if report is not None else None
+    if kind is None:
+        raise ExistingError(f'There is no report {report_id} you can read. Use find_existing.')
+    return kind.describe(report)
 
 
 def rebuild_losses(report):
-    """What building a kanban's or calendar's successor from ``read`` would lose: settings a plan cannot give,
-    made in the report editor. [] when a successor can carry everything over."""
-    module = kinds.BY_INSTANCE_TYPE.get(report.instance_type)
-    return module.losses(report) if module is not None and hasattr(module, 'losses') else []
+    """What building a report's successor from ``read`` would lose: settings made in the report editor that a plan
+    cannot give. [] when a successor can carry everything over."""
+    kind = kinds.for_instance_type(report.instance_type)
+    return kind.losses(report) if kind is not None else []
 
 
 # --- Snapshot and undo -----------------------------------------------------------------------------

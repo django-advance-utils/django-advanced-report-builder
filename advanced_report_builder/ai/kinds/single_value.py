@@ -18,21 +18,11 @@ from advanced_report_builder.ai.common import (
     range_type,
     series_items,
 )
-from advanced_report_builder.ai.kinds.base import TILE_COLOURS, _column, _range_name, _save_query
+from advanced_report_builder.ai.kinds.base import TILE_COLOURS, ReportKind, _column, _range_name, _save_query
 from advanced_report_builder.ai.rules import _query
 from advanced_report_builder.globals import PREFIX_TYPE_AUTOMATIC, PREFIX_TYPE_CUSTOM, PREFIX_TYPE_NONE
 from advanced_report_builder.models import Report, SingleValueReport, Target
 from advanced_report_builder.utils import get_single_value_icons, get_template_type_class
-
-KIND = 'tiles'
-INSTANCE_TYPE = TILES_INSTANCE_TYPE = 'singlevaluereport'
-#: Not changed by the generic path: its settings are its own (``resolve_settings_edit``), and its queries are its
-#: tiles, each with a dashboard slot of its own.
-EDITABLE = False
-SETTINGS_EDITABLE = True
-LINKS = False
-#: A tile report's default share of a dashboard row.
-DEFAULT_WIDTH = 'sixth'
 
 ValueType = SingleValueReport.SingleValueType
 IconType = SingleValueReport.IconType
@@ -67,17 +57,17 @@ DESCRIBED_STYLES = ('icon_badge', 'progress', 'segments')
 SCHEMA = {
     'colour': {
         'type': 'string',
-        'description': 'tiles only: the tile background, as #RRGGBB (e.g. "#C0392B" for red).',
+        'description': 'the tile background, as #RRGGBB (e.g. "#C0392B" for red).',
     },
     'text_colour': {
         'type': 'string',
-        'description': 'tiles only: the colour of the tile text, as #RRGGBB.',
+        'description': 'the colour of the tile text, as #RRGGBB.',
     },
     'value': {
         'type': ['string', 'null'],
         'enum': [*VALUES, None],
         'description': (
-            'tiles only: what each tile shows (default count). sum, count_and_sum, average (the sum over the '
+            'what each tile shows (default count). sum, count_and_sum, average (the sum over the '
             'count), average_over_time / average_over_working_days (the sum per average_per over a date range) '
             'take field. percent: numerator summed over field summed, as a percentage -- part_filters narrow the '
             'numerator, denominator_filters the field. percent_of_count: the share of records part_filters match.'
@@ -85,7 +75,7 @@ SCHEMA = {
     },
     'field': {
         'type': ['string', 'null'],
-        'description': "tiles only: the number field it sums or averages -- one of the type's number_fields.",
+        'description': "the number field it sums or averages -- one of the type's number_fields.",
     },
     'numerator': {
         'type': ['string', 'null'],
@@ -95,74 +85,73 @@ SCHEMA = {
         'type': 'array',
         'items': _FILTER,
         'description': (
-            'tiles only, percent / percent_of_count: the filters for the part -- e.g. the paid invoices of all '
+            'percent / percent_of_count: the filters for the part -- e.g. the paid invoices of all '
             "of them. Each tile's own filters still apply to both. On an existing report, [] removes them."
         ),
     },
     'denominator_filters': {
         'type': 'array',
         'items': _FILTER,
-        'description': 'tiles only, percent: filters that narrow what the numerator is a percentage of.',
+        'description': 'percent: filters that narrow what the numerator is a percentage of.',
     },
     'average_per': {
         'type': ['string', 'null'],
         'enum': [*AVERAGE_PER, None],
-        'description': 'tiles only, average_over_time / average_over_working_days: per what.',
+        'description': 'average_over_time / average_over_working_days: per what.',
     },
     'average_from': {
         'type': ['string', 'null'],
-        'description': 'tiles only, an average over time: where its range starts, a date range ("Last month").',
+        'description': 'an average over time: where its range starts, a date range ("Last month").',
     },
     'average_to': {
         'type': ['string', 'null'],
-        'description': 'tiles only, an average over time: where its range ends, a date range ("This month").',
+        'description': 'an average over time: where its range ends, a date range ("This month").',
     },
     'prefix': {
         'type': ['string', 'null'],
         'description': (
-            'tiles only: before the value. "auto" (the default: a currency sign for money), "none", or the text '
-            'itself, e.g. "£".'
+            'before the value. "auto" (the default: a currency sign for money), "none", or the text itself, e.g. "£".'
         ),
     },
-    'decimal_places': {'type': ['integer', 'null'], 'description': 'tiles only: decimal places (0 to 6).'},
+    'decimal_places': {'type': ['integer', 'null'], 'description': 'decimal places (0 to 6).'},
     'icon': {
         'type': ['string', 'null'],
         'description': (
-            'tiles only: "auto" (by what the value is), "none", a name from the icon list (e.g. "truck", '
+            '"auto" (by what the value is), "none", a name from the icon list (e.g. "truck", '
             '"money_pound", "percent"), or Font Awesome classes such as "fas fa-truck".'
         ),
     },
     'style': {
         'type': ['string', 'null'],
         'description': (
-            'tiles only: standard (default), gauge (against its target), progress (a bar to its target, with '
+            'standard (default), gauge (against its target), progress (a bar to its target, with '
             'description under it), icon_badge (description under the title, and first_item), or segments (a '
             'bar split by segment_field, with description under it).'
         ),
     },
     'description': {
         'type': ['string', 'null'],
-        'description': 'tiles only, style icon_badge / progress / segments: the line it shows.',
+        'description': 'style icon_badge / progress / segments: the line it shows.',
     },
     'segment_field': {
         'type': ['string', 'null'],
-        'description': 'tiles only, style segments: what to split the records by -- one of split_fields.',
+        'description': 'style segments: what to split the records by -- one of split_fields.',
     },
     'first_item': {
         'type': ['string', 'null'],
         'description': (
-            'tiles only, style icon_badge: the first record\'s field shown, with how many more ("Little Yellow '
+            'style icon_badge: the first record\'s field shown, with how many more ("Little Yellow '
             'Cottage +30") -- one of model_fields.'
         ),
     },
     'first_by': {
         'type': ['string', 'null'],
-        'description': 'tiles only, style icon_badge: which record is first -- one of model_fields.',
+        'description': 'style icon_badge: which record is first -- one of model_fields.',
     },
-    'first_descending': {'type': ['boolean', 'null'], 'description': 'tiles only: first_by, highest first.'},
+    'first_descending': {'type': ['boolean', 'null'], 'description': 'first_by, highest first.'},
     'breakdown_order_by': {
         'type': ['string', 'null'],
-        'description': 'tiles only: the order of what clicking through lists (its columns).',
+        'description': 'the order of what clicking through lists (its columns).',
     },
     'breakdown_descending': {'type': ['boolean', 'null']},
 }
@@ -170,85 +159,15 @@ SCHEMA = {
 ITEM_SCHEMA = {
     'target': {
         'type': ['string', 'null'],
-        'description': 'tiles only: the target this tile is measured against, by its slug from list_targets.',
+        'description': 'the target this tile is measured against, by its slug from list_targets.',
     },
     'colour': {
         'type': ['string', 'null'],
-        'description': "tiles only: this tile's own colour, as #RRGGBB, over the report's.",
+        'description': "this tile's own colour, as #RRGGBB, over the report's.",
     },
 }
-#: What only tiles take in a plan, beyond their colours.
-TILE_ONLY = tuple(key for key in SCHEMA if key not in ('colour', 'text_colour'))
 #: What a change to a tile report may give: its settings, its breakdown columns and each tile's target and colour.
 TILE_EDIT_KEYS = {'report_id', 'kind', 'name', 'keep_filters', 'report_type', 'columns', 'items', *SCHEMA}
-
-
-def _check_tile_only(report, kind, where, errors):
-    """A tile's settings given to anything else are a mistake to point out, not something to drop quietly and
-    report as done."""
-    if kind == 'tiles':
-        return
-    given = [label for label in ('colour', 'text_colour') if report.get(label) not in (None, '')]
-    if given:
-        errors.append(f"{where}: {' and '.join(given)} are for tiles only; a {kind}'s colours are its items' own.")
-    others = [key for key in TILE_ONLY if report.get(key) not in (None, '', [])]
-    if others:
-        errors.append(f'{where}: {", ".join(others)} {"is" if len(others) == 1 else "are"} for tiles only.')
-    for number, item in enumerate(report.get('items') or [], start=1):
-        if isinstance(item, dict):
-            mine = [key for key in ITEM_SCHEMA if item.get(key) not in (None, '')]
-            if mine:
-                errors.append(f'{where} item {number}: {" and ".join(mine)} are for tiles only.')
-
-
-# --- Checking a plan --------------------------------------------------------------------------------
-def resolve(report, resolved, catalogue, where, errors, catalogues=None):
-    resolved['colour'] = _colour(report.get('colour'), where, 'colour', errors)
-    resolved['text_colour'] = _colour(report.get('text_colour'), where, 'text_colour', errors)
-    resolved['items'] = series_items(report, catalogue, where, errors, MAX_TILES)
-    current = settings_of(None)
-    resolved['settings'] = _resolve_settings(report, current, catalogue, bool(resolved['columns']), where, errors)
-    parts = _resolve_parts(report, resolved['settings'], catalogue, where, errors, new=True)
-    resolved['part_query'], resolved['denominator_query'] = parts
-    for number, (item, given) in enumerate(zip(resolved['items'], report.get('items') or [], strict=False), 1):
-        item.update(_resolve_tile(given, resolved['settings'], f'{where} item {number}', errors))
-
-
-def resolve_settings_edit(report, existing, catalogue, where, errors):
-    """A change to a tile report: its settings, its breakdown columns, and each tile's target and colour -- not its
-    tiles' own filters."""
-    if report.get('kind') not in (None, 'tiles'):
-        errors.append(f'{where}: this report is tiles; it cannot become a {report["kind"]}. Build a new one.')
-    others = sorted(key for key, value in report.items() if key not in TILE_EDIT_KEYS and value not in (None, [], ''))
-    if others or report.get('keep_filters') is False:
-        errors.append(
-            f'{where}: on tiles, {", ".join(others) or "the filters"} cannot change: each tile is its own '
-            'filter, with its own place on dashboards. Add a new tile report for other tiles.'
-        )
-    name = (report.get('name') or '').strip()
-    if len(name) > MAX_NAME:
-        errors.append(f'{where}: a name can be at most {MAX_NAME} characters.')
-    typed = existing.singlevaluereport
-    given_columns = report.get('columns')
-    columns = _columns(given_columns, catalogue, where, errors) if given_columns is not None else None
-    has_breakdown = bool(columns) if columns is not None else bool(typed.show_breakdown and typed.breakdown_fields)
-    settings = _resolve_settings(report, settings_of(typed), catalogue, has_breakdown, where, errors)
-    part_query, denominator_query = _resolve_parts(report, settings, catalogue, where, errors, new=False)
-    tiles = _resolve_tile_changes(report.get('items'), existing, settings, where, errors)
-    changes = [key for key in SCHEMA if key in report] + (['columns'] if columns is not None else [])
-    if not (name or changes or tiles):
-        errors.append(f'{where}: give what to change: a name, a setting such as value or colour, or its tiles.')
-    return {
-        'kind': 'tiles',
-        'edit': existing,
-        'catalogue': catalogue,
-        'name': name or None,
-        'columns': columns,
-        'settings': settings,
-        'part_query': part_query,
-        'denominator_query': denominator_query,
-        'tiles': tiles,
-    }
 
 
 def settings_of(typed):
@@ -317,7 +236,7 @@ def _icon_name(typed):
 
 def styles():
     """The tile styles this project offers, by their name in a plan: {'standard': '', 'gauge': 'gauge', ...}."""
-    choices = get_template_type_class().get_template_style_choices(instance_type=INSTANCE_TYPE)
+    choices = get_template_type_class().get_template_style_choices(instance_type='singlevaluereport')
     return {code or 'standard': code for code, _ in choices} or {'standard': ''}
 
 
@@ -549,84 +468,150 @@ def _resolve_tile_changes(items, existing, stored, where, errors):
     return changes
 
 
-# --- Building ---------------------------------------------------------------------------------------
-def build(spec, name, note, number=0):
-    """One single value report; each item is a saved query, which a dashboard shows as its own tile. ``number``: how
-    many tile reports this plan has built before it, for its default colour."""
-    columns = _breakdown(spec['columns'])
-    settings = {**spec['settings']}
-    settings['tile_colour'] = settings['tile_colour'] or TILE_COLOURS[number % len(TILE_COLOURS)]
-    report = SingleValueReport(
-        name=name,
-        report_type=spec['catalogue'].report_type,
-        notes=note,
-        show_breakdown=bool(columns),
-        breakdown_fields=columns or None,
-        **settings,
-    )
-    report.save()
-    for item in spec['items']:
-        rules = spec['query']['rules'] + item['rules']
-        query = _save_query(report, {'condition': 'AND', 'valid': True, 'rules': rules}, name=item['label'])
-        query.extra_query = spec['part_query']
-        query.denominator_query = spec['denominator_query']
-        query.target = item.get('target')
-        query.colour = item.get('colour')
-        query.save()
-    return report
-
-
-def edit_settings(spec, typed):
-    """Its own settings, its breakdown, and each tile's target and colour, as the plan changes them."""
-    for field, value in spec['settings'].items():
-        setattr(typed, field, value)
-    if spec['columns'] is not None:
-        columns = _breakdown(spec['columns'])
-        typed.breakdown_fields = columns or None
-        typed.show_breakdown = bool(columns)
-    typed.save()
-    report = Report.objects.get(pk=typed.pk)
-    for query in report.reportquery_set.order_by('order', 'pk'):
-        changed = False
-        for key in ('part_query', 'denominator_query'):
-            field = 'extra_query' if key == 'part_query' else key
-            if spec[key] is not UNCHANGED and getattr(query, field) != spec[key]:
-                setattr(query, field, spec[key])
-                changed = True
-        for field, value in spec['tiles'].get(query.pk, {}).items():
-            setattr(query, field, value)
-            changed = True
-        if changed:
-            query.report = report
-            query.save()
-    return Report.objects.get(pk=typed.pk)
-
-
 def _breakdown(columns):
     return [_column(field, title) for field, title in columns or []]
 
 
-# --- Reading back -----------------------------------------------------------------------------------
-def read(report, typed):
-    """Its settings, its breakdown columns and each tile, with its target, colour and stored filter."""
-    tiles = []
-    part = denominator = None
-    for query in report.reportquery_set.select_related('target').order_by('order', 'pk'):
-        part = part or query.extra_query
-        denominator = denominator or query.denominator_query
-        tiles.append(
-            {
-                'label': query.name,
-                'target': query.target.slug if query.target else None,
-                'colour': f'#{query.colour}' if query.colour else None,
-                'stored_filter': query.query,
-            }
+class TilesKind(ReportKind):
+    """A single value report: one value per tile, each tile one of its saved queries with a dashboard slot of its
+    own."""
+
+    kind = 'tiles'
+    instance_type = 'singlevaluereport'
+    label = 'a tile report'
+    plural = 'tiles'
+    description = 'one value per tile: a count, sum, percentage or average'
+    editable_summary = "its settings, columns and each tile's target and colour -- not its tiles' filters"
+    has_versions = False
+    no_versions_reason = 'Each tile is already its own filter.'
+    #: A slot per tile on a dashboard, which one report cannot step into.
+    can_replace = False
+    slot_per_query = True
+    default_width = 'sixth'
+    columns_use = 'what clicking through a tile lists.'
+    items_use = 'one per tile.'
+    schema = SCHEMA
+    item_schema = ITEM_SCHEMA
+
+    def resolve(self, report, resolved, catalogue, where, errors, catalogues=None):
+        resolved['colour'] = _colour(report.get('colour'), where, 'colour', errors)
+        resolved['text_colour'] = _colour(report.get('text_colour'), where, 'text_colour', errors)
+        resolved['items'] = series_items(report, catalogue, where, errors, MAX_TILES)
+        current = settings_of(None)
+        resolved['settings'] = _resolve_settings(report, current, catalogue, bool(resolved['columns']), where, errors)
+        parts = _resolve_parts(report, resolved['settings'], catalogue, where, errors, new=True)
+        resolved['part_query'], resolved['denominator_query'] = parts
+        for number, (item, given) in enumerate(zip(resolved['items'], report.get('items') or [], strict=False), 1):
+            item.update(_resolve_tile(given, resolved['settings'], f'{where} item {number}', errors))
+
+    def resolve_change(self, report, existing, catalogue, where, errors):
+        """A change to a tile report: its settings, its breakdown columns, and each tile's target and colour --
+        never its tiles' own filters. Its own, rather than the generic change: its queries are its tiles."""
+        if report.get('kind') not in (None, 'tiles'):
+            errors.append(f'{where}: this report is tiles; it cannot become a {report["kind"]}. Build a new one.')
+        others = sorted(
+            key for key, value in report.items() if key not in TILE_EDIT_KEYS and value not in (None, [], '')
         )
-    return {
-        'changeable': "its settings, columns and each tile's target and colour -- not its tiles' filters",
-        **settings_of(typed),
-        'columns': [{'column': f['field'], 'title': f.get('title', '')} for f in typed.breakdown_fields or []],
-        'stored_part_filter': part,
-        'stored_denominator_filter': denominator,
-        'items': tiles,
-    }
+        if others or report.get('keep_filters') is False:
+            errors.append(
+                f'{where}: on tiles, {", ".join(others) or "the filters"} cannot change: each tile is its own '
+                'filter, with its own place on dashboards. Add a new tile report for other tiles.'
+            )
+        name = (report.get('name') or '').strip()
+        if len(name) > MAX_NAME:
+            errors.append(f'{where}: a name can be at most {MAX_NAME} characters.')
+        typed = existing.singlevaluereport
+        given_columns = report.get('columns')
+        columns = _columns(given_columns, catalogue, where, errors) if given_columns is not None else None
+        has_breakdown = bool(columns) if columns is not None else bool(typed.show_breakdown and typed.breakdown_fields)
+        settings = _resolve_settings(report, settings_of(typed), catalogue, has_breakdown, where, errors)
+        part_query, denominator_query = _resolve_parts(report, settings, catalogue, where, errors, new=False)
+        tiles = _resolve_tile_changes(report.get('items'), existing, settings, where, errors)
+        changes = [key for key in SCHEMA if key in report] + (['columns'] if columns is not None else [])
+        if not (name or changes or tiles):
+            errors.append(f'{where}: give what to change: a name, a setting such as value or colour, or its tiles.')
+        return {
+            'kind': 'tiles',
+            'edit': existing,
+            'catalogue': catalogue,
+            'name': name or None,
+            'columns': columns,
+            'settings': settings,
+            'part_query': part_query,
+            'denominator_query': denominator_query,
+            'tiles': tiles,
+        }
+
+    def build(self, spec, name, note, number=0):
+        """One single value report; each item is a saved query, which a dashboard shows as its own tile. ``number``: how
+        many tile reports this plan has built before it, for its default colour."""
+        columns = _breakdown(spec['columns'])
+        settings = {**spec['settings']}
+        settings['tile_colour'] = settings['tile_colour'] or TILE_COLOURS[number % len(TILE_COLOURS)]
+        report = SingleValueReport(
+            name=name,
+            report_type=spec['catalogue'].report_type,
+            notes=note,
+            show_breakdown=bool(columns),
+            breakdown_fields=columns or None,
+            **settings,
+        )
+        report.save()
+        for item in spec['items']:
+            rules = spec['query']['rules'] + item['rules']
+            query = _save_query(report, {'condition': 'AND', 'valid': True, 'rules': rules}, name=item['label'])
+            query.extra_query = spec['part_query']
+            query.denominator_query = spec['denominator_query']
+            query.target = item.get('target')
+            query.colour = item.get('colour')
+            query.save()
+        return report
+
+    def change(self, spec, typed, prefix=''):
+        """Its own settings, its breakdown, and each tile's target and colour, as the plan changes them."""
+        for field, value in spec['settings'].items():
+            setattr(typed, field, value)
+        if spec['columns'] is not None:
+            columns = _breakdown(spec['columns'])
+            typed.breakdown_fields = columns or None
+            typed.show_breakdown = bool(columns)
+        typed.save()
+        report = Report.objects.get(pk=typed.pk)
+        for query in report.reportquery_set.order_by('order', 'pk'):
+            changed = False
+            for key in ('part_query', 'denominator_query'):
+                field = 'extra_query' if key == 'part_query' else key
+                if spec[key] is not UNCHANGED and getattr(query, field) != spec[key]:
+                    setattr(query, field, spec[key])
+                    changed = True
+            for field, value in spec['tiles'].get(query.pk, {}).items():
+                setattr(query, field, value)
+                changed = True
+            if changed:
+                query.report = report
+                query.save()
+        return Report.objects.get(pk=typed.pk)
+
+    def read(self, report, typed):
+        """Its settings, its breakdown columns and each tile, with its target, colour and stored filter."""
+        tiles = []
+        part = denominator = None
+        for query in report.reportquery_set.select_related('target').order_by('order', 'pk'):
+            part = part or query.extra_query
+            denominator = denominator or query.denominator_query
+            tiles.append(
+                {
+                    'label': query.name,
+                    'target': query.target.slug if query.target else None,
+                    'colour': f'#{query.colour}' if query.colour else None,
+                    'stored_filter': query.query,
+                }
+            )
+        return {
+            'changeable': "its settings, columns and each tile's target and colour -- not its tiles' filters",
+            **settings_of(typed),
+            'columns': [{'column': f['field'], 'title': f.get('title', '')} for f in typed.breakdown_fields or []],
+            'stored_part_filter': part,
+            'stored_denominator_filter': denominator,
+            'items': tiles,
+        }

@@ -63,6 +63,9 @@ MAX_VERSIONS = 8
 MAX_VERSION_NAME = 100
 
 #: A part of a report an edit does not mention, as opposed to one it sets to nothing.
+#: What a table column can give besides its id and title.
+COLUMN_OPTIONS = ('sum_by', 'group_by', 'total', 'decimal_places', 'prefix', 'align', 'filters')
+
 UNCHANGED = object()
 
 # --- The shapes the model fills in -------------------------------------------------------------------
@@ -121,47 +124,12 @@ _COLUMN = {
 }
 
 
+#: What every item (a tile, a series, a slice, a lane) has. Each kind adds its own (``item_schema``).
 _SERIES = {
     'type': 'object',
     'properties': {
         'label': {'type': 'string'},
         'filters': {'type': 'array', 'items': _FILTER},
-        # A kanban lane or a calendar set only: each falls back to the report's own when left out.
-        'report_type': {
-            'type': ['string', 'null'],
-            'description': (
-                "kanban/calendar: this lane or set's own report type, when it is not the report's -- e.g. "
-                "payments beside contracts' end dates. It then takes none of the report's filters or settings: "
-                'give its own heading, columns, dates and link, as ids of its type.'
-            ),
-        },
-        'heading': {'type': ['string', 'null']},
-        'columns': {'type': 'array', 'items': _COLUMN},
-        'link': {'type': ['string', 'null']},
-        'colour_field': {'type': ['string', 'null']},
-        'order_by': {'type': ['string', 'null']},
-        'descending': {'type': 'boolean'},
-        'date_field': {'type': ['string', 'null']},
-        'end_date_field': {'type': ['string', 'null']},
-        'split': {
-            'type': ['object', 'null'],
-            'description': (
-                'kanban only: draw this lane as one lane per day, week or month over a date range, side by side '
-                '-- "deliveries by week for the next 6 weeks". by: day/week/month. date_field: the date each card '
-                'falls on; end_date_field too for cards that span two dates (in a lane while it overlaps). from / '
-                'to: date ranges by name -- the lanes start where "from" starts and end where "to" ends, e.g. '
-                'from "This week" to "6 weeks time". label: put before each lane\'s date, e.g. "Week".'
-            ),
-            'properties': {
-                'by': {'type': 'string', 'enum': ['day', 'week', 'month']},
-                'date_field': {'type': 'string'},
-                'end_date_field': {'type': ['string', 'null']},
-                'from': {'type': 'string'},
-                'to': {'type': 'string'},
-                'label': {'type': 'string'},
-            },
-            'required': ['by', 'date_field', 'from', 'to'],
-        },
     },
     'required': ['label', 'filters'],
 }

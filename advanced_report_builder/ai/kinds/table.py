@@ -7,6 +7,7 @@ import json
 from advanced_report_builder.ai.common import (
     _COLUMN,
     ALIGNS,
+    COLUMN_OPTIONS,
     MAX_PIVOT_VALUES,
     PAGE_LENGTHS,
     PERIODS,
@@ -18,41 +19,11 @@ from advanced_report_builder.ai.common import (
     _link,
     default_title,
 )
-from advanced_report_builder.ai.kinds.base import PERIOD_NAMES, _column, _save_queries, _series_filter
+from advanced_report_builder.ai.kinds.base import PERIOD_NAMES, ReportKind, _column, _save_queries, _series_filter
 from advanced_report_builder.ai.rules import _rules
 from advanced_report_builder.models import TableReport
 from advanced_report_builder.utils import decode_attribute, encode_attribute, split_attr
 
-KIND = 'table'
-INSTANCE_TYPE = 'tablereport'
-#: Changed in place by a plan with its report_id.
-EDITABLE = True
-#: Rows, cards or entries that open a record.
-LINKS = True
-
-#: What only a table takes in a plan.
-SCHEMA = {
-    'pivots': {'type': 'array', 'items': {'type': 'string'}, 'description': 'table only.'},
-    'add_columns': {
-        'type': 'array',
-        'items': _COLUMN,
-        'description': (
-            'Changing a table (report_id): columns to add after those it has. Each may give '
-            'after_column, a column it already has, to go straight after that one. A column it already '
-            'has is changed where it is instead: its title and the options given, e.g. a sum_by.'
-        ),
-    },
-    'remove_columns': {
-        'type': 'array',
-        'items': {'type': 'string'},
-        'description': 'Changing a table (report_id): column ids to take out of it.',
-    },
-    'page_length': {
-        'type': ['integer', 'null'],
-        'enum': [*PAGE_LENGTHS, None],
-        'description': 'table only: rows per page.',
-    },
-}
 #: What each option of a table column needs the column to be.
 COLUMN_OPTION_KINDS = {
     'sum_by': ('number', 'currency'),
@@ -63,57 +34,6 @@ COLUMN_OPTION_KINDS = {
     'prefix': ('currency',),
     'group_by': ('date',),
 }
-
-
-#: What only a table takes; anything else given them is a mistake to point out, not to drop quietly.
-TABLE_ONLY = ('pivots', 'page_length', 'add_columns', 'remove_columns')
-
-
-# --- Checking a plan --------------------------------------------------------------------------------
-def resolve(report, resolved, catalogue, where, errors, catalogues=None):
-    """A new table's own parts: its link, columns, pivots, ordering and rows per page."""
-    resolved['link'] = _link(report.get('link'), catalogue, where, errors)
-    resolved['page_length'] = _page_length(report.get('page_length'), where, errors)
-    if not resolved['columns']:
-        errors.append(f'{where}: a table needs columns.')
-    elif resolved['link'] and (report.get('link') or not _groups(resolved['column_options'])):
-        # Every table links to what its rows are about, so a reader can open one from it: the link asked for
-        # unless the columns already have it, or -- when none was asked for -- any link the columns have. Not
-        # unasked on a table that adds up or groups its rows: a row is then a group, and a link column on each
-        # record would split every group back into its records.
-        shown = [column for column, _ in resolved['columns']]
-        asked = bool(report.get('link'))
-        if resolved['link'] not in shown if asked else not any(c in catalogue.link_fields for c in shown):
-            column = resolved['link']
-            resolved['columns'].insert(0, (column, default_title(catalogue.link_fields[column])))
-    _check_grouping(resolved['columns'], resolved['column_options'], catalogue, where, errors)
-    resolved['pivots'] = _checked(report.get('pivots') or [], catalogue.pivots, 'pivot', where, errors)
-    for pivot in resolved['pivots']:
-        _check_pivot_size(catalogue, pivot, resolved['query'], where, errors)
-    order_by = report.get('order_by')
-    if order_by and order_by not in catalogue.columns:
-        errors.append(f'{where}: order_by "{order_by}" is not a column of {catalogue.report_type.name}.')
-        order_by = None
-    resolved['order_by'] = order_by
-    resolved['descending'] = bool(report.get('descending'))
-
-
-def resolve_edit(report, existing, resolved, catalogue, where, errors):
-    """A change to an existing table: only what the plan gives changes."""
-    resolved['page_length'] = _page_length(report.get('page_length'), where, errors)
-    _resolve_column_changes(report, existing, catalogue, resolved, where, errors)
-    pivots = report.get('pivots')
-    resolved['pivots'] = _checked(pivots, catalogue.pivots, 'pivot', where, errors) if pivots is not None else None
-    stored = existing.reportquery_set.order_by('order', 'pk').first()
-    query = resolved['query'] or (stored.query if stored else None)
-    for pivot in resolved['pivots'] or []:
-        _check_pivot_size(catalogue, pivot, query, where, errors)
-    # UNCHANGED when not given; None when given as null, which removes the ordering.
-    order_by = report.get('order_by', UNCHANGED)
-    if order_by is not UNCHANGED and order_by and order_by not in catalogue.columns:
-        errors.append(f'{where}: order_by "{order_by}" is not a column of {catalogue.report_type.name}.')
-    resolved['order_by'] = order_by
-    resolved['descending'] = report.get('descending')
 
 
 def _groups(column_options):
@@ -137,12 +57,6 @@ def _check_grouping(columns, column_options, catalogue, where, errors):
             errors.append(f'{where}: "{column}" needs a group_by, as the table adds up its rows -- or leave it out.')
         elif kind == 'link':
             errors.append(f'{where}: "{column}" links to one record, so it cannot be in a table that adds up its rows.')
-
-
-def _check_table_only(report, kind, where, errors):
-    given = [key for key in TABLE_ONLY if report.get(key) not in (None, [], '')]
-    if kind != 'table' and given:
-        errors.append(f'{where}: {", ".join(given)} are for tables only.')
 
 
 def _page_length(value, where, errors):
@@ -201,10 +115,9 @@ def _resolve_column_changes(report, existing, catalogue, resolved, where, errors
 
 
 #: The options a column entry may give besides its id and title.
-COLUMN_OPTIONS = ('sum_by', 'group_by', 'total', 'decimal_places', 'prefix', 'align', 'filters')
 
 
-def _column_options(entries, catalogue, where, errors, table=True):
+def _column_options(entries, catalogue, where, errors):
     """{column id: data_attr} for the columns in ``entries`` that give options -- the attributes the table
     editor saves for them. Only a table's columns take options, and each only those its kind can have."""
     options = {}
@@ -220,9 +133,6 @@ def _column_options(entries, catalogue, where, errors, table=True):
         if column not in catalogue.columns:
             continue  # Reported by _columns.
         here = f'{where} column "{column}"'
-        if not table:
-            errors.append(f"{here}: {', '.join(given)} are for a table's columns only.")
-            continue
         if column in options:
             errors.append(f'{here}: give each column with options once.')
             continue
@@ -291,37 +201,6 @@ def _check_pivot_size(catalogue, pivot, query, where, errors):
         )
 
 
-# --- Building ---------------------------------------------------------------------------------------
-def build(spec, name, note, number=0):
-    report = TableReport(
-        name=name,
-        report_type=spec['catalogue'].report_type,
-        notes=note,
-        table_fields=_grouped(_columns_of(spec), spec['catalogue']),
-        pivot_fields=[{'field': pivot, 'title': spec['catalogue'].pivots[pivot]} for pivot in spec['pivots']] or None,
-        order_by_field=spec['order_by'],
-        order_by_ascending=not spec['descending'],
-        page_length=spec.get('page_length') or 25,
-    )
-    report.save()
-    _save_queries(report, spec)
-    return report
-
-
-def edit(spec, typed):
-    """An existing table's own settings, as the plan changes them."""
-    if spec['columns'] is not None or spec.get('add_columns') or spec.get('remove_columns'):
-        typed.table_fields = _grouped(_table_columns(spec, typed.table_fields), spec['catalogue'])
-    if spec.get('page_length'):
-        typed.page_length = spec['page_length']
-    if spec['pivots'] is not None:
-        typed.pivot_fields = [{'field': p, 'title': spec['catalogue'].pivots[p]} for p in spec['pivots']] or None
-    if spec['order_by'] is not UNCHANGED:
-        typed.order_by_field = spec['order_by'] or None
-    if spec['descending'] is not None:
-        typed.order_by_ascending = not spec['descending']
-
-
 def _columns_of(spec):
     """The columns as the table stores them, each with the options the plan gave it."""
     options = spec.get('column_options') or {}
@@ -369,17 +248,6 @@ def _table_columns(spec, stored):
     return columns
 
 
-# --- Reading back -----------------------------------------------------------------------------------
-def read(report, typed):
-    return {
-        'columns': [read_column(field) for field in typed.table_fields or []],
-        'pivots': [p['field'] for p in typed.pivot_fields or []],
-        'order_by': typed.order_by_field,
-        'descending': not typed.order_by_ascending,
-        'page_length': typed.page_length,
-    }
-
-
 SUM_BY_NAMES = {1: 'sum', 2: 'max', 3: 'min', 4: 'count', 5: 'average'}  # ANNOTATION_CHOICE_*
 
 
@@ -415,3 +283,137 @@ def read_column(field):
     if attributes.get('has_filter') == '1':
         column['stored_filter'] = _series_filter(field)
     return column
+
+
+class TableKind(ReportKind):
+    """A table: rows of records, or of groups when a column adds them up."""
+
+    kind = 'table'
+    instance_type = 'tablereport'
+    label = 'a table'
+    plural = 'tables'
+    description = 'rows of records'
+    links = True
+    fetches_rows = True
+    columns_use = 'the columns, in order.'
+    schema = {
+        'link': {
+            'type': ['string', 'null'],
+            'description': (
+                'a link_field from search_report_type -- the record a row opens, e.g. its company. It is shown as a '
+                'column.'
+            ),
+        },
+        'order_by': {'type': ['string', 'null'], 'description': 'a column the rows are sorted by.'},
+        'descending': {'type': 'boolean', 'description': 'order_by highest first.'},
+        'pivots': {'type': 'array', 'items': {'type': 'string'}, 'description': 'pivots from search_report_type.'},
+        'add_columns': {
+            'type': 'array',
+            'items': _COLUMN,
+            'description': (
+                'changing a table (report_id): columns to add after those it has. Each may give after_column, a '
+                'column it already has, to go straight after that one. A column it already has is changed where it '
+                'is instead: its title and the options given, e.g. a sum_by.'
+            ),
+        },
+        'remove_columns': {
+            'type': 'array',
+            'items': {'type': 'string'},
+            'description': 'changing a table (report_id): column ids to take out of it.',
+        },
+        'page_length': {
+            'type': ['integer', 'null'],
+            'enum': [*PAGE_LENGTHS, None],
+            'description': 'rows per page.',
+        },
+    }
+
+    def column_options(self, entries, catalogue, where, errors):
+        """A table's columns take the table editor's options, each only those its kind of column can have."""
+        return _column_options(entries, catalogue, where, errors)
+
+    def resolve_change(self, report, existing, catalogue, where, errors):
+        if report.get('columns') == []:
+            errors.append(f'{where}: a table needs columns.')
+            report = {**report, 'columns': None}
+        return super().resolve_change(report, existing, catalogue, where, errors)
+
+    def resolve(self, report, resolved, catalogue, where, errors, catalogues=None):
+        """A new table's own parts: its link, columns, pivots, ordering and rows per page."""
+        resolved['link'] = _link(report.get('link'), catalogue, where, errors)
+        resolved['page_length'] = _page_length(report.get('page_length'), where, errors)
+        if not resolved['columns']:
+            errors.append(f'{where}: a table needs columns.')
+        elif resolved['link'] and (report.get('link') or not _groups(resolved['column_options'])):
+            # Every table links to what its rows are about, so a reader can open one from it: the link asked for
+            # unless the columns already have it, or -- when none was asked for -- any link the columns have. Not
+            # unasked on a table that adds up or groups its rows: a row is then a group, and a link column on each
+            # record would split every group back into its records.
+            shown = [column for column, _ in resolved['columns']]
+            asked = bool(report.get('link'))
+            if resolved['link'] not in shown if asked else not any(c in catalogue.link_fields for c in shown):
+                column = resolved['link']
+                resolved['columns'].insert(0, (column, default_title(catalogue.link_fields[column])))
+        _check_grouping(resolved['columns'], resolved['column_options'], catalogue, where, errors)
+        resolved['pivots'] = _checked(report.get('pivots') or [], catalogue.pivots, 'pivot', where, errors)
+        for pivot in resolved['pivots']:
+            _check_pivot_size(catalogue, pivot, resolved['query'], where, errors)
+        resolved['order_by'] = self.field(
+            report.get('order_by'), catalogue.columns, 'order_by', 'a column', catalogue, where, errors
+        )
+        resolved['descending'] = bool(report.get('descending'))
+
+    def resolve_own_change(self, report, existing, resolved, catalogue, where, errors):
+        """A change to an existing table: only what the plan gives changes."""
+        resolved['page_length'] = _page_length(report.get('page_length'), where, errors)
+        _resolve_column_changes(report, existing, catalogue, resolved, where, errors)
+        pivots = report.get('pivots')
+        resolved['pivots'] = _checked(pivots, catalogue.pivots, 'pivot', where, errors) if pivots is not None else None
+        stored = existing.reportquery_set.order_by('order', 'pk').first()
+        query = resolved['query'] or (stored.query if stored else None)
+        for pivot in resolved['pivots'] or []:
+            _check_pivot_size(catalogue, pivot, query, where, errors)
+        # UNCHANGED when not given; None when given as null, which removes the ordering.
+        order_by = report.get('order_by', UNCHANGED)
+        if order_by is not UNCHANGED:
+            self.field(order_by, catalogue.columns, 'order_by', 'a column', catalogue, where, errors)
+        resolved['order_by'] = order_by
+        resolved['descending'] = report.get('descending')
+
+    def build(self, spec, name, note, number=0):
+        report = TableReport(
+            name=name,
+            report_type=spec['catalogue'].report_type,
+            notes=note,
+            table_fields=_grouped(_columns_of(spec), spec['catalogue']),
+            pivot_fields=[{'field': pivot, 'title': spec['catalogue'].pivots[pivot]} for pivot in spec['pivots']]
+            or None,
+            order_by_field=spec['order_by'],
+            order_by_ascending=not spec['descending'],
+            page_length=spec.get('page_length') or 25,
+        )
+        report.save()
+        _save_queries(report, spec)
+        return report
+
+    def edit(self, spec, typed):
+        """An existing table's own settings, as the plan changes them."""
+        if spec['columns'] is not None or spec.get('add_columns') or spec.get('remove_columns'):
+            typed.table_fields = _grouped(_table_columns(spec, typed.table_fields), spec['catalogue'])
+        if spec.get('page_length'):
+            typed.page_length = spec['page_length']
+        if spec['pivots'] is not None:
+            typed.pivot_fields = [{'field': p, 'title': spec['catalogue'].pivots[p]} for p in spec['pivots']] or None
+        if spec['order_by'] is not UNCHANGED:
+            typed.order_by_field = spec['order_by'] or None
+        if spec['descending'] is not None:
+            typed.order_by_ascending = not spec['descending']
+
+    def read(self, report, typed):
+        return {
+            'columns': [read_column(field) for field in typed.table_fields or []],
+            'pivots': [p['field'] for p in typed.pivot_fields or []],
+            'order_by': typed.order_by_field,
+            'descending': not typed.order_by_ascending,
+            'page_length': typed.page_length,
+        }

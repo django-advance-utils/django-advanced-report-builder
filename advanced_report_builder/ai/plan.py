@@ -7,7 +7,7 @@ saved, and applies the rules a person learns the hard way (a pivot on a field wi
 values makes a page thousands of pixels tall; a pie is one filtered count per slice). It collects
 every problem rather than stopping at the first, so the model can fix them in one go.
 
-What each kind of report takes is its module's in :mod:`.kinds`; this module holds what they share -- names,
+What each kind of report takes is its kind's, in :mod:`.kinds`; this module holds what they share -- names,
 filters, versions, widths -- and what a plan does to a dashboard: placing, replacing, arranging and removing.
 """
 
@@ -22,12 +22,8 @@ from advanced_report_builder.ai.common import (
     MAX_LABEL,
     MAX_NAME,
     MAX_REPORTS,
-    MAX_VERSION_NAME,
-    MAX_VERSIONS,
-    PERIODS,
     WIDTHS,
     _catalogue_for,
-    _columns,
     _is_id,
     _text,
 )
@@ -40,177 +36,138 @@ from advanced_report_builder.ai.existing import (
     visible_dashboards,
     visible_reports,
 )
-from advanced_report_builder.ai.kinds import BOARDS, EDITABLE, KINDS, single_value, table
 from advanced_report_builder.ai.kinds.kanban import split_windows as split_windows
-from advanced_report_builder.ai.kinds.single_value import TILES_INSTANCE_TYPE as TILES
-from advanced_report_builder.ai.rules import (
-    _query,
-    _rules,
-    tangled_fields,
-    version_base,
-)
 from advanced_report_builder.ai.rules import filter_rule as filter_rule
+from advanced_report_builder.ai.rules import version_base as version_base
 from advanced_report_builder.ai.rules import with_rules as with_rules
 from advanced_report_builder.models import DashboardReport, Report
 
 # filter_rule, with_rules, version_base, default_title, split_windows and UNCHANGED are imported from here too.
 
-PLAN_SCHEMA = {
-    'type': 'object',
-    'properties': {
-        'dashboard_name': {
-            'type': ['string', 'null'],
-            'description': 'Put the new reports on a new dashboard of this name, or null.',
-        },
-        'dashboard_id': {
-            'type': ['integer', 'null'],
-            'description': 'Add the new reports to this existing dashboard (from find_existing) instead.',
-        },
-        'reports': {
-            'type': 'array',
-            'items': {
-                'type': 'object',
-                'properties': {
-                    'report_id': {
-                        'type': ['integer', 'null'],
-                        'description': (
-                            'Change this existing report (from find_existing / read_report) instead of making a '
-                            'new one. Only the parts given change; the rest stay as they are.'
-                        ),
+
+def plan_schema():
+    """The shape the model fills in: what every report takes, and what each registered kind takes of its own."""
+    return {
+        'type': 'object',
+        'properties': {
+            'dashboard_name': {
+                'type': ['string', 'null'],
+                'description': 'Put the new reports on a new dashboard of this name, or null.',
+            },
+            'dashboard_id': {
+                'type': ['integer', 'null'],
+                'description': 'Add the new reports to this existing dashboard (from find_existing) instead.',
+            },
+            'reports': {
+                'type': 'array',
+                'items': {
+                    'type': 'object',
+                    'properties': {
+                        'report_id': {
+                            'type': ['integer', 'null'],
+                            'description': (
+                                'Change this existing report (from find_existing / read_report) instead of making a '
+                                'new one. Only the parts given change; the rest stay as they are.'
+                            ),
+                        },
+                        'replaces': {
+                            'type': ['integer', 'null'],
+                            'description': (
+                                'A new report only: it takes the place of this existing report on the dashboard '
+                                '(dashboard_id), which comes off it. How a chart changes kind, e.g. a pie to a bar.'
+                            ),
+                        },
+                        'after': {
+                            'type': ['integer', 'null'],
+                            'description': (
+                                'A new report only: place it straight after this report on the dashboard '
+                                '(dashboard_id). Use arrange to move a report that is already there.'
+                            ),
+                        },
+                        'keep_filters': {
+                            'type': 'boolean',
+                            'description': (
+                                'Changing a report: true (the default) leaves its stored filters as they are.'
+                            ),
+                        },
+                        'kind': {'type': 'string', 'enum': kinds.names(), 'description': kinds.kind_description()},
+                        'name': {'type': 'string'},
+                        'report_type': {'type': 'string', 'description': 'A report_type from list_report_types.'},
+                        'filters': {
+                            'type': 'array',
+                            'items': _FILTER,
+                            'description': 'Applied to the whole report (every tile, series and slice).',
+                        },
+                        'columns': {
+                            'type': 'array',
+                            'items': _COLUMN,
+                            'description': kinds.uses('columns_use'),
+                        },
+                        'items': {
+                            'type': 'array',
+                            'items': {**_SERIES, 'properties': {**_SERIES['properties'], **kinds.item_schema()}},
+                            'description': kinds.uses('items_use'),
+                        },
+                        'versions': {
+                            'type': 'array',
+                            'items': _SERIES_VERSION,
+                            'description': (
+                                f'{kinds.versioned()}: saved versions of the report, picked from a dropdown on it '
+                                'and on its dashboard tile. Each is a name and its filters: one on a field the report '
+                                "already filters takes the place of the report's, others are added. On a "
+                                'new report, the first version is what it opens on; on an existing report (report_id) '
+                                'these are added to the versions it already has, each starting from the filters '
+                                'those all share.'
+                            ),
+                        },
+                        'width': {
+                            'type': 'string',
+                            'enum': list(WIDTHS),
+                            'description': 'Share of a dashboard row. Tiles: the width of each tile.',
+                        },
+                        'top': {'type': 'boolean', 'description': 'Put at the top of the dashboard (headline tiles).'},
+                        **kinds.schema(),
                     },
-                    'replaces': {
-                        'type': ['integer', 'null'],
-                        'description': (
-                            'A new report only: it takes the place of this existing report on the dashboard '
-                            '(dashboard_id), which comes off it. How a chart changes kind, e.g. a pie to a bar.'
-                        ),
-                    },
-                    'after': {
-                        'type': ['integer', 'null'],
-                        'description': (
-                            'A new report only: place it straight after this report on the dashboard '
-                            '(dashboard_id). Use arrange to move a report that is already there.'
-                        ),
-                    },
-                    'keep_filters': {
-                        'type': 'boolean',
-                        'description': 'Changing a report: true (the default) leaves its stored filters as they are.',
-                    },
-                    'kind': {
-                        'type': 'string',
-                        'enum': list(KINDS),
-                        'description': (
-                            'table = rows of records; tiles = one count per tile; bar = counts over time, '
-                            'one coloured series each; pie = one count per slice (a doughnut); kanban = a board of '
-                            'cards, one lane per item; calendar = records on a calendar by their dates.'
-                        ),
-                    },
-                    'name': {'type': 'string'},
-                    'report_type': {'type': 'string', 'description': 'A report_type from list_report_types.'},
-                    'filters': {
-                        'type': 'array',
-                        'items': _FILTER,
-                        'description': 'Applied to the whole report (every tile, series and slice).',
-                    },
-                    'columns': {
-                        'type': 'array',
-                        'items': _COLUMN,
-                        'description': (
-                            'table: the columns, in order. tiles/bar: what clicking through lists. '
-                            'kanban/calendar: the lines under each card or entry heading.'
-                        ),
-                    },
-                    'heading': {
-                        'type': ['string', 'null'],
-                        'description': 'kanban/calendar only: the column each card or entry is titled with.',
-                    },
-                    'link': {
-                        'type': ['string', 'null'],
-                        'description': (
-                            'table/kanban/calendar: a link_field from search_report_type -- the record a row, card '
-                            'or entry opens, e.g. its company. A table shows it as a column.'
-                        ),
-                    },
-                    'colour_field': {
-                        'type': ['string', 'null'],
-                        'description': (
-                            'kanban/calendar only: a colour_field from search_report_type each card or entry is '
-                            "coloured by (a company's colour). Records with no colour keep the board's own."
-                        ),
-                    },
-                    'order_by': {
-                        'type': ['string', 'null'],
-                        'description': 'table: a column. kanban: a column each lane is sorted by.',
-                    },
-                    'descending': {'type': 'boolean'},
-                    'date_field': {
-                        'type': ['string', 'null'],
-                        'description': 'bar: a date field. calendar: where each entry starts, a date field.',
-                    },
-                    'period': {'type': ['string', 'null'], 'enum': [*PERIODS, None]},
-                    'stacked': {'type': 'boolean'},
-                    'items': {
-                        'type': 'array',
-                        'items': {**_SERIES, 'properties': {**_SERIES['properties'], **kinds.item_schema()}},
-                        'description': (
-                            'tiles: one per tile. bar: one per series. pie: one per slice. kanban: one per lane, '
-                            'left to right. calendar: optional sets of entries (each its own filters); none means '
-                            'one set, the report itself.'
-                        ),
-                    },
-                    'versions': {
-                        'type': 'array',
-                        'items': _SERIES_VERSION,
-                        'description': (
-                            'table/bar/pie: saved versions of the report, picked from a dropdown on it and on its '
-                            'dashboard tile. Each is a name and its filters: one on a field the report already '
-                            "filters takes the place of the report's, others are added. On a "
-                            'new report, the first version is what it opens on; on an existing report (report_id) '
-                            'these are added to the versions it already has, each starting from the filters '
-                            'those all share.'
-                        ),
-                    },
-                    'width': {
-                        'type': 'string',
-                        'enum': list(WIDTHS),
-                        'description': 'Share of a dashboard row. Tiles: the width of each tile.',
-                    },
-                    'top': {'type': 'boolean', 'description': 'Put at the top of the dashboard (headline tiles).'},
-                    **kinds.schema(),
+                    'required': ['kind', 'name'],
                 },
-                'required': ['kind', 'name'],
+            },
+            'remove': {
+                'type': 'array',
+                'items': {'type': 'integer'},
+                'description': (
+                    'Take these reports off the dashboard (dashboard_id). The reports themselves are kept in the '
+                    'report list; nothing is deleted.'
+                ),
+            },
+            'arrange': {
+                'type': 'array',
+                'description': (
+                    'Move or resize reports already on the dashboard (dashboard_id). after: put this report '
+                    'straight after that one. top: true moves it into the top row (headline tiles), false out of '
+                    'it; without after it goes first there. width: its share of a row there.'
+                ),
+                'items': {
+                    'type': 'object',
+                    'properties': {
+                        'report_id': {'type': 'integer'},
+                        'after': {'type': ['integer', 'null']},
+                        'top': {'type': ['boolean', 'null']},
+                        'width': {'type': 'string', 'enum': list(WIDTHS)},
+                    },
+                    'required': ['report_id'],
+                },
+            },
+            'summary': {
+                'type': 'string',
+                'description': 'A few sentences for the person: what was built and how scoped.',
             },
         },
-        'remove': {
-            'type': 'array',
-            'items': {'type': 'integer'},
-            'description': (
-                'Take these reports off the dashboard (dashboard_id). The reports themselves are kept in the '
-                'report list; nothing is deleted.'
-            ),
-        },
-        'arrange': {
-            'type': 'array',
-            'description': (
-                'Move or resize reports already on the dashboard (dashboard_id). after: put this report '
-                'straight after that one. top: true moves it into the top row (headline tiles), false out of '
-                'it; without after it goes first there. width: its share of a row there.'
-            ),
-            'items': {
-                'type': 'object',
-                'properties': {
-                    'report_id': {'type': 'integer'},
-                    'after': {'type': ['integer', 'null']},
-                    'top': {'type': ['boolean', 'null']},
-                    'width': {'type': 'string', 'enum': list(WIDTHS)},
-                },
-                'required': ['report_id'],
-            },
-        },
-        'summary': {'type': 'string', 'description': 'A few sentences for the person: what was built and how scoped.'},
-    },
-    'required': ['reports', 'summary'],
-}
+        'required': ['reports', 'summary'],
+    }
+
+
+#: As the kinds registered when this module was imported: plan_schema() is built afresh.
+PLAN_SCHEMA = plan_schema()
 
 
 class PlanErrors(Exception):
@@ -252,7 +209,7 @@ def resolve_plan(plan, user=None, catalogues=None):
                 continue
             seen_ids.add(report['report_id'])
             try:
-                existing = editable_report(user, report['report_id'], tiles=True)
+                existing = editable_report(user, report['report_id'])
             except ExistingError as error:
                 errors.append(f'{where}: {error}')
                 continue
@@ -261,13 +218,17 @@ def resolve_plan(plan, user=None, catalogues=None):
         catalogue = _catalogue_for(slug, catalogues, where, errors)
         if catalogue is None:
             continue
-        if existing is not None and existing.instance_type == TILES:
-            # Its settings and its tiles' targets and colours: never its tiles' own filters.
-            resolved.append(single_value.resolve_settings_edit(report, existing, catalogue, where, errors))
-        elif existing is not None:
-            resolved.append(_resolve_edit(report, existing, catalogue, where, errors))
-        else:
-            resolved.append({**_resolve_report(report, catalogue, where, errors, catalogues), 'source_index': index})
+        if existing is not None:
+            kind = kinds.for_instance_type(existing.instance_type)
+            kinds.check_owned(report, kind, where, errors)
+            resolved.append(kind.resolve_change(report, existing, catalogue, where, errors))
+            continue
+        kind = kinds.get(report.get('kind'))
+        if kind is None:
+            errors.append(f'{where}: kind must be one of {", ".join(kinds.names())}.')
+            continue
+        kinds.check_owned(report, kind, where, errors)
+        resolved.append({**kind.resolve_new(report, catalogue, where, errors, catalogues), 'source_index': index})
     dashboard = None
     if plan.get('dashboard_id'):
         dashboard = visible_dashboards(user).filter(pk=plan['dashboard_id']).first() if user else None
@@ -438,8 +399,8 @@ def _check_replacements(reports, resolved, edited_ids, dashboard, user, errors):
             errors.append(f'{where}: give report_id to change a report, or replaces to build its successor, not both.')
         elif old_id in taken or old_id in edited_ids:
             errors.append(f'{where}: report {old_id} is already changed or replaced above.')
-        elif report.get('kind') == 'tiles':
-            errors.append(f'{where}: tiles cannot replace a report. Build them as new tiles instead.')
+        elif kinds.get(report.get('kind')) is not None and not kinds.get(report['kind']).can_replace:
+            errors.append(f'{where}: {report["kind"]} cannot replace a report. Build them as new ones instead.')
         elif dashboard is None:
             errors.append(f'{where}: replaces needs the dashboard it is on, as dashboard_id.')
         elif not user or not visible_reports(user).filter(pk=old_id).exists():
@@ -459,139 +420,6 @@ def _check_replacements(reports, resolved, edited_ids, dashboard, user, errors):
             elif spec is not None:
                 spec['replaces'] = old_id
         taken.add(old_id)
-
-
-def _resolve_edit(report, existing, catalogue, where, errors):
-    """A change to an existing report: only what the plan gives is replaced. What is its kind's own is its kind's
-    module's to check."""
-    kind = EDITABLE[existing.instance_type]
-    module = kinds.BY_KIND[kind]
-    if report.get('kind') and report['kind'] != kind:
-        errors.append(f'{where}: this report is a {kind}; it cannot become a {report["kind"]}. Build a new one.')
-    name = (report.get('name') or '').strip()
-    if len(name) > MAX_NAME:
-        errors.append(f'{where}: a name can be at most {MAX_NAME} characters.')
-    resolved = {'kind': kind, 'edit': existing, 'catalogue': catalogue, 'name': name or None}
-    single_value._check_tile_only(report, kind, where, errors)
-    if report.get('link'):
-        errors.append(f'{where}: to add a link to an existing table, give its link column in columns.')
-    # Stored filters are kept unless the plan says keep_filters false -- then the given filters (none
-    # at all clears them) replace them. Filters without that are a mistake to point out, not a
-    # silent replacement of someone's rules.
-    keep_filters = report.get('keep_filters', True) is not False
-    if keep_filters and report.get('filters'):
-        errors.append(f"{where}: to replace this report's filters, set keep_filters to false; to keep them, give none.")
-    resolved['query'] = None if keep_filters else _query(catalogue, report.get('filters') or [], where, errors)
-    if resolved['query'] is not None and existing.reportquery_set.count() > 1:
-        errors.append(f'{where}: this report has several saved versions; its filters can only be kept.')
-    # Present or not, rather than truthy: an empty list is a change -- it clears a bar chart's
-    # click-through columns -- where a missing one leaves them alone.
-    given = report['columns'] if report.get('columns') is not None else None
-    if given and not getattr(module, 'HAS_COLUMNS', True):
-        errors.append(f'{where}: a doughnut has no columns to change.')
-        given = None
-    if given == [] and kind == 'table':
-        errors.append(f'{where}: a table needs columns.')
-        given = None
-    resolved['columns'] = _columns(given, catalogue, where, errors) if given is not None else None
-    table._check_table_only(report, kind, where, errors)
-    resolved['column_options'] = table._column_options(
-        [*(report.get('columns') or []), *(report.get('add_columns') or [])],
-        catalogue,
-        where,
-        errors,
-        table=kind == 'table',
-    )
-    module.resolve_edit(report, existing, resolved, catalogue, where, errors)
-    stored = list(existing.reportquery_set.order_by('order', 'pk').values_list('name', 'query'))
-    resolved['versions'] = _versions(report, kind, catalogue, where, errors, taken=[name for name, _ in stored])
-    if resolved['versions'] and resolved['query'] is not None:
-        errors.append(f'{where}: add versions or replace the filters, not both in one change.')
-    elif resolved['versions']:
-        base = version_base([query for _, query in stored])
-        for version in resolved['versions']:
-            if tangled := tangled_fields(base, version['rules']):
-                errors.append(
-                    f'{where} version "{version["name"]}": the report\'s filter on {", ".join(sorted(tangled))} is '
-                    'one of several alternatives ("any of"), so a version cannot take its place. Filter this '
-                    'version on something else, or build a new report.'
-                )
-    return resolved
-
-
-def _versions(report, kind, catalogue, where, errors, taken=()):
-    """A report's named versions, each the rules its filters add. ``taken`` are names already used."""
-    versions = report.get('versions') or []
-    if not versions:
-        return []
-    if kind == 'tiles':
-        errors.append(f'{where}: tiles have no versions; each tile is already its own filter.')
-        return []
-    if kind in BOARDS:
-        errors.append(f'{where}: a {kind} has no versions. Give it items with their own filters instead.')
-        return []
-    if not isinstance(versions, list) or not all(isinstance(version, dict) for version in versions):
-        errors.append(f'{where}: versions must be a list of objects.')
-        return []
-    if len(taken) + len(versions) > MAX_VERSIONS:
-        errors.append(f'{where}: a report can have at most {MAX_VERSIONS} versions.')
-    seen = {name.lower() for name in taken}
-    resolved = []
-    for number, version in enumerate(versions[:MAX_VERSIONS], start=1):
-        name = str(version.get('name') or '').strip()
-        if not name:
-            errors.append(f'{where} version {number}: needs a name.')
-        elif len(name) > MAX_VERSION_NAME:
-            errors.append(f'{where} version {number}: a name can be at most {MAX_VERSION_NAME} characters.')
-        elif name.lower() in seen:
-            errors.append(f'{where} version {number}: there is already a version called "{name}".')
-        seen.add(name.lower())
-        filters = version.get('filters') or []
-        if not isinstance(filters, list) or not all(isinstance(reference, dict) for reference in filters):
-            errors.append(f'{where} version {number}: filters must be a list of objects.')
-            filters = []
-        resolved.append({'name': name, 'rules': _rules(catalogue, filters, f'{where} version {number}', errors)})
-    return resolved
-
-
-def _resolve_report(report, catalogue, where, errors, catalogues=None):
-    """A new report: what every kind has -- a name, filters, columns, a width, versions -- and then its kind's own,
-    which its kind's module checks."""
-    kind = report.get('kind')
-    module = kinds.BY_KIND.get(kind)
-    if module is None:
-        errors.append(f'{where}: kind must be one of {", ".join(KINDS)}.')
-    if not (report.get('name') or '').strip():
-        errors.append(f'{where}: needs a name.')
-    if len((report.get('name') or '').strip()) > MAX_NAME:
-        errors.append(f'{where}: a name can be at most {MAX_NAME} characters.')
-
-    if module is not None:
-        single_value._check_tile_only(report, kind, where, errors)
-    if report.get('width') not in (None, '') and _text(report.get('width')) not in WIDTHS:
-        errors.append(f'{where}: width must be one of {", ".join(WIDTHS)}.')
-    default_width = getattr(module, 'DEFAULT_WIDTH', 'full')
-    resolved = {
-        'kind': kind,
-        'name': (report.get('name') or '').strip(),
-        'catalogue': catalogue,
-        'query': _query(catalogue, report.get('filters') or [], where, errors),
-        'columns': _columns(report.get('columns') or [], catalogue, where, errors),
-        'width': WIDTHS.get(_text(report.get('width')), WIDTHS[default_width]),
-        'top': bool(report.get('top')),
-        'versions': _versions(report, kind, catalogue, where, errors),
-        'colour': None,
-        'text_colour': None,
-    }
-    if module is not None and not module.LINKS and report.get('link'):
-        errors.append(f'{where}: a {kind} has no link; give columns for what clicking through lists.')
-    resolved['column_options'] = table._column_options(
-        report.get('columns'), catalogue, where, errors, table=kind == 'table'
-    )
-    table._check_table_only(report, kind, where, errors)
-    if module is not None:
-        module.resolve(report, resolved, catalogue, where, errors, catalogues)
-    return resolved
 
 
 def _normalise(report, where, errors):

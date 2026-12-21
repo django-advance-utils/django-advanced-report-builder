@@ -28,6 +28,7 @@ from django.core.signals import got_request_exception
 from django.db import DatabaseError, connection, transaction
 from django.test import RequestFactory
 
+from advanced_report_builder.ai import kinds
 from advanced_report_builder.ai.host import get_host
 
 try:
@@ -219,7 +220,8 @@ class ReportRenderer:
                 return [f'{report.name}: the report builder could not draw it' + (f' ({reason}).' if reason else '.')]
             if FAILED_DATA_MARK.search(response.content):
                 return [f'{report.name}: the report builder could not count it -- check its filters.']
-            if report.instance_type == 'tablereport':
+            kind = kinds.for_instance_type(report.instance_type)
+            if kind is not None and kind.fetches_rows:
                 response = self._send(
                     # Form-encoded, as the datatable's own jQuery request is: the ajax layer routes a
                     # multipart post elsewhere.

@@ -1,6 +1,6 @@
 """Turns a checked plan into report builder records: reports, their queries, and a dashboard.
 
-Each kind of report is built by its module in :mod:`.kinds`; this module makes them, changes existing ones, and
+Each kind of report is built by its kind in :mod:`.kinds`; this module makes them, changes existing ones, and
 does what a plan does to a dashboard -- placing, replacing, arranging, removing -- with Undo and Discard.
 
 Each report a request builds has the request's marker written into its notes, so a person can see
@@ -15,8 +15,6 @@ from django.db.models import Q
 
 from advanced_report_builder.ai import existing, kinds
 from advanced_report_builder.ai.host import get_host
-from advanced_report_builder.ai.kinds.base import _save_query
-from advanced_report_builder.ai.rules import version_base, with_rules
 from advanced_report_builder.models import Dashboard, DashboardReport, Report, ReportQuery
 
 MARKER_PREFIX = '[ai-report:'
@@ -74,7 +72,7 @@ def build(resolved, *, request_id, prefix=''):
             snapshots.append(saved)
             continue
         name = f'{prefix}{spec["name"]}'
-        report = kinds.BY_KIND[spec['kind']].build(spec, name, note, number=numbers[spec['kind']])
+        report = kinds.get(spec['kind']).build(spec, name, note, number=numbers[spec['kind']])
         numbers[spec['kind']] += 1
         if spec.get('replaces'):
             _carry_over(spec['replaces'], report)
@@ -104,7 +102,7 @@ def build(resolved, *, request_id, prefix=''):
         for spec, report in made:
             if spec.get('replaces'):
                 _take_place(dashboard, spec['replaces'], report)
-            elif spec['kind'] == 'tiles':
+            elif kinds.get(spec['kind']).slot_per_query:
                 for query in report.reportquery_set.order_by('order', 'pk'):
                     _place(dashboard, report, spec, query=query, name=query.name)
             else:
@@ -178,37 +176,12 @@ def remap_queries(layout_changes, query_ids):
 
 
 def _edit(spec, prefix):
-    """Change an existing report in place: its row, its kind's own settings, and its query only if replaced."""
+    """Change an existing report in place, as its kind does: its name here, the rest by its kind."""
     report = spec['edit']
     typed = getattr(report, report.instance_type)
     if spec['name']:
         typed.name = f'{prefix}{spec["name"]}' if prefix and not spec['name'].startswith(prefix) else spec['name']
-    module = kinds.BY_KIND[spec['kind']]
-    if not module.EDITABLE:
-        # Its own settings only, such as a tile report's colours.
-        return module.edit_settings(spec, typed)
-    module.edit(spec, typed)
-    typed.save()
-    # From here on the report as just saved: a query's save() saves its report too, and the copy
-    # the plan was checked with still has the old name -- saving that would undo a rename.
-    report = Report.objects.get(pk=report.pk)
-    if spec['query'] is not None:
-        # Updated in place, never deleted and recreated: a dashboard slot pinned to the query
-        # would go with it.
-        query = report.reportquery_set.order_by('order', 'pk').first()
-        if query is None:
-            _save_query(report, spec['query'])
-        else:
-            query.report = report
-            query.query = spec['query']
-            query.save()
-    if spec.get('versions'):
-        # Added after the versions it has, each on the filters they all share -- not on the first
-        # version's, which has that version's own filter in it.
-        base = version_base([query.query for query in report.reportquery_set.order_by('order', 'pk')])
-        for version in spec['versions']:
-            _save_query(Report.objects.get(pk=report.pk), with_rules(base, version['rules']), name=version['name'])
-    return Report.objects.get(pk=report.pk)
+    return kinds.get(spec['kind']).change(spec, typed, prefix)
 
 
 #: Everything about a dashboard slot that a person can change: what Undo compares and puts back. All

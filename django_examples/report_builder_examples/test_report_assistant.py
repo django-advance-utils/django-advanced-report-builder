@@ -14,14 +14,16 @@ from urllib.parse import urlencode
 from django.db import transaction
 from django.test import TestCase, override_settings
 
-from advanced_report_builder.ai import builder, existing, plan, verify
+from advanced_report_builder.ai import builder, existing, kinds, plan, verify
 from advanced_report_builder.ai.catalogue import CatalogueError, ReportTypeCatalogue, report_types, targets
 from advanced_report_builder.ai.host import ReportAssistantHost, get_host, reset_host
+from advanced_report_builder.ai.kinds.base import COUNT, SeriesKind, _save_queries, _series
 from advanced_report_builder.models import (
     BarChartReport,
     Dashboard,
     DashboardReport,
     KanbanReportLane,
+    LineChartReport,
     Report,
     ReportQuery,
     ReportTag,
@@ -200,7 +202,7 @@ class ResolvePlanTests(AssistantTestBase):
         self.assertEqual(resolved['reports'][0]['name'], 'T')
 
     def test_a_tile_colour_on_a_table_is_pointed_out(self):
-        self.assertIn('colour are for tiles only', '\n'.join(self.errors(table(colour='#FF0000'))))
+        self.assertIn('colour is for tiles only', '\n'.join(self.errors(table(colour='#FF0000'))))
 
     def test_a_dashboard_must_be_one_the_person_can_see(self):
         self.assertIn('There is no dashboard 999', '\n'.join(self.errors(table(), dashboard_id=999)))
@@ -533,7 +535,7 @@ class TableColumnTests(AssistantTestBase):
             )
         )
         self.assertIn("are for a table's columns only", text)
-        self.assertIn('page_length are for tables only', text)
+        self.assertIn('page_length is for tables only', text)
 
     def test_columns_are_added_and_taken_out_of_an_existing_table(self):
         report = self.build(payments(columns=['company__name', 'date', 'quantity']))['reports'][0]
@@ -739,7 +741,7 @@ class SingleValueTests(AssistantTestBase):
             'Report 9 ("I"): part_filters are only for a percent or percent_of_count value',
             'breakdown_order_by orders the columns clicking through lists: give columns',
             'Report 10 ("Companies"): value is for tiles only',
-            'Report 10 ("Companies") item 1: target are for tiles only',
+            'Report 10 ("Companies") item 1: target is for tiles only',
         ):
             self.assertIn(expected, text)
 
@@ -788,6 +790,94 @@ class SingleValueTests(AssistantTestBase):
         )
         self.assertIn("a tile's own filters cannot change", text)
         self.assertIn('it has no tile "Other"', text)
+
+
+class LineKind(SeriesKind):
+    """A kind of a project's own, made only by inheriting: a line per series, counted by a date."""
+
+    kind = 'line'
+    instance_type = 'linechartreport'
+    label = 'a line chart'
+    plural = 'line charts'
+    description = 'counts over time, a line per series'
+    items_use = 'one per line.'
+    colour_key = 'line_colour'
+    has_columns = False
+    schema = {'date_field': {'type': 'string', 'description': 'the date each line is counted by.'}}
+
+    def resolve(self, report, resolved, catalogue, where, errors, catalogues=None):
+        super().resolve(report, resolved, catalogue, where, errors, catalogues)
+        resolved['date_field'] = self.field(
+            report.get('date_field'), catalogue.date_fields, 'date_field', 'a date field', catalogue, where, errors
+        )
+
+    def build(self, spec, name, note, number=0):
+        report = LineChartReport.objects.create(
+            name=name,
+            report_type=spec['catalogue'].report_type,
+            notes=note,
+            axis_scale=3,  # month
+            date_field=spec['date_field'],
+            axis_value_type=COUNT,
+            fields=_series(spec, self.colour_key),
+        )
+        _save_queries(report, spec)
+        return report
+
+
+@override_settings(ADVANCED_REPORT_BUILDER_AI_KINDS=['report_builder_examples.test_report_assistant.LineKind'])
+class OwnKindTests(AssistantTestBase):
+    """A kind of a project's own, named in ADVANCED_REPORT_BUILDER_AI_KINDS, works throughout without anything else
+    changing: in the plan schema, checked, built, drawn, found, read, versioned -- and its settings refused to
+    other kinds."""
+
+    def setUp(self):
+        super().setUp()
+        kinds.reset()
+        self.addCleanup(kinds.reset)
+
+    def line(self, **extra):
+        return {'kind': 'line', 'name': 'Payments by month', 'report_type': 'payment', 'date_field': 'date', **extra}
+
+    def test_it_is_offered_in_the_plan_schema(self):
+        report = plan.plan_schema()['properties']['reports']['items']
+        self.assertIn('line', report['properties']['kind']['enum'])
+        self.assertIn('line = counts over time', report['properties']['kind']['description'])
+        # date_field is a bar chart's and a calendar's too: each says what it is to it.
+        self.assertIn(
+            'line charts: the date each line is counted by.', report['properties']['date_field']['description']
+        )
+
+    def test_it_is_built_drawn_found_and_read(self):
+        made = self.build(
+            self.line(
+                items=[{'label': 'Received', 'filters': [RECEIVED]}, {'label': 'All'}],
+                versions=[
+                    {'name': 'Acme', 'filters': [{'filter_id': 'company__name', 'operator': 'equal', 'value': 'Acme'}]}
+                ],
+            ),
+            dashboard_name='Lines',
+        )
+        report = made['reports'][0]
+        self.assertEqual(LineChartReport.objects.get(pk=report.pk).date_field, 'date')
+        self.assertEqual(self.draw([report]), [])
+        self.assertEqual(existing.find(self.user, 'payments by month')['reports'][0]['kind'], 'line')
+        read = existing.read(self.user, report.pk)
+        self.assertEqual([item['label'] for item in read['items']], ['Received', 'All'])
+        # Changed in place with the generic change: a series list of its own.
+        self.build({'report_id': report.pk, 'items': [{'label': 'Only received', 'filters': [RECEIVED]}]})
+        self.assertEqual(existing.read(self.user, report.pk)['items'][0]['label'], 'Only received')
+
+    def test_its_settings_are_checked_and_refused_elsewhere(self):
+        text = '\n'.join(
+            self.errors(
+                self.line(date_field='no_such_date', columns=['date']),
+                table(stacked=True, period='week'),
+            )
+        )
+        self.assertIn('Report 1 ("Payments by month"): date_field "no_such_date" is not a date field of Payment', text)
+        self.assertIn('Report 1 ("Payments by month"): a line chart has no columns', text)
+        self.assertIn('Report 2 ("Companies"): period and stacked are for bar charts only', text)
 
 
 class SharedColumnTests(AssistantTestBase):

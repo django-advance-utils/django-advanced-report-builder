@@ -1,12 +1,11 @@
 """What a kanban and a calendar share: their items are lanes or sets of entries, each with its own report type,
-filters, heading, lines, link and colour, and no query of their own. Each kind's module gives what differs: a
+filters, heading, lines, link and colour, and no query of their own. Each kind gives what differs: a
 calendar's view and dates, a kanban lane's order and date split."""
 
 from django.db.models import Q
 
 from advanced_report_builder.ai.common import (
-    MAX_CARDS,
-    MAX_ENTRIES,
+    _COLUMN,
     MAX_LANES,
     MAX_SPLIT,
     _catalogue_for,
@@ -14,32 +13,90 @@ from advanced_report_builder.ai.common import (
     _link,
     _text,
 )
+from advanced_report_builder.ai.kinds.base import ReportKind
 from advanced_report_builder.ai.rules import _rules
 from advanced_report_builder.models import DashboardReport
 
+#: What every board's items take: each falls back to the report's own when it is on the report's own type.
+BOARD_ITEM_SCHEMA = {
+    'report_type': {
+        'type': ['string', 'null'],
+        'description': (
+            "this lane or set's own report type, when it is not the report's -- e.g. payments beside contracts' end "
+            "dates. It then takes none of the report's filters or settings: give its own heading, columns, dates and "
+            'link, as ids of its type.'
+        ),
+    },
+    'heading': {'type': ['string', 'null'], 'description': "the column it is titled with, else the report's."},
+    'columns': {'type': 'array', 'items': _COLUMN, 'description': "its lines, else the report's; [] for none."},
+    'link': {'type': ['string', 'null'], 'description': "the record it opens, else the report's."},
+    'colour_field': {'type': ['string', 'null'], 'description': "what it is coloured by, else the report's."},
+}
+#: What every board takes on the report, for each of its items that does not give its own.
+BOARD_SCHEMA = {
+    'heading': {'type': ['string', 'null'], 'description': 'the column each card or entry is titled with.'},
+    'link': {
+        'type': ['string', 'null'],
+        'description': 'a link_field from search_report_type -- the record a card or entry opens, e.g. its company.',
+    },
+    'colour_field': {
+        'type': ['string', 'null'],
+        'description': (
+            "a colour_field from search_report_type each card or entry is coloured by (a company's colour). Records "
+            "with no colour keep the board's own."
+        ),
+    },
+}
 
-def resolve_board(report, module, resolved, catalogue, where, errors, catalogues=None):
+
+class BoardKind(ReportKind):
+    """A report whose items are boards of their own -- a kanban's lanes, a calendar's sets of entries -- each with its
+    own report type, filters, heading, lines, link and colour, and no query of the report's. Built new, never
+    changed in place: a change is a new one built with replaces."""
+
+    board = True
+    editable = False
+    has_versions = False
+    links = True
+    #: Each item's settings it can give for itself, else take from the report's.
+    lane_settings = ('heading', 'columns', 'link', 'colour_field')
+    #: An item: "lane", "set". The most rows one can hold, and what they are called: neither pages.
+    item_noun = 'item'
+    max_rows = 500
+    row_noun = 'rows'
+    #: A new one needs items: else the report itself is its one item.
+    needs_items = False
+    columns_use = 'the lines under each card or entry heading.'
+    schema = BOARD_SCHEMA
+    item_schema = BOARD_ITEM_SCHEMA
+
+    def resolve(self, report, resolved, catalogue, where, errors, catalogues=None):
+        resolve_board(report, self, resolved, catalogue, where, errors, catalogues)
+
+    def resolve_own(self, report, resolved, where, errors):
+        """Its own settings beyond its items. Nothing by default."""
+
+    def resolve_lane(self, lane, item, settings, own, here, at, errors):
+        """An item's own settings beyond those every board's items have, into ``lane``. Nothing by default."""
+
+    def describe(self, report):
+        return read_board(report, self)
+
+
+def resolve_board(report, kind, resolved, catalogue, where, errors, catalogues=None):
     """A kanban's lanes or a calendar's sets of entries, each with everything it draws: its report type, its
-    whole query, its heading, lines, link and colour, a kanban lane's order and date split, a set's dates."""
-    kind = module.KIND
+    whole query, its heading, lines, link and colour, and the kind's own (a lane's order and split, a set's dates)."""
     catalogues = {} if catalogues is None else catalogues
     catalogues.setdefault(catalogue.report_type.slug, catalogue)
     items = report.get('items') or []
     if not items:
-        if kind == 'kanban':
-            errors.append(f'{where}: a kanban needs at least one entry in items, one per lane.')
-        # A calendar given no sets is one: the report itself.
+        if kind.needs_items:
+            errors.append(f'{where}: {kind.label} needs at least one entry in items, one per {kind.item_noun}.')
+        # Else one given none is one: the report itself.
         items = [{'label': resolved['name']}]
     if len(items) > MAX_LANES:
         errors.append(f'{where}: at most {MAX_LANES} items.')
-    # The other kind's settings would be accepted and quietly not built -- and the summary would describe them.
-    for key in module.OTHER_SETTINGS:
-        if report.get(key) not in (None, '', [], False):
-            errors.append(f'{where}: {key} is not for a {kind}.')
-        for number, item in enumerate(items[:MAX_LANES], start=1):
-            if isinstance(item, dict) and item.get(key) not in (None, '', [], False):
-                errors.append(f'{where} item {number}: {key} is not for a {kind}.')
-    module.resolve_own(report, resolved, where, errors)
+    kind.resolve_own(report, resolved, where, errors)
     lanes = []
     for number, item in enumerate(items[:MAX_LANES], start=1):
         if not isinstance(item, dict):
@@ -56,10 +113,10 @@ def resolve_board(report, module, resolved, catalogue, where, errors, catalogues
         # An empty columns is given: a lane that shows its heading alone, though the report has lines.
         given = {
             key: item[key]
-            for key in module.LANE_SETTINGS
+            for key in kind.lane_settings
             if item.get(key) not in (None, '', []) or (key == 'columns' and item.get(key) == [])
         }
-        inherited = {key: report[key] for key in module.LANE_SETTINGS if report.get(key) not in (None, '', [])}
+        inherited = {key: report[key] for key in kind.lane_settings if report.get(key) not in (None, '', [])}
         settings = {**inherited, **given} if same else given
         at = {key: here if key in given else where for key in settings}
         lane = {
@@ -87,7 +144,7 @@ def resolve_board(report, module, resolved, catalogue, where, errors, catalogues
             )
             colour_field = None
         lane['colour_field'] = colour_field
-        module.resolve_lane(lane, item, settings, own, here, at, errors)
+        kind.resolve_lane(lane, item, settings, own, here, at, errors)
         _check_lane_size(kind, lane, here, errors)
         lanes.append(lane)
     resolved['items'] = lanes
@@ -95,7 +152,7 @@ def resolve_board(report, module, resolved, catalogue, where, errors, catalogues
 
 def _check_lane_size(kind, lane, where, errors):
     """Refuse a lane, or a set of entries, too full to draw: neither pages, so all of it is drawn at once."""
-    limit, noun = (MAX_CARDS, 'cards') if kind == 'kanban' else (MAX_ENTRIES, 'entries')
+    limit, noun = kind.max_rows, kind.row_noun
     catalogue = lane['catalogue']
     query = {'condition': 'AND', 'valid': True, 'rules': lane['rules']}
     split = lane.get('split')
@@ -123,13 +180,13 @@ def _check_lane_size(kind, lane, where, errors):
         )
 
 
-def read_board(report, module):
+def read_board(report, kind):
     """A kanban or calendar in the plan's shape, to build its successor from with replaces. Each item's
     stored_filter is its whole query as saved; its rules give a filter's filter_id (as id), operator and value."""
     typed = getattr(report, report.instance_type)
     described = {
         'report_id': report.pk,
-        'kind': module.KIND,
+        'kind': kind.kind,
         'name': report.name,
         'report_type': report.report_type.slug if report.report_type else None,
         'changeable': 'no -- build a new one with replaces, giving every item again',
@@ -137,8 +194,8 @@ def read_board(report, module):
             DashboardReport.objects.filter(report=report).values_list('dashboard__name', flat=True).distinct()
         ),
     }
-    described.update(module.read(report, typed))
-    if losses := module.losses(report):
+    described.update(kind.read(report, typed))
+    if losses := kind.losses(report):
         # A successor would drop these, so it cannot be built: plan.py refuses replaces of this report.
         described['changeable'] = (
             f'no -- not even by replacing it: {"; ".join(losses)}. Change it in the report editor.'

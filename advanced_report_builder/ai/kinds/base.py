@@ -7,7 +7,7 @@ import re
 
 from django.utils.html import escape
 
-from advanced_report_builder.ai.rules import with_rules
+from advanced_report_builder.ai.rules import _query, _rules, tangled_fields, version_base, with_rules
 from advanced_report_builder.models import ReportQuery
 from advanced_report_builder.utils import decode_attribute, encode_attribute, split_attr
 from advanced_report_builder.variable_date import VariableDate
@@ -140,3 +140,313 @@ def _card_columns(description, as_html=True):
 
 def _range_name(range_type):
     return dict(VariableDate.RANGE_TYPE_CHOICES).get(range_type, range_type)
+
+
+# --- The base of every kind ----------------------------------------------------------------------------
+class ReportKind:
+    """A kind of report a plan can hold. Inherit from it -- or from :class:`SeriesKind` or :class:`BoardKind` -- to
+    give the assistant a kind of your own, and name it in ``ADVANCED_REPORT_BUILDER_AI_KINDS``: plan, builder and
+    existing only ever ask the registered kinds, so nothing else needs to change.
+
+    What every kind has -- a name, filters, columns, a width, versions, a change in place, reading back -- is done
+    here once. A kind gives what is its own: ``schema`` (the report properties only it takes, as JSON schema) and
+    ``item_schema`` (its items' own properties), ``resolve`` (checking a new one), ``resolve_own_change``
+    (checking a change to one), ``build`` and ``edit``, and ``read``. A setting given to a kind that does not
+    take it is refused, from the kinds' schemas: no kind checks another's settings.
+    """
+
+    #: Its name in a plan, and what the report builder calls it (``Report.instance_type``).
+    kind = None
+    instance_type = None
+    #: How a person would call one, and several: "a tile report", "tiles".
+    label = None
+    plural = None
+    #: What it is, for the model, in the plan schema's kind description.
+    description = ''
+    #: Changed in place by a plan that gives its report_id. Else a change is a new one built with ``replaces``.
+    editable = True
+    #: What a plan can change of one in place, as ``find`` tells the model; None for everything a plan can give.
+    editable_summary = None
+    #: Has saved versions (a dropdown of named filters). Not where each item is already its own filter.
+    has_versions = True
+    #: Why it has none, for the model, when ``has_versions`` is False.
+    no_versions_reason = 'Give it items with their own filters instead.'
+    #: Has columns (a table's, or what clicking through lists).
+    has_columns = True
+    #: Its query is on each item (lane, set of entries), not on the report: no versions, no Standard query.
+    board = False
+    #: Placed on a dashboard as a slot per saved query (a tile each), not one slot for the report.
+    slot_per_query = False
+    #: Can take another report's place on a dashboard: not where it takes a slot per item, as tiles do.
+    can_replace = True
+    #: Its share of a dashboard row unless the plan gives one.
+    default_width = 'full'
+    #: The render check fetches its rows as its datatable does, besides drawing its page.
+    fetches_rows = False
+    #: What its columns and its items are, for the model: "the columns, in order.", "one per tile.". None for none.
+    columns_use = None
+    items_use = None
+    #: Report properties only this kind takes, and its items' own: JSON schema properties.
+    schema = {}
+    item_schema = {}
+
+    def __repr__(self):
+        return f'<{type(self).__name__} {self.kind}>'
+
+    # --- Checking a new one ----------------------------------------------------------------------------
+    def resolve_new(self, report, catalogue, where, errors, catalogues=None):
+        """A new report: what every kind has -- a name, filters, columns, a width, versions -- and then its own
+        (``resolve``)."""
+        from advanced_report_builder.ai.common import MAX_NAME, WIDTHS, _columns, _text
+
+        name = (report.get('name') or '').strip()
+        if not name:
+            errors.append(f'{where}: needs a name.')
+        if len(name) > MAX_NAME:
+            errors.append(f'{where}: a name can be at most {MAX_NAME} characters.')
+        if report.get('width') not in (None, '') and _text(report.get('width')) not in WIDTHS:
+            errors.append(f'{where}: width must be one of {", ".join(WIDTHS)}.')
+        resolved = {
+            'kind': self.kind,
+            'name': name,
+            'catalogue': catalogue,
+            'query': _query(catalogue, report.get('filters') or [], where, errors),
+            'columns': _columns(report.get('columns') or [], catalogue, where, errors),
+            'width': WIDTHS.get(_text(report.get('width')), WIDTHS[self.default_width]),
+            'top': bool(report.get('top')),
+            'versions': self.versions(report, catalogue, where, errors),
+            'colour': None,
+            'text_colour': None,
+        }
+        if report.get('columns') and not self.has_columns:
+            errors.append(f'{where}: {self.label} has no columns.')
+        resolved['column_options'] = self.column_options(report.get('columns'), catalogue, where, errors)
+        self.resolve(report, resolved, catalogue, where, errors, catalogues)
+        return resolved
+
+    def resolve(self, report, resolved, catalogue, where, errors, catalogues=None):
+        """A new one's own settings, into ``resolved``. Nothing by default."""
+
+    # --- Checking a change ----------------------------------------------------------------------------
+    def resolve_change(self, report, existing, catalogue, where, errors):
+        """A change to an existing report: only what the plan gives is replaced -- a name, filters, columns,
+        versions -- and then its own (``resolve_own_change``)."""
+        from advanced_report_builder.ai.common import MAX_NAME, _columns
+
+        if report.get('kind') and report['kind'] != self.kind:
+            errors.append(
+                f'{where}: this report is a {self.kind}; it cannot become a {report["kind"]}. Build a new one.'
+            )
+        name = (report.get('name') or '').strip()
+        if len(name) > MAX_NAME:
+            errors.append(f'{where}: a name can be at most {MAX_NAME} characters.')
+        resolved = {'kind': self.kind, 'edit': existing, 'catalogue': catalogue, 'name': name or None}
+        if report.get('link'):
+            errors.append(f'{where}: to add a link to an existing report, give its link column in columns.')
+        # Stored filters are kept unless the plan says keep_filters false -- then the given filters (none at all
+        # clears them) replace them. Filters without that are a mistake to point out, not a silent replacement of
+        # someone's rules.
+        keep_filters = report.get('keep_filters', True) is not False
+        if keep_filters and report.get('filters'):
+            errors.append(
+                f"{where}: to replace this report's filters, set keep_filters to false; to keep them, give none."
+            )
+        resolved['query'] = None if keep_filters else _query(catalogue, report.get('filters') or [], where, errors)
+        if resolved['query'] is not None and existing.reportquery_set.count() > 1:
+            errors.append(f'{where}: this report has several saved versions; its filters can only be kept.')
+        # Present or not, rather than truthy: an empty list is a change -- it clears a bar chart's click-through
+        # columns -- where a missing one leaves them alone.
+        given = report['columns'] if report.get('columns') is not None else None
+        if given and not self.has_columns:
+            errors.append(f'{where}: {self.label} has no columns to change.')
+            given = None
+        resolved['columns'] = _columns(given, catalogue, where, errors) if given is not None else None
+        resolved['column_options'] = self.column_options(
+            [*(report.get('columns') or []), *(report.get('add_columns') or [])], catalogue, where, errors
+        )
+        self.resolve_own_change(report, existing, resolved, catalogue, where, errors)
+        stored = list(existing.reportquery_set.order_by('order', 'pk').values_list('name', 'query'))
+        resolved['versions'] = self.versions(report, catalogue, where, errors, taken=[name for name, _ in stored])
+        if resolved['versions'] and resolved['query'] is not None:
+            errors.append(f'{where}: add versions or replace the filters, not both in one change.')
+        elif resolved['versions']:
+            base = version_base([query for _, query in stored])
+            for version in resolved['versions']:
+                if tangled := tangled_fields(base, version['rules']):
+                    errors.append(
+                        f'{where} version "{version["name"]}": the report\'s filter on {", ".join(sorted(tangled))} '
+                        'is one of several alternatives ("any of"), so a version cannot take its place. Filter '
+                        'this version on something else, or build a new report.'
+                    )
+        return resolved
+
+    def resolve_own_change(self, report, existing, resolved, catalogue, where, errors):
+        """A change to its own settings, into ``resolved``. Nothing by default."""
+
+    # --- What every kind checks the same way --------------------------------------------------------------
+    def column_options(self, entries, catalogue, where, errors):
+        """{column id: data_attr} for columns given options. Only a table's columns take options: anywhere else they
+        are a mistake to point out."""
+        from advanced_report_builder.ai.common import COLUMN_OPTIONS
+
+        for entry in entries or ():
+            if not isinstance(entry, dict):
+                continue
+            given = [key for key in COLUMN_OPTIONS if entry.get(key) not in (None, [], False)]
+            if 'prefix' in entry and entry['prefix'] == '' and 'prefix' not in given:
+                given.append('prefix')
+            if given and entry.get('column', '') in catalogue.columns:
+                errors.append(
+                    f'{where} column "{entry["column"]}": {", ".join(given)} are for a table\'s columns only.'
+                )
+        return {}
+
+    def versions(self, report, catalogue, where, errors, taken=()):
+        """A report's named versions, each the rules its filters add. ``taken`` are names already used."""
+        from advanced_report_builder.ai.common import MAX_VERSION_NAME, MAX_VERSIONS
+
+        versions = report.get('versions') or []
+        if not versions:
+            return []
+        if not self.has_versions:
+            errors.append(f'{where}: {self.label} has no versions. {self.no_versions_reason}')
+            return []
+        if not isinstance(versions, list) or not all(isinstance(version, dict) for version in versions):
+            errors.append(f'{where}: versions must be a list of objects.')
+            return []
+        if len(taken) + len(versions) > MAX_VERSIONS:
+            errors.append(f'{where}: a report can have at most {MAX_VERSIONS} versions.')
+        seen = {name.lower() for name in taken}
+        resolved = []
+        for number, version in enumerate(versions[:MAX_VERSIONS], start=1):
+            name = str(version.get('name') or '').strip()
+            if not name:
+                errors.append(f'{where} version {number}: needs a name.')
+            elif len(name) > MAX_VERSION_NAME:
+                errors.append(f'{where} version {number}: a name can be at most {MAX_VERSION_NAME} characters.')
+            elif name.lower() in seen:
+                errors.append(f'{where} version {number}: there is already a version called "{name}".')
+            seen.add(name.lower())
+            filters = version.get('filters') or []
+            if not isinstance(filters, list) or not all(isinstance(reference, dict) for reference in filters):
+                errors.append(f'{where} version {number}: filters must be a list of objects.')
+                filters = []
+            resolved.append({'name': name, 'rules': _rules(catalogue, filters, f'{where} version {number}', errors)})
+        return resolved
+
+    @staticmethod
+    def field(value, known, key, what, catalogue, where, errors, hint=''):
+        """``value`` if it is one of ``known`` -- a catalogue's columns, date fields, number fields -- else None,
+        with the problem added: '<key> "<value>" is not <what> of <report type>.' Every kind words it so."""
+        if not value:
+            return None
+        if value not in known:
+            errors.append(f'{where}: {key} "{value}" is not {what} of {catalogue.report_type.name}. {hint}'.rstrip())
+            return None
+        return value
+
+    @staticmethod
+    def choice(value, choices, noun, where, errors, default=None):
+        """``choices[value]`` for a name a plan gives (a period, a view), else ``default`` with the problem added."""
+        if value in (None, ''):
+            return default
+        if value not in choices:
+            errors.append(f'{where}: {noun} must be one of {", ".join(choices)}.')
+            return default
+        return choices[value]
+
+    # --- Building and changing ------------------------------------------------------------------------
+    def build(self, spec, name, note, number=0):
+        """Make a new one from its resolved ``spec`` and return it. ``number``: how many of this kind the plan has
+        built before it (for a default colour)."""
+        raise NotImplementedError(f'{type(self).__name__} must say how it is built.')
+
+    def change(self, spec, typed, prefix=''):
+        """Change an existing one in place: its own settings (``edit``), then its query only if replaced, then any
+        versions added. Returns the report as saved."""
+        from advanced_report_builder.models import Report
+
+        self.edit(spec, typed)
+        typed.save()
+        # From here on the report as just saved: a query's save() saves its report too, and the copy the plan was
+        # checked with still has the old name -- saving that would undo a rename.
+        report = Report.objects.get(pk=typed.pk)
+        if spec['query'] is not None:
+            # Updated in place, never deleted and recreated: a dashboard slot pinned to the query would go with it.
+            query = report.reportquery_set.order_by('order', 'pk').first()
+            if query is None:
+                _save_query(report, spec['query'])
+            else:
+                query.report = report
+                query.query = spec['query']
+                query.save()
+        if spec.get('versions'):
+            # Added after the versions it has, each on the filters they all share -- not on the first version's,
+            # which has that version's own filter in it.
+            base = version_base([query.query for query in report.reportquery_set.order_by('order', 'pk')])
+            for version in spec['versions']:
+                _save_query(Report.objects.get(pk=report.pk), with_rules(base, version['rules']), name=version['name'])
+        return Report.objects.get(pk=report.pk)
+
+    def edit(self, spec, typed):
+        """Its own settings, as the plan changes them, onto ``typed`` (saved after). Nothing by default."""
+
+    # --- Reading back ---------------------------------------------------------------------------------
+    def describe(self, report):
+        """A report in the plan's shape, with its filters exactly as stored: what every kind has, then its own
+        (``read``)."""
+        from advanced_report_builder.models import DashboardReport
+
+        typed = getattr(report, report.instance_type)
+        described = {
+            'report_id': report.pk,
+            'kind': self.kind,
+            'name': report.name,
+            'report_type': report.report_type.slug if report.report_type else None,
+            'stored_queries': [
+                {'name': query.name, 'query': query.query} for query in report.reportquery_set.order_by('order', 'pk')
+            ],
+            'dashboards': list(
+                DashboardReport.objects.filter(report=report).values_list('dashboard__name', flat=True).distinct()
+            ),
+        }
+        described.update(self.read(report, typed))
+        return described
+
+    def read(self, report, typed):
+        """Its own settings in the plan's shape. Nothing by default."""
+        return {}
+
+    def losses(self, report):
+        """What building its successor from ``describe`` would lose: settings made in the report editor that a plan
+        cannot give. [] when a successor can carry everything over."""
+        return []
+
+
+class SeriesKind(ReportKind):
+    """A chart whose items are its series or slices: each a label and the filters it adds to the report's, drawn in
+    ``colour_key``'s colour from the palette."""
+
+    #: Where a series keeps its colour in the chart's ``fields``.
+    colour_key = None
+    max_items = 16  # MAX_SERIES
+
+    def resolve(self, report, resolved, catalogue, where, errors, catalogues=None):
+        from advanced_report_builder.ai.common import series_items
+
+        resolved['items'] = series_items(report, catalogue, where, errors, self.max_items)
+
+    def resolve_own_change(self, report, existing, resolved, catalogue, where, errors):
+        from advanced_report_builder.ai.common import series_items
+
+        given = report.get('items')
+        resolved['items'] = series_items(report, catalogue, where, errors, self.max_items) if given else None
+
+    def edit(self, spec, typed):
+        if spec['items'] is not None:
+            typed.fields = _series(spec, self.colour_key)
+
+    def read(self, report, typed):
+        return {
+            'items': [{'label': f.get('title', ''), 'stored_filter': _series_filter(f)} for f in typed.fields or []]
+        }

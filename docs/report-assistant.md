@@ -95,7 +95,63 @@ Keep `made['snapshots']`, `made['layout_changes']` and the ids of `made['reports
 | `ai/existing.py` | finding reports and dashboards, `read`, snapshots and undo |
 | `ai/rules.py` | filters: turning a plan's filter into a stored query rule, and versions |
 | `ai/common.py` | the plan's shared limits, schema parts and helpers |
-| `ai/kinds/` | one module per kind of report (`table`, `single_value`, `bar`, `pie`, `kanban`, `calendar`, with `boards` for what a kanban and a calendar share): its own part of the schema, its checks (`resolve`, `resolve_edit`), how it is built (`build`, `edit`) and read back (`read`) |
+| `ai/kinds/` | the kinds of report, each a `ReportKind`: `TableKind`, `TilesKind`, `BarKind`, `PieKind`, `KanbanKind` and `CalendarKind`, and the registry that plan, builder and existing ask |
+
+## Kinds of your own
+
+Every kind of report is a `ReportKind` (`advanced_report_builder.ai.kinds.base`). The base does what every kind
+has: a name, filters, columns, a width, versions, a change in place, reading back, and refusing settings a kind
+doesn't take. A kind gives only its own part. Two in-between bases hold what pairs of kinds share: `SeriesKind`,
+whose items are a chart's series or slices (bar, pie), and `BoardKind`, whose items are lanes or sets of entries
+with their own report type (kanban, calendar).
+
+| A kind gives | What it is |
+| --- | --- |
+| `kind`, `instance_type`, `label`, `plural`, `description` | Its name in a plan, the report builder's `instance_type`, how to call one and several ("a line chart", "line charts"), and what it is, for the model |
+| `schema`, `item_schema` | The report and item properties only it takes, as JSON schema. The plan schema is put together from every kind's; a property several kinds take is described by each. Given to a kind that doesn't take it, a property is refused |
+| `columns_use`, `items_use` | What its columns and items are, for the model |
+| `editable`, `has_versions`, `has_columns`, `can_replace`, `slot_per_query`, `default_width`, `fetches_rows` | What it can do: be changed in place, have versions, have columns, take another report's place on a dashboard, take a dashboard slot per saved query, its default width, and whether the render check fetches its rows |
+| `resolve()`, `resolve_own_change()` | Checking its own settings on a new one, and on a change to one |
+| `build()`, `edit()` | Making a new one, and changing its own settings in place |
+| `read()`, `losses()` | Its own settings, read back in the plan's shape, and what a successor built from them would lose |
+
+A kind can override more than this. `TilesKind` has its own `resolve_change()` and `change()`, because its saved
+queries are its tiles, and `BoardKind` has its own `describe()`. `field()` and `choice()` check a catalogue field or
+a named choice with the same wording for every kind.
+
+```python
+from advanced_report_builder.ai.kinds.base import COUNT, SeriesKind, _save_queries, _series
+from advanced_report_builder.models import LineChartReport
+
+
+class LineKind(SeriesKind):
+    kind = 'line'
+    instance_type = 'linechartreport'
+    label, plural = 'a line chart', 'line charts'
+    description = 'counts over time, a line per series'
+    items_use = 'one per line.'
+    colour_key = 'line_colour'
+    has_columns = False
+    schema = {'date_field': {'type': 'string', 'description': 'the date each line is counted by.'}}
+
+    def resolve(self, report, resolved, catalogue, where, errors, catalogues=None):
+        super().resolve(report, resolved, catalogue, where, errors, catalogues)
+        resolved['date_field'] = self.field(
+            report.get('date_field'), catalogue.date_fields, 'date_field', 'a date field', catalogue, where, errors
+        )
+
+    def build(self, spec, name, note, number=0):
+        report = LineChartReport.objects.create(
+            name=name, report_type=spec['catalogue'].report_type, notes=note, axis_scale=3,
+            date_field=spec['date_field'], axis_value_type=COUNT, fields=_series(spec, self.colour_key),
+        )
+        _save_queries(report, spec)
+        return report
+```
+
+Name it in `ADVANCED_REPORT_BUILDER_AI_KINDS`, or call `kinds.register(LineKind)`; then use `plan.plan_schema()`,
+which is built afresh, rather than `PLAN_SCHEMA`, which is built when `plan` is imported. A kind with the name of
+one already registered takes its place, so `class MyTable(TableKind)` registered as `table` changes the tables.
 
 ## Fitting it to your project: `ADVANCED_REPORT_BUILDER_AI_HOST`
 
