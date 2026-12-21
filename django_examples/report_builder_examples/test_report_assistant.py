@@ -573,7 +573,7 @@ class TableColumnTests(AssistantTestBase):
             [field['field'] for field in table.table_fields],
             ['company__name', 'currency_amount', 'quantity', 'received'],
         )
-        self.assertEqual(self.attributes(report, 'currency_amount'), {'annotations_type': '1'})
+        self.assertEqual(self.attributes(report, 'currency_amount'), {'annotations_type': '1', 'show_totals': '1'})
         self.assertEqual(self.draw([report]), [])
 
     def test_a_column_given_again_keeps_the_options_it_had(self):
@@ -1666,3 +1666,75 @@ class SharedTests(AssistantTestBase):
         errors = '\n'.join(self.errors({'report_id': alone.pk, 'shared': False}, table('New', shared=False)))
         self.assertIn('it is on no dashboard, so with shared false nothing would show it', errors)
         self.assertIn('a report not shared is only on its dashboards', errors)
+
+
+class CurrencyTotalTests(AssistantTestBase):
+    """An amount of money is added up at the foot of a table, and of a tile's breakdown, unless the plan says not to;
+    and a breakdown's columns take a table's options for what it lists."""
+
+    @classmethod
+    def setUpTestData(cls):
+        super().setUpTestData()
+        acme = Company.objects.get(name='Acme')
+        for amount in (100, 250):
+            Payment.objects.create(company=acme, date=datetime.date(2026, 3, 1), amount=amount, quantity=1)
+
+    @staticmethod
+    def attrs(columns, field):
+        return next(split_attr(column) for column in columns if column['field'] == field)
+
+    def test_a_new_tables_currency_columns_are_totalled(self):
+        made = self.build(
+            payments(columns=['currency_amount', {'column': 'quantity'}]),
+            payments(name='No total', columns=[{'column': 'currency_amount', 'total': False}]),
+        )
+        first, second = (TableReport.objects.get(pk=report.pk) for report in made['reports'])
+        self.assertEqual(self.attrs(first.table_fields, 'currency_amount'), {'show_totals': '1'})
+        self.assertEqual(self.attrs(first.table_fields, 'quantity'), {})
+        self.assertEqual(self.attrs(second.table_fields, 'currency_amount'), {})
+        self.assertEqual(self.draw(made['reports']), [])
+
+    def test_a_column_already_there_keeps_what_it_has(self):
+        report = self.build(payments(columns=[{'column': 'currency_amount', 'total': False}]))['reports'][0]
+        self.build({'report_id': report.pk, 'columns': ['date', 'currency_amount']})
+        table = TableReport.objects.get(pk=report.pk)
+        self.assertEqual(self.attrs(table.table_fields, 'currency_amount'), {})
+        # A total is taken off a table's column with total false, its other options kept.
+        report = self.build(payments(columns=[{'column': 'currency_amount', 'decimal_places': 1}]))['reports'][0]
+        self.build({'report_id': report.pk, 'columns': [{'column': 'currency_amount', 'total': False}]})
+        table = TableReport.objects.get(pk=report.pk)
+        self.assertEqual(self.attrs(table.table_fields, 'currency_amount'), {'decimal_places': '1'})
+
+    def test_a_breakdown_totals_money_and_takes_column_options(self):
+        tiles = {
+            'kind': 'tiles',
+            'name': 'Takings',
+            'report_type': 'payment',
+            'items': [{'label': 'All'}],
+            'columns': ['date', {'column': 'currency_amount', 'decimal_places': 0, 'align': 'right'}],
+        }
+        report = self.build(tiles)['reports'][0]
+        typed = SingleValueReport.objects.get(pk=report.pk)
+        self.assertEqual(
+            self.attrs(typed.breakdown_fields, 'currency_amount'),
+            {'alignment': '2', 'show_totals': '1', 'decimal_places': '0'},
+        )
+        read = existing.read(self.user, report.pk)['columns']
+        self.assertEqual(
+            read[1],
+            {
+                'column': 'currency_amount',
+                'title': read[1]['title'],
+                'align': 'right',
+                'total': True,
+                'decimal_places': 0,
+            },
+        )
+        # The breakdown draws, Totals line and all.
+        self.assertEqual(self.draw([report]), [])
+        # Turned off on a change; adding up rows is refused.
+        self.build({'report_id': report.pk, 'columns': ['date', {'column': 'currency_amount', 'total': False}]})
+        typed.refresh_from_db()
+        self.assertNotIn('show_totals', self.attrs(typed.breakdown_fields, 'currency_amount'))
+        errors = '\n'.join(self.errors({**tiles, 'columns': [{'column': 'currency_amount', 'sum_by': 'sum'}]}))
+        self.assertIn('a breakdown lists the rows, so it takes no sum_by', errors)

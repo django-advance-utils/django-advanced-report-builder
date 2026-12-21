@@ -19,6 +19,7 @@ from advanced_report_builder.ai.common import (
     series_items,
 )
 from advanced_report_builder.ai.kinds.base import TILE_COLOURS, ReportKind, _column, _range_name, _save_query
+from advanced_report_builder.ai.kinds.table import _column_options, read_column, with_currency_totals
 from advanced_report_builder.ai.rules import _query
 from advanced_report_builder.globals import PREFIX_TYPE_AUTOMATIC, PREFIX_TYPE_CUSTOM, PREFIX_TYPE_NONE
 from advanced_report_builder.models import Report, SingleValueReport, Target
@@ -472,8 +473,21 @@ def _resolve_tile_changes(items, existing, stored, where, errors):
     return changes
 
 
-def _breakdown(columns):
-    return [_column(field, title) for field, title in columns or []]
+#: The options a breakdown's columns can take: it lists the rows, so nothing that adds them up or groups them.
+BREAKDOWN_OPTIONS = ('total', 'decimal_places', 'prefix', 'align')
+
+
+def _breakdown(columns, options=None, stored=()):
+    """The breakdown's columns as stored: each with the options the plan gave it, else those it had."""
+    options = options or {}
+    had = {field['field']: field for field in stored or []}
+
+    def column(field, title):
+        if field in options:
+            return _column(field, title, options[field])
+        return {**had[field], 'title': title} if field in had else _column(field, title)
+
+    return [column(field, title) for field, title in columns or []]
 
 
 class TilesKind(ReportKind):
@@ -497,7 +511,27 @@ class TilesKind(ReportKind):
     schema = SCHEMA
     item_schema = ITEM_SCHEMA
 
+    def column_options(self, entries, catalogue, where, errors):
+        """A breakdown's columns take a table's options for what it lists -- a total line, decimal places, a prefix,
+        alignment -- not those that add its rows up."""
+        for entry in entries or ():
+            if isinstance(entry, dict) and (
+                wrong := [key for key in ('sum_by', 'group_by', 'filters') if entry.get(key)]
+            ):
+                errors.append(
+                    f'{where} column "{entry.get("column", "")}": a breakdown lists the rows, so it takes no '
+                    f'{", ".join(wrong)}; give {", ".join(BREAKDOWN_OPTIONS)}.'
+                )
+        allowed = [
+            {key: value for key, value in entry.items() if key not in ('sum_by', 'group_by', 'filters')}
+            if isinstance(entry, dict)
+            else entry
+            for entry in entries or ()
+        ]
+        return _column_options(allowed, catalogue, where, errors)
+
     def resolve(self, report, resolved, catalogue, where, errors, catalogues=None):
+        resolved['column_options'] = with_currency_totals(resolved['column_options'], report.get('columns'), catalogue)
         resolved['colour'] = _colour(report.get('colour'), where, 'colour', errors)
         resolved['text_colour'] = _colour(report.get('text_colour'), where, 'text_colour', errors)
         resolved['items'] = series_items(report, catalogue, where, errors, MAX_TILES)
@@ -534,12 +568,21 @@ class TilesKind(ReportKind):
         changes = [key for key in SCHEMA if key in report] + (['columns'] if columns is not None else [])
         if not (name or changes or tiles or report.get('options') is not None or report.get('shared') is not None):
             errors.append(f'{where}: give what to change: a name, a setting such as value or colour, or its tiles.')
+        column_options = {}
+        if given_columns is not None:
+            column_options = with_currency_totals(
+                self.column_options(given_columns, catalogue, where, errors),
+                given_columns,
+                catalogue,
+                existing={field['field']: field.get('data_attr', '') for field in typed.breakdown_fields or []},
+            )
         return {
             'kind': 'tiles',
             'edit': existing,
             'catalogue': catalogue,
             'name': name or None,
             'columns': columns,
+            'column_options': column_options,
             'settings': settings,
             'part_query': part_query,
             'denominator_query': denominator_query,
@@ -549,7 +592,7 @@ class TilesKind(ReportKind):
     def build(self, spec, name, note, number=0):
         """One single value report; each item is a saved query, which a dashboard shows as its own tile. ``number``: how
         many tile reports this plan has built before it, for its default colour."""
-        columns = _breakdown(spec['columns'])
+        columns = _breakdown(spec['columns'], spec.get('column_options'))
         settings = {**spec['settings']}
         settings['tile_colour'] = settings['tile_colour'] or TILE_COLOURS[number % len(TILE_COLOURS)]
         report = SingleValueReport(
@@ -576,7 +619,7 @@ class TilesKind(ReportKind):
         for field, value in spec['settings'].items():
             setattr(typed, field, value)
         if spec['columns'] is not None:
-            columns = _breakdown(spec['columns'])
+            columns = _breakdown(spec['columns'], spec.get('column_options'), typed.breakdown_fields)
             typed.breakdown_fields = columns or None
             typed.show_breakdown = bool(columns)
         typed.save()
@@ -614,7 +657,7 @@ class TilesKind(ReportKind):
         return {
             'changeable': "its settings, columns and each tile's target and colour -- not its tiles' filters",
             **settings_of(typed),
-            'columns': [{'column': f['field'], 'title': f.get('title', '')} for f in typed.breakdown_fields or []],
+            'columns': [read_column(field) for field in typed.breakdown_fields or []],
             'stored_part_filter': part,
             'stored_denominator_filter': denominator,
             'items': tiles,
