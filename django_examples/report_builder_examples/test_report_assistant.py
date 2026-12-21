@@ -323,7 +323,7 @@ class ExistingReportTests(AssistantTestBase):
     def test_find_and_read_a_report(self):
         found = existing.find(self.user, 'companies')
         self.assertEqual([entry['report_id'] for entry in found['reports']], [self.report.pk])
-        self.assertEqual(existing.find(self.user, 'mine')['dashboards'][0]['layout'][0]['report_id'], self.report.pk)
+        self.assertEqual(existing.find(self.user, 'mine')['dashboards'][0]['reports'][0]['report_id'], self.report.pk)
         read = existing.read(self.user, self.report.pk)
         self.assertEqual(read['kind'], 'table')
         self.assertEqual(read['stored_queries'][0]['query']['rules'][0]['value'], 'A')
@@ -1167,3 +1167,152 @@ class ChartTests(AssistantTestBase):
         self.assertIn('line', report['kind']['enum'])
         self.assertIn('funnel', report['kind']['enum'])
         self.assertEqual(ReportTypeCatalogue('payment').search('rec')['bar_fields'], {'received': 'Received'})
+
+
+class DashboardSettingsTests(AssistantTestBase):
+    """A dashboard's own settings and each report's card on it, on a new dashboard or one that is there already,
+    undone as the rest of a run is."""
+
+    def companies_board(self):
+        made = self.build(
+            table(),
+            {'kind': 'tiles', 'name': 'Counts', 'report_type': 'company', 'items': [{'label': 'A'}, {'label': 'B'}]},
+            dashboard_name='Board',
+        )
+        return made['dashboard'], made['reports']
+
+    def test_a_new_dashboard_and_its_cards_are_set_up_as_asked(self):
+        card = {
+            'title': 'Every company',
+            'size': 'large',
+            'font_size': 120,
+            'link_text': 'Open the list',
+            'link_url': '/report/companies/',
+            'show_options': False,
+            'grid': {'x': 0, 'y': 0, 'w': 6, 'h': 4},
+        }
+        made = self.build(
+            table(card=card),
+            dashboard_name='Grid board',
+            dashboard={'theme': 'modern', 'layout': 'grid', 'font_size': 'large', 'width': 'third'},
+        )
+        board = made['created_dashboard']
+        self.assertEqual((board.theme, board.layout, board.font_size_type, board.display_option), (2, 2, 4, 3))
+        slot = DashboardReport.objects.get(dashboard=board)
+        self.assertEqual(
+            (slot.name_override, slot.size, slot.options, slot.link_text, slot.show_options),
+            ('Every company', 2, {'font_size_type': 6, 'font_size': 120}, 'Open the list', False),
+        )
+        self.assertEqual((slot.grid_x, slot.grid_y, slot.grid_w, slot.grid_h), (0, 0, 6, 4))
+        found = existing.find(self.user, 'grid board')['dashboards'][0]
+        self.assertEqual(
+            {key: found[key] for key in ('theme', 'layout', 'font_size', 'width')},
+            {'theme': 'modern', 'layout': 'grid', 'font_size': 'large', 'width': 'third'},
+        )
+        self.assertEqual(found['reports'][0]['card'], card)
+
+    def test_an_existing_dashboard_changes_and_undo_puts_it_back(self):
+        board, (companies, counts) = self.companies_board()
+        made = self.build(
+            dashboard_id=board.pk,
+            dashboard={'name': 'Renamed', 'layout': 'grid', 'font_size': 80},
+            arrange=[
+                {'report_id': companies.pk, 'card': {'grid': {'x': 6, 'y': 0, 'w': 6, 'h': 5}, 'size': 'large'}},
+                {'report_id': counts.pk, 'card': {'show_versions': False, 'font_size': 'small'}},
+            ],
+        )
+        board.refresh_from_db()
+        self.assertEqual((board.name, board.layout, board.font_size_type, board.font_size), ('Renamed', 2, 6, 80))
+        self.assertEqual(board.slug, 'board')  # renamed, its address kept
+        self.assertEqual(DashboardReport.objects.get(report=companies).grid_w, 6)
+        self.assertEqual(
+            [slot.options for slot in DashboardReport.objects.filter(report=counts)], [{'font_size_type': 2}] * 2
+        )
+        builder.undo([], made['snapshots'], dashboard_id=board.pk, layout_changes=made['layout_changes'])
+        board.refresh_from_db()
+        self.assertEqual((board.name, board.layout, board.font_size_type), ('Board', 1, 3))
+        slot = DashboardReport.objects.get(report=companies)
+        self.assertEqual((slot.grid_w, slot.size), (None, 1))
+        self.assertEqual({slot.options for slot in DashboardReport.objects.filter(report=counts)} - {None}, set())
+
+    def test_undo_leaves_a_dashboard_someone_has_changed_since(self):
+        board, _ = self.companies_board()
+        made = self.build(dashboard_id=board.pk, dashboard={'theme': 'modern'})
+        Dashboard.objects.filter(pk=board.pk).update(theme=1, font_size_type=5)
+        builder.undo([], made['snapshots'], dashboard_id=board.pk, layout_changes=made['layout_changes'])
+        self.assertEqual(Dashboard.objects.get(pk=board.pk).font_size_type, 5)
+
+    def test_a_card_given_again_with_no_font_size_goes_back_to_the_dashboards(self):
+        board, (companies, _) = self.companies_board()
+        self.build(dashboard_id=board.pk, arrange=[{'report_id': companies.pk, 'card': {'font_size': 'small'}}])
+        self.build(dashboard_id=board.pk, arrange=[{'report_id': companies.pk, 'card': {'font_size': ''}}])
+        self.assertIsNone(DashboardReport.objects.get(report=companies).options)
+
+    def test_mistakes_are_explained(self):
+        board, (companies, counts) = self.companies_board()
+        text = '\n'.join(
+            self.errors(
+                table(card={'grid': {'x': 0, 'y': 0, 'w': 4, 'h': 3}, 'link_text': 'Go'}),
+                dashboard_id=board.pk,
+                dashboard={'theme': 'dark', 'font_size': 400, 'colour': 'red'},
+                arrange=[
+                    {'report_id': companies.pk, 'card': {'link_text': 'Go', 'link_url': 'javascript:alert(1)'}},
+                    {'report_id': counts.pk, 'card': {'title': 'All', 'size': 'huge'}},
+                ],
+            )
+        )
+        for expected in (
+            'dashboard: colour are not dashboard settings',
+            'dashboard: theme must be one of classic, modern.',
+            'dashboard: font_size as a percentage must be 25 to 300.',
+            'Report 1 ("Companies") card: grid places a card on a grid dashboard; set the dashboard\'s layout to grid.',
+            'Report 1 ("Companies") card: a link needs both link_text and link_url',
+            'arrange 1 card: link_url must start with / for a page on this site, or with https://.',
+            "arrange 2 card: a tile's title is its item's label; change that instead.",
+            'arrange 2 card: size must be one of standard, large.',
+        ):
+            self.assertIn(expected, text)
+        text = '\n'.join(
+            self.errors(
+                table(),
+                dashboard_id=board.pk,
+                dashboard={'layout': 'grid'},
+                arrange=[{'report_id': counts.pk, 'card': {'grid': {'x': 10, 'y': 0, 'w': 4, 'h': 2}}}],
+            )
+        )
+        self.assertIn('arrange 1 card: a tile report has a card per tile', text)
+        self.assertIn(
+            'dashboard settings need the dashboard', '\n'.join(self.errors(table(), dashboard={'theme': 'modern'}))
+        )
+        self.assertIn(
+            'a new dashboard is named by dashboard_name',
+            '\n'.join(self.errors(table(), dashboard_name='New', dashboard={'name': 'Other'})),
+        )
+        self.assertIn(
+            'grid x and w must fit the 12 columns',
+            '\n'.join(
+                self.errors(
+                    table(card={'grid': {'x': 10, 'y': 0, 'w': 4, 'h': 2}}),
+                    dashboard_name='New',
+                    dashboard={'layout': 'grid'},
+                )
+            ),
+        )
+
+    def test_a_plan_can_change_only_the_dashboard(self):
+        board, _ = self.companies_board()
+        made = builder.build(
+            plan.resolve_plan(
+                {'summary': 'x', 'reports': [], 'dashboard_id': board.pk, 'dashboard': {'theme': 'modern'}},
+                user=self.user,
+            ),
+            request_id='test',
+        )
+        self.assertEqual(made['dashboard'].pk, board.pk)
+        self.assertEqual(Dashboard.objects.get(pk=board.pk).theme, 2)
+
+    def test_the_schema_offers_dashboard_settings_and_cards(self):
+        schema = plan.plan_schema()['properties']
+        self.assertIn('theme', schema['dashboard']['properties'])
+        self.assertIn('grid', schema['arrange']['items']['properties']['card']['properties'])
+        self.assertIn('link_url', schema['reports']['items']['properties']['card']['properties'])
