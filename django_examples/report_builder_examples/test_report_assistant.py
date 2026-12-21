@@ -20,6 +20,7 @@ from advanced_report_builder.ai.host import ReportAssistantHost, get_host, reset
 from advanced_report_builder.ai.kinds.base import COUNT, SeriesKind, _save_queries, _series
 from advanced_report_builder.models import (
     BarChartReport,
+    CalendarReportDataSet,
     Dashboard,
     DashboardReport,
     KanbanReportLane,
@@ -171,7 +172,7 @@ class FilterRuleTests(AssistantTestBase):
             self.rule(filter_id='name', operator='bigger', value='A')
         with self.assertRaisesMessage(CatalogueError, 'has no value "Maybe"'):
             self.rule(filter_id='active', operator='equal', value='Maybe')
-        with self.assertRaisesMessage(CatalogueError, 'is not a whole number'):
+        with self.assertRaisesMessage(CatalogueError, 'is not a number'):
             self.rule(filter_id='importance', operator='equal', value='lots')
         with self.assertRaisesMessage(CatalogueError, 'needs a value'):
             self.rule(filter_id='name', operator='equal', value='')
@@ -886,3 +887,97 @@ class SharedColumnTests(AssistantTestBase):
         it for the next report type that reaches the same model."""
         ReportTypeCatalogue('company').column_kind('companyinformation__company_value')
         self.assertIn('company__companyinformation__company_value', ReportTypeCatalogue('contract').columns)
+
+
+class UndoKeepsPeoplesWorkTests(AssistantTestBase):
+    """Undo throws nothing away that a person has done since: in a report's own rows, or in its dashboard slot."""
+
+    def test_a_built_calendar_edited_since_is_not_discarded(self):
+        made = self.build(
+            {'kind': 'calendar', 'name': 'Created', 'report_type': 'company', 'heading': 'name',
+             'date_field': 'date_created'},
+            dashboard_name='Calendars',
+        )  # fmt: skip
+        calendar = made['reports'][0]
+        fingerprints = {str(calendar.pk): existing.built_fingerprint(calendar)}
+        # The data set's own editor saves only the data set, never the report.
+        data_set = CalendarReportDataSet.objects.get(calendar_report__report_ptr=calendar)
+        CalendarReportDataSet.objects.filter(pk=data_set.pk).update(display_type=data_set.display_type + 1)
+        with self.assertRaises(existing.UndoConflict):
+            builder.undo([calendar.pk], [], built_fingerprints=fingerprints, dashboard_id=made['dashboard'].pk)
+        self.assertTrue(Report.objects.filter(pk=calendar.pk).exists())
+
+    def test_a_card_link_added_to_a_built_report_keeps_it(self):
+        made = self.build(table(), dashboard_name='Linked')
+        report = made['reports'][0]
+        fingerprints = {str(report.pk): existing.built_fingerprint(report)}
+        DashboardReport.objects.filter(report=report).update(link_text='Open it', link_url='/somewhere/')
+        with self.assertRaises(existing.UndoConflict):
+            builder.undo([report.pk], [], built_fingerprints=fingerprints, dashboard_id=made['dashboard'].pk)
+
+    def test_a_slot_taken_off_comes_back_with_its_grid_place_and_link(self):
+        made = self.build(table(), table('Other'), dashboard_name='Board')
+        dashboard, (kept, _other) = made['dashboard'], made['reports']
+        DashboardReport.objects.filter(report=kept).update(
+            grid_x=3, grid_y=2, grid_w=6, grid_h=4, link_text='Open it', link_url='/somewhere/'
+        )
+        removed = self.build(dashboard_id=dashboard.pk, remove=[kept.pk])
+        self.assertFalse(DashboardReport.objects.filter(report=kept).exists())
+        builder.undo([], [], layout_changes=removed['layout_changes'])
+        slot = DashboardReport.objects.get(report=kept)
+        self.assertEqual(
+            (slot.grid_x, slot.grid_y, slot.grid_w, slot.grid_h, slot.link_text, slot.link_url),
+            (3, 2, 6, 4, 'Open it', '/somewhere/'),
+        )
+
+
+class ModelMistakesTests(AssistantTestBase):
+    """What a model gets wrong comes back as a problem to fix, or is read as it was meant: never an exception."""
+
+    def test_a_null_stacked_is_the_default(self):
+        bar = {'kind': 'bar', 'name': 'Bar', 'report_type': 'company', 'date_field': 'date_created',
+               'stacked': None, 'items': [{'label': 'A', 'filters': [begins('A')]}]}  # fmt: skip
+        report = self.build(bar)['reports'][0]
+        self.assertTrue(BarChartReport.objects.get(pk=report.pk).stacked)
+
+    def test_a_number_for_a_label_is_its_digits_and_a_list_for_a_name_is_a_problem(self):
+        items = [{'label': 2024, 'filters': [begins('A')]}, {'label': 2025, 'filters': [begins('B')]}]
+        bar = {'kind': 'bar', 'name': 'Bar', 'report_type': 'company', 'date_field': 'date_created', 'items': items}
+        report = self.build(bar)['reports'][0]
+        read = existing.read(self.user, report.pk)
+        self.assertEqual([item['label'] for item in read['items']], ['2024', '2025'])
+        self.assertIn('name must be text', '\n'.join(self.errors(table(name=['Companies']))))
+        self.assertIn('dashboard_name must be text', '\n'.join(self.errors(table(), dashboard_name={'x': 1})))
+
+    def test_a_decimal_filter_value_is_kept(self):
+        from advanced_report_builder.ai.rules import _coerce
+
+        self.assertEqual(_coerce('4.5', 'integer'), 4.5)
+        self.assertEqual(_coerce(4.0, 'integer'), 4)
+        self.assertEqual(_coerce('12', 'integer'), 12)
+
+    def test_no_decimal_places_is_an_option_too(self):
+        report = self.build(
+            payments(columns=['company__name', {'column': 'quantity', 'title': 'Q', 'sum_by': 'sum',
+                                                'decimal_places': 0}])
+        )['reports'][0]  # fmt: skip
+        self.assertEqual(existing.read(self.user, report.pk)['columns'][1]['decimal_places'], 0)
+
+    def test_a_whole_column_list_given_to_a_table_is_checked_for_grouping(self):
+        report = self.build(payments(columns=['company__name', 'quantity']))['reports'][0]
+        text = '\n'.join(
+            self.errors(
+                {
+                    'report_id': report.pk,
+                    'columns': ['quantity', {'column': 'currency_amount', 'title': 'Paid', 'sum_by': 'sum'}],
+                }
+            )
+        )
+        self.assertIn('"quantity" needs a sum_by', text)
+
+    def test_a_report_deleted_after_the_check_is_a_problem_not_a_crash(self):
+        report = self.build(table())['reports'][0]
+        resolved = self.resolve({'report_id': report.pk, 'name': 'Renamed', 'kind': 'table'})
+        Report.objects.filter(pk=report.pk).delete()
+        with self.assertRaisesMessage(existing.ExistingError, 'has been deleted since the plan was checked'):
+            builder.build(resolved, request_id='test')

@@ -68,6 +68,13 @@ COLUMN_OPTIONS = ('sum_by', 'group_by', 'total', 'decimal_places', 'prefix', 'al
 
 UNCHANGED = object()
 
+
+def option_given(value):
+    """A column option the model gave: not left out, empty or off. 0 is given: ``0 in (False,)`` is true, so this
+    can't be an ``in`` test."""
+    return value is not None and value is not False and value != []
+
+
 # --- The shapes the model fills in -------------------------------------------------------------------
 # --- The shape the model fills in -----------------------------------------------------------------
 _FILTER = {

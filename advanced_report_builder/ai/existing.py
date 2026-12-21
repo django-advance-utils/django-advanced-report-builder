@@ -148,8 +148,12 @@ def fingerprint(report):
 #: pinned to them are the same tiles still.
 PLACING = (
     'id', 'dashboard_id', 'report_query__name', 'order', 'top', 'display_option', 'name_override', 'size',
-    'show_versions', 'show_options', 'options',
+    'show_versions', 'show_options', 'options', 'grid_x', 'grid_y', 'grid_w', 'grid_h', 'link_text', 'link_url',
 )  # fmt: skip
+
+
+#: A slot's place on a grid dashboard and its card link: put back with it like the rest.
+SLOT_EXTRAS = ('grid_x', 'grid_y', 'grid_w', 'grid_h', 'link_text', 'link_url')
 
 
 def built_fingerprint(report):
@@ -239,6 +243,7 @@ def restore(saved, query_ids=None):
             'show_versions': slot.show_versions,
             'show_options': slot.show_options,
             'options': slot.options,
+            **{field: getattr(slot, field) for field in SLOT_EXTRAS},
         }
         for slot in DashboardReport.objects.filter(report=report, report_query__isnull=False).select_related(
             'report_query'

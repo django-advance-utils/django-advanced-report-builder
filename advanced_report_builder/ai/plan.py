@@ -239,7 +239,7 @@ def resolve_plan(plan, user=None, catalogues=None):
     replaced = {spec['replaces'] for spec in resolved if spec.get('replaces')}
     arrange = _check_arrange(plan.get('arrange'), dashboard, errors, replaced)
     remove = _check_remove(plan.get('remove'), dashboard, errors, reports[:MAX_REPORTS], arrange, replaced)
-    dashboard_name = (plan.get('dashboard_name') or '').strip() or None
+    dashboard_name = (_as_text(plan.get('dashboard_name'), 'dashboard_name', errors) or '').strip() or None
     if dashboard_name and len(dashboard_name) > MAX_NAME:
         errors.append(f'The dashboard name can be at most {MAX_NAME} characters.')
     if errors:
@@ -422,11 +422,23 @@ def _check_replacements(reports, resolved, edited_ids, dashboard, user, errors):
         taken.add(old_id)
 
 
+def _as_text(value, what, errors):
+    """``value`` as text: a number becomes its digits (a label of 2024), and anything else that is not text a
+    problem to fix, rather than an exception that ends the run."""
+    if value is None or isinstance(value, str):
+        return value
+    if isinstance(value, int | float) and not isinstance(value, bool):
+        return str(value)
+    errors.append(f'{what} must be text.')
+    return None
+
+
 def _normalise(report, where, errors):
     """The report entry with every list really a list of the right things. A model sometimes hands a
     nested list over as its JSON text, or an entry of the wrong kind; each becomes a problem to fix
     rather than an exception that ends the run."""
     report = dict(report)
+    report['name'] = _as_text(report.get('name'), f'{where}: name', errors)
     shapes = {
         'filters': dict,
         'items': dict,
@@ -465,7 +477,8 @@ def _normalise(report, where, errors):
         ):
             errors.append(f'{where} item {number + 1}: columns must be a list of columns.')
             columns = None
-        report['items'][number] = {**item, 'filters': filters or [], 'columns': columns}
+        label = _as_text(item.get('label'), f'{where} item {number + 1}: label', errors)
+        report['items'][number] = {**item, 'label': label, 'filters': filters or [], 'columns': columns}
         if len(str(item.get('label') or '')) > MAX_LABEL:
             errors.append(f'{where} item {number + 1}: a label can be at most {MAX_LABEL} characters.')
     return report

@@ -4,6 +4,8 @@ columns added, taken out and changed, its pivots, ordering and rows per page."""
 
 import json
 
+from django.db import transaction
+
 from advanced_report_builder.ai.common import (
     _COLUMN,
     ALIGNS,
@@ -18,6 +20,7 @@ from advanced_report_builder.ai.common import (
     _is_id,
     _link,
     default_title,
+    option_given,
 )
 from advanced_report_builder.ai.kinds.base import PERIOD_NAMES, ReportKind, _column, _save_queries, _series_filter
 from advanced_report_builder.ai.rules import _rules
@@ -76,7 +79,13 @@ def _resolve_column_changes(report, existing, catalogue, resolved, where, errors
     removed = report.get('remove_columns') or []
     resolved['add_columns'] = []
     resolved['remove_columns'] = []
+    stored = {field['field']: field.get('data_attr', '') for field in existing.tablereport.table_fields or []}
     if not added and not removed:
+        if resolved['columns'] is not None:
+            # The whole list: each column keeps the options it had unless it is given its own.
+            options = {column: stored.get(column, '') for column, _ in resolved['columns']}
+            options.update(resolved['column_options'])
+            _check_grouping(resolved['columns'], options, catalogue, where, errors)
         return
     if resolved['columns'] is not None:
         errors.append(f'{where}: give columns (the whole list), or add_columns and remove_columns, not both.')
@@ -108,7 +117,6 @@ def _resolve_column_changes(report, existing, catalogue, resolved, where, errors
         errors.append(f'{where}: a table needs columns; this would take them all out.')
         return
     # The columns it will have, each with the options it keeps or is given.
-    stored = {field['field']: field.get('data_attr', '') for field in existing.tablereport.table_fields or []}
     options = {column: stored.get(column, '') for column in left}
     options.update(resolved['column_options'])
     _check_grouping([(column, '') for column in left], options, catalogue, where, errors)
@@ -124,7 +132,7 @@ def _column_options(entries, catalogue, where, errors):
     for entry in entries or ():
         if not isinstance(entry, dict):
             continue
-        given = {key: entry[key] for key in COLUMN_OPTIONS if entry.get(key) not in (None, [], False)}
+        given = {key: entry[key] for key in COLUMN_OPTIONS if option_given(entry.get(key))}
         if 'prefix' in entry and entry['prefix'] == '':
             given['prefix'] = ''
         if not given:
@@ -191,7 +199,9 @@ def _check_pivot_size(catalogue, pivot, query, where, errors):
     if not field:
         return
     try:
-        values = catalogue.queryset(query).order_by().values(field).distinct()[: MAX_PIVOT_VALUES + 1].count()
+        # In a savepoint: a query the database refuses would otherwise leave the caller's transaction aborted.
+        with transaction.atomic():
+            values = catalogue.queryset(query).order_by().values(field).distinct()[: MAX_PIVOT_VALUES + 1].count()
     except Exception:  # noqa: BLE001 -- a pivot we cannot count is left to the render check
         return
     if values > MAX_PIVOT_VALUES:
@@ -272,7 +282,7 @@ def read_column(field):
         column['group_by'] = PERIOD_NAMES[number('annotations_value')]
     if attributes.get('show_totals') == '1':
         column['total'] = True
-    if number('decimal_places'):
+    if number('decimal_places') is not None:
         column['decimal_places'] = number('decimal_places')
     if number('alignment') in ALIGN_NAMES:
         column['align'] = ALIGN_NAMES[number('alignment')]

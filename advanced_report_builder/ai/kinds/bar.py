@@ -37,7 +37,7 @@ class BarKind(SeriesKind):
                 'Search for one.'
             )
         period = self.choice(report.get('period') or 'week', PERIODS, 'period', where, errors)
-        resolved.update(date_field=date_field, period=period, stacked=report.get('stacked', True))
+        resolved.update(date_field=date_field, period=period, stacked=report.get('stacked') is not False)
 
     def resolve_own_change(self, report, existing, resolved, catalogue, where, errors):
         super().resolve_own_change(report, existing, resolved, catalogue, where, errors)
