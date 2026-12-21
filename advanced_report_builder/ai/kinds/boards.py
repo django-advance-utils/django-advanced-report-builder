@@ -58,6 +58,7 @@ class BoardKind(ReportKind):
     board = True
     editable = False
     has_versions = False
+    has_options = False
     links = True
     #: Each item's settings it can give for itself, else take from the report's.
     lane_settings = ('heading', 'columns', 'link', 'colour_field')

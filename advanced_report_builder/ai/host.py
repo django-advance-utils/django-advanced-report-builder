@@ -24,7 +24,7 @@ from django.urls import reverse
 from django.utils.module_loading import import_string
 
 from advanced_report_builder.filter_query import FilterQueryMixin
-from advanced_report_builder.models import Dashboard, DashboardReport, Report, ReportQuery
+from advanced_report_builder.models import Dashboard, DashboardReport, Report, ReportOption, ReportQuery
 from advanced_report_builder.restrict import get_restrict_hook
 
 
@@ -74,10 +74,10 @@ class ReportAssistantHost:
 
     # --- Changing a report in place, and putting it back ------------------------------------------------
     def _rows(self, report):
-        """The rows a change in place touches: the report, its own kind's row and its queries."""
+        """The rows a change in place touches: the report, its own kind's row, its queries and its options."""
         report = Report.objects.get(pk=report.pk)
         typed = getattr(report, report.instance_type)
-        return [report, typed, *report.reportquery_set.order_by('pk')]
+        return [report, typed, *report.reportquery_set.order_by('pk'), *report.reportoption_set.order_by('pk')]
 
     def snapshot(self, report):
         """Everything needed to put ``report`` back as it is now (see :meth:`restore`)."""
@@ -85,6 +85,8 @@ class ReportAssistantHost:
             'report_id': report.pk,
             'name': report.name,
             'payload': json.loads(serializers.serialize('json', self._rows(report))),
+            # Its options are in it: one taken before they were has none, and must not take them all off.
+            'options': True,
         }
 
     #: Changed on every save, by anyone, without changing the report: left out of a fingerprint.
@@ -134,9 +136,24 @@ class ReportAssistantHost:
         rows = list(serializers.deserialize('json', json.dumps(saved['payload'])))
         kept = [row.object.pk for row in rows if isinstance(row.object, ReportQuery)]
         ReportQuery.objects.filter(report_id=saved['report_id']).exclude(pk__in=kept).delete()
+        if saved.get('options'):
+            kept_options = [row.object.pk for row in rows if isinstance(row.object, ReportOption)]
+            ReportOption.objects.filter(report_id=saved['report_id']).exclude(pk__in=kept_options).delete()
         for row in rows:
             row.save()
         return True
+
+    # --- Custom reports -------------------------------------------------------------------------------
+    def custom_views(self):
+        """The custom report views a plan may build on: {view_name: {'description', 'report_type'}}, report_type
+        the slug of the type the view draws (it then takes filters), or None. By default the
+        ADVANCED_REPORT_BUILDER_AI_CUSTOM_VIEWS setting; none when it is not set, since a view is only known by name
+        and nothing says what it draws."""
+        views = getattr(settings, 'ADVANCED_REPORT_BUILDER_AI_CUSTOM_VIEWS', None) or {}
+        return {
+            name: {'description': view.get('description', ''), 'report_type': view.get('report_type')}
+            for name, view in views.items()
+        }
 
     # --- Drawing --------------------------------------------------------------------------------------
     def report_url(self, report, query=None):

@@ -43,6 +43,12 @@ def report_types():
     return result
 
 
+def custom_views():
+    """The project's custom report views a plan can build a custom report on: each one's view (what a plan gives),
+    what it shows and the report type it draws, if any (its filters are on that)."""
+    return [{'view': name, **view} for name, view in get_host().custom_views().items()]
+
+
 def targets():
     """The targets a tile can be measured against, or a line chart draw: each one's slug (what a plan gives), name,
     what it counts (count, money or percentage) and its period."""
@@ -100,6 +106,20 @@ class ReportTypeCatalogue:
         fields = []
         self._mixin._get_number_fields(base_model=self.model, fields=fields, report_builder_class=self.builder_class)
         return {field['id']: field['text'] for field in fields}
+
+    @cached_property
+    def option_fields(self):
+        """What a report can be narrowed to one of by an option -- a company, a user -- as the report option
+        editor offers them: {field: {'label', 'model'}}, the model as app.Model.ReportBuilderClass."""
+        fields = []
+        self._mixin._get_include_names(
+            base_model=self.model, fields=fields, report_builder_class=self.builder_class, for_select2=False
+        )
+        return {
+            field['field']: {'label': field['label'], 'model': field['include']['model']}
+            for field in fields
+            if field.get('include', {}).get('model')
+        }
 
     @cached_property
     def bar_fields(self):
@@ -243,6 +263,10 @@ class ReportTypeCatalogue:
             # What a tile's style shows: the first item (any of model_fields), or segments (split_fields).
             'model_fields': _first({k: v for k, v in self.model_fields.items() if matches(k, v)}, limit),
             'split_fields': _first({k: v for k, v in self.split_fields.items() if matches(k, v)}, limit),
+            # What a report's options can narrow it to one of (each option's field).
+            'option_fields': _first(
+                {k: v['label'] for k, v in self.option_fields.items() if matches(k, v['label'])}, limit
+            ),
             # What a bar chart can have a bar per value of (its category_field).
             'bar_fields': _first({k: v for k, v in self.bar_fields.items() if matches(k, v)}, limit),
             'filters': [

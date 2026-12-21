@@ -21,13 +21,16 @@ from advanced_report_builder.ai.kinds.base import COUNT, SeriesKind, _save_queri
 from advanced_report_builder.models import (
     BarChartReport,
     CalendarReportDataSet,
+    CustomReport,
     Dashboard,
     DashboardReport,
     FunnelChartReport,
     KanbanReportLane,
     LineChartReport,
+    MultiValueReport,
     PieChartReport,
     Report,
+    ReportOption,
     ReportQuery,
     ReportTag,
     SingleValueReport,
@@ -1316,3 +1319,167 @@ class DashboardSettingsTests(AssistantTestBase):
         self.assertIn('theme', schema['dashboard']['properties'])
         self.assertIn('grid', schema['arrange']['items']['properties']['card']['properties'])
         self.assertIn('link_url', schema['reports']['items']['properties']['card']['properties'])
+
+
+def received(value=True):
+    return {'filter_id': 'received', 'operator': 'equal', 'value': '1' if value else '0'}
+
+
+def a_grid(**extra):
+    return {
+        'kind': 'multi',
+        'name': 'Takings',
+        'report_type': 'payment',
+        'cells': [
+            [{'text': 'Payments', 'bold': True}, {'text': 'Taken', 'bold': True, 'align': 'right'}],
+            [{'value': 'count'}, {'value': 'sum', 'field': 'currency_amount', 'filters': [received()]}],
+            [{'text': 'Paid'}, {'value': 'percent_of_count', 'part_filters': [received()], 'decimal_places': 1}],
+            [{'text': 'Companies'}, {'value': 'count', 'report_type': 'company', 'filters': [begins('A')]}],
+        ],
+        **extra,
+    }
+
+
+class OptionsMultiValueAndCustomTests(AssistantTestBase):
+    """A report's options; a multi value report's grid, each cell on a report type of its own; and a custom report,
+    drawn by one of the project's own views."""
+
+    @classmethod
+    def setUpTestData(cls):
+        super().setUpTestData()
+        acme = Company.objects.get(name='Acme')
+        for amount, paid in ((100, True), (250, False), (40, True)):
+            Payment.objects.create(
+                company=acme, date=datetime.date(2026, 3, 1), amount=amount, quantity=1, received=paid
+            )
+
+    def test_options_are_made_read_back_and_replaced(self):
+        made = self.build(payments(columns=['currency_amount'], options=[{'name': 'Company', 'field': 'company'}]))
+        report = made['reports'][0]
+        option = ReportOption.objects.get(report=report)
+        self.assertEqual(
+            (option.name, option.field, option.content_type.model, option.report_builder_class_name),
+            ('Company', 'company', 'company', 'ReportBuilder'),
+        )
+        self.assertEqual(existing.read(self.user, report.pk)['options'], [{'name': 'Company', 'field': 'company'}])
+        self.assertEqual(self.draw(made['reports']), [])
+        # Changed: the list given replaces them, and Undo puts them back.
+        changed = self.build({'report_id': report.pk, 'options': [{'name': 'Who', 'field': 'user_profile'}]})
+        self.assertEqual(list(report.reportoption_set.values_list('name', 'field')), [('Who', 'user_profile')])
+        builder.undo([], changed['snapshots'], layout_changes=changed['layout_changes'])
+        self.assertEqual(list(report.reportoption_set.values_list('name', 'field')), [('Company', 'company')])
+        # Left out, they stay; [] takes them off.
+        self.build({'report_id': report.pk, 'name': 'Renamed'})
+        self.assertEqual(report.reportoption_set.count(), 1)
+        self.build({'report_id': report.pk, 'options': []})
+        self.assertFalse(report.reportoption_set.exists())
+
+    def test_options_must_be_something_the_report_belongs_to(self):
+        errors = '\n'.join(self.errors(payments(options=[{'name': 'Amount', 'field': 'amount'}])))
+        self.assertIn('is not something Payment belongs to', errors)
+        errors = '\n'.join(
+            self.errors(
+                payments(options=[{'name': 'A', 'field': 'company'}, {'name': 'B', 'field': 'company'}]),
+                {
+                    'kind': 'kanban',
+                    'name': 'Board',
+                    'report_type': 'company',
+                    'options': [{'name': 'X', 'field': 'user_profile'}],
+                },
+            )
+        )
+        self.assertIn('there is already an option on company', errors)
+        self.assertIn('has no options', errors)
+        self.assertIn('option_fields', ReportTypeCatalogue('payment').search(''))
+        self.assertIn('options', plan.plan_schema()['properties']['reports']['items']['properties'])
+
+    def test_a_multi_value_grid_is_built_drawn_and_read_back(self):
+        made = self.build(a_grid(), dashboard_name='Grid')
+        report = made['reports'][0]
+        typed = MultiValueReport.objects.get(pk=report.pk)
+        self.assertEqual((typed.rows, typed.columns), (4, 2))
+        self.assertEqual(self.draw(made['reports']), [])
+        response = self.client_for().get(get_host().report_url(report))
+        content = response.content.decode()
+        self.assertIn('Payments', content)
+        self.assertIn('66.7', content)  # two of the three payments were received
+        self.assertNotIn('arb-cell-error', content)
+        read = existing.read(self.user, report.pk)
+        self.assertEqual(read['kind'], 'multi')
+        self.assertEqual(read['cells'][0][1], {'text': 'Taken', 'bold': True, 'align': 'right'})
+        self.assertEqual(read['cells'][1][1]['field'], 'currency_amount')
+        self.assertEqual(read['cells'][3][1]['report_type'], 'company')
+        self.assertEqual(read['cells'][2][1]['value'], 'percent_of_count')
+
+    def test_a_cell_that_cannot_be_worked_out_is_a_problem(self):
+        made = self.build(a_grid())
+        cell = MultiValueReport.objects.get(pk=made['reports'][0].pk).multivaluereportcell_set.get(row=2, column=2)
+        cell.field = 'no_such_field'
+        cell.save()
+        problems = self.draw(made['reports'])
+        self.assertEqual(len(problems), 1)
+        self.assertIn('Takings: cell B2', problems[0])
+
+    def test_a_grid_is_checked(self):
+        errors = '\n'.join(
+            self.errors(
+                {
+                    'kind': 'multi',
+                    'name': 'Bad',
+                    'cells': [
+                        [{'value': 'count'}, {'value': 'sum', 'report_type': 'payment'}],
+                        [{'value': 'percent_of_count', 'report_type': 'payment'}, {'text': '<b>x</b>'}],
+                        [{'value': 'median', 'report_type': 'payment'}, {'text': 'x', 'filters': [received()]}],
+                    ],
+                    'filters': [received()],
+                    'options': [{'name': 'Company', 'field': 'company'}],
+                }
+            )
+        )
+        for expected in (
+            'cell A1: a value needs a report_type',
+            'cell B1: a sum needs field',
+            'cell A2: percent_of_count needs part_filters',
+            'cell B2: text cannot have "<"',
+            'cell A3: value must be one of',
+            'cell B3: filters is for a cell with a value',
+            'a multi value report has no filters',
+            'a multi value report has no options',
+        ):
+            self.assertIn(expected, errors)
+
+    def test_rebuilding_a_grid_names_what_a_plan_cannot_give(self):
+        made = self.build(a_grid())
+        typed = MultiValueReport.objects.get(pk=made['reports'][0].pk)
+        typed.multivaluereportcell_set.filter(row=1, column=1).update(col_span=2)
+        self.assertIn('cell A1 spans other cells', kinds.get('multi').losses(typed))
+
+    @override_settings(
+        ADVANCED_REPORT_BUILDER_AI_CUSTOM_VIEWS={
+            'custom_with_query': {'description': 'Companies, our way.', 'report_type': 'company'},
+            'custom1': {'description': 'A placeholder.'},
+        }
+    )
+    def test_a_custom_report_is_built_on_a_custom_view(self):
+        made = self.build(
+            {'kind': 'custom', 'name': 'Our companies', 'view': 'custom_with_query', 'filters': [begins('A')]},
+            {'kind': 'custom', 'name': 'Placeholder', 'view': 'custom1'},
+        )
+        ours, placeholder = (CustomReport.objects.get(pk=report.pk) for report in made['reports'])
+        self.assertEqual((ours.view_name, ours.report_type.slug), ('custom_with_query', 'company'))
+        self.assertEqual(ours.reportquery_set.get().query['rules'][0]['value'], 'A')
+        self.assertIsNone(placeholder.report_type)
+        self.assertEqual(self.draw(made['reports']), [])
+        self.assertEqual(existing.read(self.user, ours.pk)['view'], 'custom_with_query')
+        errors = '\n'.join(
+            self.errors(
+                {'kind': 'custom', 'name': 'X', 'view': 'nope'},
+                {'kind': 'custom', 'name': 'Y', 'view': 'custom1', 'filters': [begins('A')]},
+            )
+        )
+        self.assertIn('view must be one of the custom views (custom_with_query, custom1)', errors)
+        self.assertIn('the custom1 view draws no report type, so it takes no filters', errors)
+
+    def client_for(self):
+        self.client.force_login(self.user)
+        return self.client

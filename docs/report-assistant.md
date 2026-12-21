@@ -12,8 +12,8 @@ costs, and running requests in the background belong to your project. They sit o
 |---|---|
 | `catalogue` | Lists the report types and, for each, the columns, pivots, date, number, link and colour fields and filters its editor offers, and the targets a tile can be measured against. Also counts rows and lists the values a field actually holds. |
 | `plan` | `PLAN_SCHEMA`, the shape the model fills in, and `resolve_plan()`, which checks every name in a plan against the catalogue. It turns each filter into the rule the editor would save, and refuses reports too big to draw, such as a pivot with hundreds of values or a kanban lane with thousands of cards. It returns every problem at once, as `PlanErrors`. |
-| `builder` | `build()` makes the tables, tiles, bar, line, pie and funnel charts, kanbans and calendars, adds versions to reports, and places, moves and replaces reports on a dashboard. `undo()` puts all of that back; `discard()` deletes what was built. |
-| `verify` | `check_reports()` draws each report as the person would see it, and fetches a table's rows the way its datatable does. It returns what failed to draw. |
+| `builder` | `build()` makes the tables, tiles, bar, line, pie and funnel charts, kanbans, calendars, multi value and custom reports, adds versions to reports, and places, moves and replaces reports on a dashboard. `undo()` puts all of that back; `discard()` deletes what was built. |
+| `verify` | `check_reports()` draws each report as the person would see it, and fetches a table's rows the way its datatable does. It returns what failed to draw, a multi value report's cells included. |
 | `existing` | Finds, reads and safely changes reports and dashboards that already exist. |
 
 ## Table columns
@@ -117,6 +117,55 @@ report already there:
 `find_existing` (`existing.find`) gives each dashboard's settings, and each card's settings where they differ from
 the defaults. Undo puts a dashboard's settings back only while they're still as the run left them. A setting someone
 has changed since is theirs, and stays.
+
+## Report options
+
+A report's `options` are dropdowns on it, and on its dashboard card, that narrow it to one record of something it
+belongs to, such as a company. Each is a `name` and a `field` from the report type's `option_fields`, the same list
+the report option editor offers. Tables, tiles and the charts take them. Kanbans, calendars, multi value and custom
+reports don't.
+
+On a new report they're made with it. On an existing report the list given replaces its options, and `[]` takes them
+all off. Left out, they stay as they are. Undo puts them back. `read_report` gives a report's options.
+
+## Multi value reports
+
+A multi value report (`kind: "multi"`) is a grid of `cells`, given row by row. Each cell is fixed `text`, or a
+`value` worked out on a report type of its own: the cell's `report_type`, or the report's when it gives none. So
+contracts and payments can sit side by side in one grid.
+
+| `value` | What the cell shows |
+|---|---|
+| `count` | How many rows its `filters` match |
+| `sum`, `average` | The sum, or the average per row, of `field`, one of the type's number fields |
+| `percent_of_count` | The share of those rows that `part_filters` also match |
+
+A cell can also give `prefix` (`auto`, `none` or the text), `decimal_places`, `bold` and `align` (`left`, `centre`
+or `right`). A shorter row is filled with empty cells. Text can't contain `<`, since the report draws a cell's text as
+it is.
+
+The render check reads each cell. A cell the report builder couldn't work out is a problem, named by its place in the
+grid (`B2`). What the editor has beyond this (equations, rows that repeat per period or value, held queries, cells
+that span others, colours) a plan can't give. A grid is rebuilt rather than changed in place, and `read_report` names
+anything a rebuild would lose.
+
+## Custom reports
+
+A custom report (`kind: "custom"`) is drawn by a view of the project's own, given as `view`. The assistant only knows
+the views you list in `ADVANCED_REPORT_BUILDER_AI_CUSTOM_VIEWS` (or in your host's `custom_views()`), each with what
+it shows and the report type it draws, if any:
+
+```python
+ADVANCED_REPORT_BUILDER_AI_CUSTOM_VIEWS = {
+    'custom_with_query': {'description': 'Companies in a table of our own.', 'report_type': 'company'},
+    'custom1': {'description': 'A placeholder tile.', 'report_type': None},
+}
+```
+
+A view that draws a report type takes filters and versions on it, as any report does. One that doesn't takes neither.
+The views still have to be registered where the report page finds them (`custom_views` on your report view or your
+`ViewTypes` class). The setting only tells the assistant they're there. The example app's `list_report_types` tool
+lists them beside the report types.
 
 ## A run, in outline
 
@@ -224,7 +273,8 @@ its own:
 | `queryset(model)` | The model's rows, narrowed by `ADVANCED_REPORT_BUILDER_RESTRICT_QUERYSET` when that is set. |
 | `filter_query_class`, `financial_month()` | `FilterQueryMixin`, which reads `FINANCIAL_YEAR_START_MONTH`. |
 | `carry_over(old_report, report)` | A report built to replace another takes its tags. Carry your own permissions over here too. |
-| `snapshot`, `fingerprint`, `restore` | A copy of the report's own rows and queries, put back as they were. |
+| `snapshot`, `fingerprint`, `restore` | A copy of the report's own rows, queries and options, put back as they were. |
+| `custom_views()` | The `ADVANCED_REPORT_BUILDER_AI_CUSTOM_VIEWS` setting: the custom views a plan may build on. |
 | `report_url(report, query=None)`, `report_url_name` | Uses `REPORT_BUILDER_DETAIL_URL_NAME`. A version is drawn from the `pk-<slug>-query<report>-<query>` slug. |
 | `refused_statuses` | `301, 302, 401, 403`: the page would not show the person the report, so the check stops. |
 | `user_agent` | `Report assistant`. |

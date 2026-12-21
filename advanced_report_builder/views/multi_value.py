@@ -1160,10 +1160,11 @@ class MultiValueView(ValueBaseView):
     def _cell_error(cell_name, err):
         """Contain a per-cell failure: log the full exception server-side and return a short,
         HTML-escaped message for display. The cell value is later emitted into ``{{ html|safe }}``,
-        so the returned text MUST be escaped to avoid injecting an exception message into the page."""
+        so the message MUST be escaped to avoid injecting an exception message into the page."""
         message = getattr(err, 'value', err)
         logger.warning('MultiValueReport cell %s failed to render: %s', cell_name, message, exc_info=err)
-        return escape(f'{cell_name}: {message}')
+        # Marked, so that a check of the page (the report assistant's) can find a cell that failed.
+        return f'<span class="arb-cell-error">{escape(f"{cell_name}: {message}")}</span>'
 
     def get_context_data(self, **kwargs):
         context = super().get_context_data(**kwargs) if hasattr(super(), 'get_context_data') else {}

@@ -176,6 +176,11 @@ class ReportKind:
     has_columns = True
     #: Its query is on each item (lane, set of entries), not on the report: no versions, no Standard query.
     board = False
+    #: Takes options: dropdowns that narrow it to one record of something it belongs to (a company).
+    has_options = True
+    #: Built on one report type, the plan's report_type. Else it gives its own (a multi value's cells, a custom
+    #: report's view) and checks what it is given itself, in its own resolve_new.
+    needs_report_type = True
     #: Placed on a dashboard as a slot per saved query (a tile each), not one slot for the report.
     slot_per_query = False
     #: Can take another report's place on a dashboard: not where it takes a slot per item, as tiles do.
@@ -411,6 +416,10 @@ class ReportKind:
                 DashboardReport.objects.filter(report=report).values_list('dashboard__name', flat=True).distinct()
             ),
         }
+        if self.has_options:
+            from advanced_report_builder.ai.options import describe_options
+
+            described['options'] = describe_options(report)
         described.update(self.read(report, typed))
         return described
 
@@ -421,6 +430,22 @@ class ReportKind:
     def losses(self, report):
         """What building its successor from ``describe`` would lose: settings made in the report editor that a plan
         cannot give. [] when a successor can carry everything over."""
+        return []
+
+    def resolve_options(self, report, catalogue, where, errors):
+        """Its options as given, checked: None when none are given (a change leaves its own as they are)."""
+        from advanced_report_builder.ai.options import resolve_options
+
+        if report.get('options') is None:
+            return None
+        if not self.has_options:
+            errors.append(f'{where}: {self.label} has no options.')
+            return None
+        return resolve_options(report['options'], catalogue, where, errors)
+
+    def page_problems(self, report, content):
+        """What is wrong with its page as drawn (``content``, the HTML), past what every report is checked for:
+        a multi value's cell that could not be worked out, say. [] by default."""
         return []
 
 
