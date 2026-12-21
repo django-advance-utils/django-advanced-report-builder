@@ -84,6 +84,17 @@ def build(resolved, *, request_id, prefix=''):
         if spec.get('replaces'):
             _carry_over(spec['replaces'], report)
         made.append((spec, report))
+    # Made for a dashboard, a report is only on it -- not in the list of reports -- unless the plan says it is
+    # shared; one that takes another's place is as that one was.
+    for spec, report in made:
+        shared = spec.get('shared')
+        if shared is None and spec.get('replaces'):
+            shared = Report.objects.filter(pk=spec['replaces']).values_list('shared', flat=True).first()
+        if shared is None:
+            shared = not (resolved.get('dashboard') or resolved.get('dashboard_name'))
+        if shared != report.shared:
+            Report.objects.filter(pk=report.pk).update(shared=shared)
+            report.shared = shared
 
     dashboard = resolved.get('dashboard')
     created = None
@@ -214,6 +225,8 @@ def _edit(spec, prefix):
     typed = getattr(report, report.instance_type)
     if spec['name']:
         typed.name = f'{prefix}{spec["name"]}' if prefix and not spec['name'].startswith(prefix) else spec['name']
+    if spec.get('shared') is not None:
+        typed.shared = spec['shared']
     changed = kinds.get(spec['kind']).change(spec, typed, prefix)
     options.save_options(changed, spec.get('options'))
     return changed

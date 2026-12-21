@@ -128,6 +128,14 @@ def plan_schema():
                         },
                         'top': {'type': 'boolean', 'description': 'Put at the top of the dashboard (headline tiles).'},
                         'options': OPTIONS_SCHEMA,
+                        'shared': {
+                            'type': ['boolean', 'null'],
+                            'description': (
+                                'Whether it is in the list of reports (true), or only on its dashboards (false). A new '
+                                'report made for a dashboard is only on it unless given true; one made with no '
+                                'dashboard is always in the list. Left out on an existing report, it stays as it is.'
+                            ),
+                        },
                         'card': {
                             **dashboards.CARD_SCHEMA,
                             'description': (
@@ -245,12 +253,18 @@ def resolve_plan(plan, user=None, catalogues=None):
             kind = kinds.for_instance_type(existing.instance_type)
             kinds.check_owned(report, kind, where, errors)
             spec = kind.resolve_change(report, existing, catalogue, where, errors)
+            spec['shared'] = _shared(report, where, errors)
+            if spec['shared'] is False and not existing.dashboardreport_set.exists():
+                errors.append(f'{where}: it is on no dashboard, so with shared false nothing would show it.')
             resolved.append({**spec, 'options': kind.resolve_options(report, catalogue, where, errors)})
             continue
         spec = kind.resolve_new(report, catalogue, where, errors, catalogues)
         if catalogue is not None or not kind.has_options:
             # A kind without options refuses them without needing a report type to check them against.
             spec['options'] = kind.resolve_options(report, catalogue, where, errors)
+        spec['shared'] = _shared(report, where, errors)
+        if spec['shared'] is False and not (plan.get('dashboard_id') or plan.get('dashboard_name')):
+            errors.append(f'{where}: a report not shared is only on its dashboards; give it one, or leave shared out.')
         resolved.append({**spec, 'source_index': index})
     dashboard = None
     if plan.get('dashboard_id'):
@@ -310,6 +324,15 @@ def _check_after(reports, resolved, dashboard, errors):
             errors.append(f'{where}: report {after} is not on dashboard {dashboard.pk}.')
         elif index in by_index:
             by_index[index]['after'] = after
+
+
+def _shared(report, where, errors):
+    """A report's shared as given: True, False, or None when left out."""
+    shared = report.get('shared')
+    if shared is not None and not isinstance(shared, bool):
+        errors.append(f'{where}: shared must be true or false.')
+        return None
+    return shared
 
 
 def _check_cards(reports, resolved, dashboard, dashboard_name, grid, errors):

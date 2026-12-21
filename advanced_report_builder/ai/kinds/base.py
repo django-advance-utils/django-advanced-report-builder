@@ -408,6 +408,7 @@ class ReportKind:
             'report_id': report.pk,
             'kind': self.kind,
             'name': report.name,
+            'shared': report.shared,
             'report_type': report.report_type.slug if report.report_type else None,
             'stored_queries': [
                 {'name': query.name, 'query': query.query} for query in report.reportquery_set.order_by('order', 'pk')

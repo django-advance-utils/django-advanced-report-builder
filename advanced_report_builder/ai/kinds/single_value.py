@@ -167,7 +167,11 @@ ITEM_SCHEMA = {
     },
 }
 #: What a change to a tile report may give: its settings, its breakdown columns and each tile's target and colour.
-TILE_EDIT_KEYS = {'report_id', 'kind', 'name', 'keep_filters', 'report_type', 'columns', 'items', *SCHEMA}
+#: What a change to tiles may give: its own settings, and what any report has that isn't a query (its options, and
+#: whether it is shared).
+TILE_EDIT_KEYS = {
+    'report_id', 'kind', 'name', 'keep_filters', 'report_type', 'columns', 'items', 'options', 'shared', *SCHEMA,
+}  # fmt: skip
 
 
 def settings_of(typed):
@@ -528,7 +532,7 @@ class TilesKind(ReportKind):
         part_query, denominator_query = _resolve_parts(report, settings, catalogue, where, errors, new=False)
         tiles = _resolve_tile_changes(report.get('items'), existing, settings, where, errors)
         changes = [key for key in SCHEMA if key in report] + (['columns'] if columns is not None else [])
-        if not (name or changes or tiles):
+        if not (name or changes or tiles or report.get('options') is not None or report.get('shared') is not None):
             errors.append(f'{where}: give what to change: a name, a setting such as value or colour, or its tiles.')
         return {
             'kind': 'tiles',
