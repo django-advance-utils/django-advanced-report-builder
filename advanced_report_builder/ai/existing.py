@@ -113,8 +113,8 @@ def editable_report(user, report_id, tiles=False):
         raise ExistingError(f'There is no report {report_id} you can see. Use find_existing.')
     if report.instance_type == TILES and not tiles:
         raise ExistingError(
-            f'"{report.name}" is tiles: only its name, colour and text_colour can be changed. For anything '
-            'else, add a new tile report.'
+            f'"{report.name}" is tiles: its settings and its tiles\' targets and colours can be changed, not its '
+            "tiles' own filters. For other tiles, add a new tile report."
         )
     if report.instance_type not in EDITABLE and report.instance_type != TILES:
         raise ExistingError(
@@ -130,11 +130,11 @@ def read(user, report_id):
     board = visible_reports(user).filter(pk=report_id, instance_type__in=BOARDS).first()
     if board is not None:
         return boards.read_board(board, kinds.BY_INSTANCE_TYPE[board.instance_type])
-    report = editable_report(user, report_id)
+    report = editable_report(user, report_id, tiles=True)
     typed = getattr(report, report.instance_type)
     described = {
         'report_id': report.pk,
-        'kind': EDITABLE[report.instance_type],
+        'kind': KINDS[report.instance_type],
         'name': report.name,
         'report_type': report.report_type.slug if report.report_type else None,
         'stored_queries': [

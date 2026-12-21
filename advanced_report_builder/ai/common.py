@@ -5,6 +5,7 @@ import re
 
 from advanced_report_builder.ai.catalogue import CatalogueError, ReportTypeCatalogue
 from advanced_report_builder.ai.rules import _rules
+from advanced_report_builder.variable_date import VariableDate
 
 PERIODS = {'day': 5, 'week': 4, 'month': 3, 'quarter': 2, 'year': 1}  # ANNOTATION_VALUE_*
 
@@ -295,3 +296,13 @@ def series_items(report, catalogue, where, errors, limit, needed=True):
         }
         for number, item in enumerate(items[:limit])
     ]
+
+
+def range_type(value, where, label, errors):
+    """A variable date range (VariableDate), by its label ("This week") or its number."""
+    for key, name in VariableDate.RANGE_TYPE_CHOICES:
+        if str(value).strip().lower() in (str(key), name.lower()):
+            return key
+    names = ', '.join(name for _, name in VariableDate.RANGE_TYPE_CHOICES[:40])
+    errors.append(f'{where}: {label} must be a date range such as {names}; not "{value}".')
+    return None

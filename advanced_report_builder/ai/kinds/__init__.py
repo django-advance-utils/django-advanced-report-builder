@@ -25,3 +25,11 @@ def schema():
     for module in BY_KIND.values():
         properties.update(module.SCHEMA)
     return properties
+
+
+def item_schema():
+    """The item properties only some kinds take, such as a tile's target."""
+    properties = {}
+    for module in BY_KIND.values():
+        properties.update(getattr(module, 'ITEM_SCHEMA', {}))
+    return properties

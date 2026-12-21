@@ -8,13 +8,14 @@ They run on Django's own test database: python manage.py test report_builder_exa
 
 import datetime
 import json
+import re
 from urllib.parse import urlencode
 
 from django.db import transaction
 from django.test import TestCase, override_settings
 
 from advanced_report_builder.ai import builder, existing, plan, verify
-from advanced_report_builder.ai.catalogue import CatalogueError, ReportTypeCatalogue, report_types
+from advanced_report_builder.ai.catalogue import CatalogueError, ReportTypeCatalogue, report_types, targets
 from advanced_report_builder.ai.host import ReportAssistantHost, get_host, reset_host
 from advanced_report_builder.models import (
     BarChartReport,
@@ -24,7 +25,9 @@ from advanced_report_builder.models import (
     Report,
     ReportQuery,
     ReportTag,
+    SingleValueReport,
     TableReport,
+    Target,
 )
 from advanced_report_builder.utils import split_attr
 from report_builder_examples.import_data import import_report_types
@@ -590,6 +593,201 @@ class TableColumnTests(AssistantTestBase):
         self.assertIn('the table has no column "date"', text)
         self.assertIn('after_column "nothing" is not a column of the table', text)
         self.assertIn('would take them all out', text)
+
+
+def tiles(name='Payments', items=None, **extra):
+    return {
+        'kind': 'tiles',
+        'name': name,
+        'report_type': 'payment',
+        'items': items or [{'label': 'All'}],
+        **extra,
+    }
+
+
+RECEIVED = {'filter_id': 'received', 'operator': 'equal', 'value': True}
+
+
+class SingleValueTests(AssistantTestBase):
+    """Everything the single value editor sets that a plan can give: what the value is, its field and numerator, a
+    percentage's part, an average's period, prefix, decimals, icon, style and breakdown, and each tile's target and
+    colour -- and changing them on an existing tile report."""
+
+    @classmethod
+    def setUpTestData(cls):
+        super().setUpTestData()
+        acme, birch = Company.objects.get(name='Acme'), Company.objects.get(name='Birch Ltd')
+        for company, day, amount, received in ((acme, 1, 1000, True), (acme, 2, 2500, False), (birch, 40, 700, True)):
+            Payment.objects.create(
+                company=company,
+                date=datetime.date(2026, 1, 1) + datetime.timedelta(days=day),
+                amount=amount,
+                quantity=2,
+                received=received,
+            )
+        cls.share = Target.objects.create(
+            slug='paid-share', name='Paid share', target_type=Target.TargetType.PERCENTAGE, default_percentage=80
+        )
+        cls.money = Target.objects.create(
+            slug='takings', name='Takings', target_type=Target.TargetType.MONEY, default_value=5000
+        )
+
+    def value(self, report):
+        """What the tile shows, as its page hands it to the script that draws it: one entry per value."""
+        self.client.force_login(self.user)
+        page = self.client.get(get_host().report_url(report)).content.decode()
+        return json.loads(re.search(r'"data": (\[\[.*?\]\])', page).group(1))[0]
+
+    def test_catalogue_offers_number_fields_style_fields_and_targets(self):
+        found = ReportTypeCatalogue('payment').search('')
+        self.assertIn('currency_amount', found['number_fields'])
+        self.assertIn('received', found['split_fields'])
+        self.assertIn('date', found['model_fields'])
+        self.assertNotIn('date', found['split_fields'])
+        self.assertEqual([target['target'] for target in targets()], ['paid-share', 'takings'])
+        self.assertEqual(targets()[0]['type'], 'percentage')
+
+    def test_a_sum_with_a_prefix_decimals_and_icon(self):
+        report = self.build(
+            tiles(value='sum', field='currency_amount', prefix='£', decimal_places=2, icon='coins', colour='#336699')
+        )['reports'][0]
+        typed = SingleValueReport.objects.get(pk=report.pk)
+        self.assertEqual(typed.single_value_type, SingleValueReport.SingleValueType.SUM)
+        self.assertEqual((typed.field, typed.prefix, typed.decimal_places), ('currency_amount', '£', 2))
+        self.assertEqual((typed.icon_type, typed.icon_name), (SingleValueReport.IconType.LIST, 'coins'))
+        self.assertEqual(typed.tile_colour, '336699')
+        self.assertEqual(self.draw([report]), [])
+        self.assertEqual(self.value(report), ['42.00'])  # pence, as currency
+
+    def test_a_percentage_saves_its_part_on_every_tile(self):
+        report = self.build(
+            tiles(
+                value='percent',
+                field='currency_amount',
+                numerator='currency_amount',
+                part_filters=[RECEIVED],
+                items=[{'label': 'All', 'target': 'paid-share', 'colour': '#AA0000'}, {'label': 'Acme', 'filters': []}],
+            )
+        )['reports'][0]
+        queries = list(report.reportquery_set.order_by('order'))
+        self.assertEqual([query.extra_query['rules'][0]['field'] for query in queries], ['received', 'received'])
+        self.assertEqual((queries[0].target, queries[0].colour), (self.share, 'AA0000'))
+        self.assertIsNone(queries[1].target)
+        self.assertEqual(self.draw([report]), [])
+        # 1,700 of 4,200 received.
+        self.assertEqual(self.value(report), ['40'])
+
+    def test_a_share_of_the_records_and_an_average_over_time(self):
+        made = self.build(
+            tiles('Received', value='percent_of_count', part_filters=[RECEIVED], decimal_places=1),
+            tiles(
+                'Per month',
+                value='average_over_working_days',
+                field='quantity',
+                average_per='month',
+                average_from='Last 12 months',
+                average_to='this month',
+            ),
+        )
+        received, per_month = made['reports']
+        typed = SingleValueReport.objects.get(pk=per_month.pk)
+        self.assertEqual((typed.average_scale, typed.field), (3, 'quantity'))
+        self.assertIsNotNone(typed.average_start_period)
+        self.assertEqual(self.draw(made['reports']), [])
+        self.assertEqual(self.value(received), ['66.7'])  # 2 of the 3
+
+    def test_styles_take_their_own_fields(self):
+        made = self.build(
+            tiles('Split', style='segments', segment_field='received', description='Received or not'),
+            tiles('Latest', style='icon_badge', first_item='company', first_by='date', first_descending=True),
+            tiles('Breakdown', columns=['date', 'currency_amount'], breakdown_order_by='date'),
+        )
+        split, latest, breakdown = (SingleValueReport.objects.get(pk=r.pk) for r in made['reports'])
+        self.assertEqual((split.template_style, split.segment_field), ('segments', 'received'))
+        self.assertEqual(
+            (latest.item_field, latest.item_order_field, latest.item_order_ascending), ('company', 'date', False)
+        )
+        self.assertEqual((breakdown.breakdown_order_by_field, breakdown.show_breakdown), ('date', True))
+        self.assertEqual(self.draw(made['reports']), [])
+
+    def test_mistakes_are_explained(self):
+        text = '\n'.join(
+            self.errors(
+                tiles('A', field='currency_amount'),
+                tiles('B', value='sum'),
+                tiles('C', value='sum', field='date'),
+                tiles('D', value='percent_of_count'),
+                tiles('E', value='average_over_time', field='quantity'),
+                tiles('F', style='segments', segment_field='date', first_item='date'),
+                tiles('G', icon='no such icon', decimal_places=9),
+                tiles('H', items=[{'label': 'All', 'target': 'paid-share'}]),
+                tiles('I', value='sum', field='quantity', part_filters=[RECEIVED], breakdown_order_by='date'),
+                table(value='sum', items=[{'label': 'x', 'target': 'takings'}]),
+            )
+        )
+        for expected in (
+            'Report 1 ("A"): field is not used by a count value',
+            'Report 2 ("B"): a sum value needs a field',
+            'Report 3 ("C"): field "date" is not a number field of Payment',
+            'Report 4 ("D"): percent_of_count needs part_filters',
+            'Report 5 ("E"): an average over time needs average_per',
+            'Report 6 ("F"): first_item is not shown by the segments style',
+            'segment_field "date" is not a field to split Payment by',
+            'Report 7 ("G"): icon "no such icon" is not one of the icons',
+            'decimal_places must be a whole number from 0 to 6',
+            'target "Paid share" is a percentage target, which a count value is not measured against',
+            'Report 9 ("I"): part_filters are only for a percent or percent_of_count value',
+            'breakdown_order_by orders the columns clicking through lists: give columns',
+            'Report 10 ("Companies"): value is for tiles only',
+            'Report 10 ("Companies") item 1: target are for tiles only',
+        ):
+            self.assertIn(expected, text)
+
+    def test_an_existing_tile_report_is_changed_in_place_and_undone(self):
+        report = self.build(
+            tiles(value='sum', field='currency_amount', items=[{'label': 'All'}, {'label': 'Acme'}]),
+            dashboard_name='Takings',
+        )['reports'][0]
+        pks = list(report.reportquery_set.order_by('order').values_list('pk', flat=True))
+        made = self.build(
+            {
+                'report_id': report.pk,
+                'value': 'percent',
+                'numerator': 'currency_amount',
+                'part_filters': [RECEIVED],
+                'decimal_places': 1,
+                'items': [{'label': 'acme', 'target': 'paid-share', 'colour': '#00AA00'}],
+            }
+        )
+        typed = SingleValueReport.objects.get(pk=report.pk)
+        self.assertEqual(
+            (typed.single_value_type, typed.numerator), (SingleValueReport.SingleValueType.PERCENT, 'currency_amount')
+        )
+        queries = list(report.reportquery_set.order_by('order'))
+        # The same tiles, so their dashboard slots stay, each now with the part.
+        self.assertEqual([query.pk for query in queries], pks)
+        self.assertTrue(all(query.extra_query['rules'][0]['field'] == 'received' for query in queries))
+        self.assertEqual((queries[1].target, queries[1].colour), (self.share, '00AA00'))
+        read = existing.read(self.user, report.pk)
+        self.assertEqual((read['kind'], read['value'], read['decimal_places']), ('tiles', 'percent', 1))
+        self.assertEqual(read['items'][1]['target'], 'paid-share')
+        self.assertEqual(read['stored_part_filter']['rules'][0]['field'], 'received')
+        builder.undo([], made['snapshots'], layout_changes=made['layout_changes'])
+        typed = SingleValueReport.objects.get(pk=report.pk)
+        self.assertEqual((typed.single_value_type, typed.numerator), (SingleValueReport.SingleValueType.SUM, None))
+        self.assertTrue(
+            all(query.extra_query is None and query.target is None for query in report.reportquery_set.all())
+        )
+
+    def test_a_tiles_own_filters_cannot_change_in_place(self):
+        report = self.build(tiles())['reports'][0]
+        text = '\n'.join(
+            self.errors(
+                {'report_id': report.pk, 'items': [{'label': 'All', 'filters': [RECEIVED]}, {'label': 'Other'}]},
+            )
+        )
+        self.assertIn("a tile's own filters cannot change", text)
+        self.assertIn('it has no tile "Other"', text)
 
 
 class SharedColumnTests(AssistantTestBase):

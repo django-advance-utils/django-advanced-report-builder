@@ -17,7 +17,7 @@ from django.db.models import Count
 from advanced_report_builder.ai.host import get_host
 from advanced_report_builder.column_types import CURRENCY_COLUMNS, DATE_FIELDS, LINK_COLUMNS, NUMBER_FIELDS
 from advanced_report_builder.exceptions import ReportError
-from advanced_report_builder.models import ReportType
+from advanced_report_builder.models import ReportType, Target
 from advanced_report_builder.utils import get_report_builder_class
 from advanced_report_builder.views.modals_base import QueryBuilderModalBaseMixin
 
@@ -41,6 +41,21 @@ def report_types():
             continue
         result.append({'report_type': report_type.slug, 'name': report_type.name})
     return result
+
+
+def targets():
+    """The targets a tile can be measured against: each one's slug (what a plan gives), name, what it counts
+    (count, money or percentage) and its period."""
+    kinds = {value: label.lower() for value, label in Target.TargetType.choices}
+    return [
+        {
+            'target': target.slug,
+            'name': target.name,
+            'type': kinds.get(target.target_type),
+            'period': target.get_period_type_display().lower(),
+        }
+        for target in Target.objects.order_by('name')
+    ]
 
 
 class ReportTypeCatalogue:
@@ -77,6 +92,36 @@ class ReportTypeCatalogue:
         fields = []
         self._mixin._get_date_fields(base_model=self.model, fields=fields, report_builder_class=self.builder_class)
         return {field['id']: field['text'] for field in fields}
+
+    @cached_property
+    def number_fields(self):
+        """Columns that hold a number, as the single value editor offers them for its field and numerator: what a
+        tile can sum, average or take a percentage of."""
+        fields = []
+        self._mixin._get_number_fields(base_model=self.model, fields=fields, report_builder_class=self.builder_class)
+        return {field['id']: field['text'] for field in fields}
+
+    @cached_property
+    def model_fields(self):
+        """The report type's own fields, as a tile's style picks them: {name: label}. A tile's first item shows
+        one of these; ``split_fields`` are those it can split into segments."""
+        return {name: label for name, (label, _) in self._model_fields.items()}
+
+    @cached_property
+    def split_fields(self):
+        """Fields with a few values each -- choices, what a record belongs to, yes/no -- that a Segments tile splits
+        its records by."""
+        return {name: label for name, (label, splits) in self._model_fields.items() if splits}
+
+    @cached_property
+    def _model_fields(self):
+        fields = {}
+        for field in self.model._meta.get_fields():
+            if not field.concrete or field.many_to_many or field.primary_key:
+                continue
+            splits = bool(field.choices or field.many_to_one or field.get_internal_type() == 'BooleanField')
+            fields[field.name] = (str(field.verbose_name).capitalize(), splits)
+        return fields
 
     @cached_property
     def link_fields(self):
@@ -166,7 +211,8 @@ class ReportTypeCatalogue:
 
     # --- Lookups the model makes ----------------------------------------------------------------
     def search(self, text, limit=40):
-        """Columns, pivots, date fields and filters whose id or label contains every word of ``text``."""
+        """Columns, pivots, date and number fields, a tile's style fields and filters whose id or label contains
+        every word of ``text``."""
         words = [word.lower() for word in (text or '').split()]
 
         def matches(key, label):
@@ -184,6 +230,11 @@ class ReportTypeCatalogue:
             'date_fields': _first({k: v for k, v in self.date_fields.items() if matches(k, v)}, limit),
             'link_fields': _first({k: v for k, v in self.link_fields.items() if matches(k, v)}, limit),
             'colour_fields': _first({k: v for k, v in self.colour_fields.items() if matches(k, v)}, limit),
+            # What a tile can sum, average or take a percentage of (its field and numerator).
+            'number_fields': _first({k: v for k, v in self.number_fields.items() if matches(k, v)}, limit),
+            # What a tile's style shows: the first item (any of model_fields), or segments (split_fields).
+            'model_fields': _first({k: v for k, v in self.model_fields.items() if matches(k, v)}, limit),
+            'split_fields': _first({k: v for k, v in self.split_fields.items() if matches(k, v)}, limit),
             'filters': [
                 _describe_filter(definition)
                 for key, definition in list(self.filters.items())

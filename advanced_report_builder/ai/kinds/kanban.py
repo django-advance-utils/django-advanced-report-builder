@@ -4,11 +4,10 @@ of a date range, side by side. Built new, never changed in place: a change is a 
 import sys
 
 from advanced_report_builder.ai.catalogue import financial_month
-from advanced_report_builder.ai.common import MAX_LABEL, MAX_SPLIT, _check_single_date
+from advanced_report_builder.ai.common import MAX_LABEL, MAX_SPLIT, _check_single_date, range_type
 from advanced_report_builder.ai.kinds import boards
 from advanced_report_builder.ai.kinds.base import _card_columns, _descriptions, _lane_query, _range_name
 from advanced_report_builder.models import KanbanReport, KanbanReportDescription, KanbanReportLane, Report
-from advanced_report_builder.variable_date import VariableDate
 from advanced_report_builder.views.kanban import KanbanView
 
 KIND = 'kanban'
@@ -52,16 +51,6 @@ def resolve_lane(lane, item, settings, own, here, at, errors):
 SPLITS = {'day': 1, 'week': 3, 'month': 5}  # KanbanReportLane.MULTIPLE_TYPE_*; one more is "within two dates"
 
 
-def _range_type(value, where, label, errors):
-    """A variable date range (VariableDate), by its label ("This week") or its number."""
-    for key, name in VariableDate.RANGE_TYPE_CHOICES:
-        if str(value).strip().lower() in (str(key), name.lower()):
-            return key
-    names = ', '.join(name for _, name in VariableDate.RANGE_TYPE_CHOICES[:40])
-    errors.append(f'{where}: split {label} must be a date range such as {names}; not "{value}".')
-    return None
-
-
 def _split(split, catalogue, where, errors):
     """A kanban lane drawn as one lane per day, week or month over a date range, or None for one lane."""
     if not split:
@@ -76,8 +65,8 @@ def _split(split, catalogue, where, errors):
         value = split.get(key)
         if (value or key == 'date_field') and not _check_single_date(value, f'split {key}', catalogue, where, errors):
             return None
-    start = _range_type(split.get('from', ''), where, 'from', errors)
-    end = _range_type(split.get('to', ''), where, 'to', errors)
+    start = range_type(split.get('from', ''), where, 'split from', errors)
+    end = range_type(split.get('to', ''), where, 'split to', errors)
     if by not in SPLITS or start is None or end is None:
         return None
     resolved = {

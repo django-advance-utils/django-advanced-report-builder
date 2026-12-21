@@ -10,7 +10,7 @@ costs, and running requests in the background belong to your project. They sit o
 
 | Module | What it does |
 |---|---|
-| `catalogue` | Lists the report types and, for each, the columns, pivots, date, link and colour fields and filters its editor offers. Also counts rows and lists the values a field actually holds. |
+| `catalogue` | Lists the report types and, for each, the columns, pivots, date, number, link and colour fields and filters its editor offers, and the targets a tile can be measured against. Also counts rows and lists the values a field actually holds. |
 | `plan` | `PLAN_SCHEMA`, the shape the model fills in, and `resolve_plan()`, which checks every name in a plan against the catalogue. It turns each filter into the rule the editor would save, and refuses reports too big to draw, such as a pivot with hundreds of values or a kanban lane with thousands of cards. It returns every problem at once, as `PlanErrors`. |
 | `builder` | `build()` makes the tables, tiles, bar and pie charts, kanbans and calendars, adds versions to reports, and places, moves and replaces reports on a dashboard. `undo()` puts all of that back; `discard()` deletes what was built. |
 | `verify` | `check_reports()` draws each report as the person would see it, and fetches a table's rows the way its datatable does. It returns what failed to draw. |
@@ -39,6 +39,34 @@ To change an existing table, give `columns` (the whole list), or `add_columns` a
 entry can give `after_column`. If the column is one the table already has, it is changed where it is: its title, plus
 the options given. A column given again with no options keeps the options it had, including ones a plan cannot set.
 `read_report` (`existing.read`) gives each column's options. `page_length` sets the rows per page.
+
+## Tiles
+
+A tile report (`kind: "tiles"`) is a single value report. Each of its `items` is a tile of its own: one saved query,
+with its own place on a dashboard. A plan can give everything the single value editor sets.
+
+| Setting | What it does |
+|---|---|
+| `value` | `count` (the default), `sum`, `count_and_sum`, `percent`, `percent_of_count`, `average` (the sum over the count), `average_over_time` or `average_over_working_days` |
+| `field` | The number it sums or averages: one of the type's `number_fields`. Every value but `count` and `percent_of_count` needs one |
+| `numerator` | `percent`: the number field put over `field` |
+| `part_filters` | `percent` and `percent_of_count`: the filters for the part, such as the paid invoices of all of them. They are saved on every tile's query, as the editor's numerator query |
+| `denominator_filters` | `percent`: filters that narrow what the numerator is a percentage of |
+| `average_per`, `average_from`, `average_to` | An average over time: per `day`, `week`, `month`, `quarter` or `year`, between two date ranges such as `"Last 12 months"` and `"This month"` |
+| `prefix` | `"auto"` (a currency sign for money), `"none"`, or the text itself |
+| `decimal_places` | 0 to 6 |
+| `icon` | `"auto"`, `"none"`, a name from the icon list, or Font Awesome classes such as `"fas fa-truck"` |
+| `style` | `standard`, `gauge`, `progress`, `icon_badge` or `segments`, the styles your project offers. `description` is the line the last three show; `segment_field` (one of `split_fields`) splits a segments tile; `first_item`, `first_by` and `first_descending` (from `model_fields`) choose an icon badge's first record |
+| `columns`, `breakdown_order_by`, `breakdown_descending` | What clicking through lists, and in what order |
+| `colour`, `text_colour` | The tile's colours |
+
+Each item can also give a `target`, by its slug, and a `colour` of its own. `catalogue.targets()` lists the targets:
+offer it to the model as `list_targets`. A percentage is measured against a percentage target, and every other value
+against a count or money target. `catalogue.search` lists a type's `number_fields`, `split_fields` and `model_fields`.
+
+An existing tile report can have any of these settings changed in place, and each tile's `target` and `colour`, with
+`items` naming tiles by their label. Its tiles' own filters can't change, because each tile has its own place on
+dashboards. `read_report` gives every setting and each tile.
 
 ## A run, in outline
 

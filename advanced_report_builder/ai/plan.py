@@ -151,7 +151,7 @@ PLAN_SCHEMA = {
                     'stacked': {'type': 'boolean'},
                     'items': {
                         'type': 'array',
-                        'items': _SERIES,
+                        'items': {**_SERIES, 'properties': {**_SERIES['properties'], **kinds.item_schema()}},
                         'description': (
                             'tiles: one per tile. bar: one per series. pie: one per slice. kanban: one per lane, '
                             'left to right. calendar: optional sets of entries (each its own filters); none means '
@@ -256,16 +256,15 @@ def resolve_plan(plan, user=None, catalogues=None):
             except ExistingError as error:
                 errors.append(f'{where}: {error}')
                 continue
-            if existing.instance_type == TILES:
-                # Only its own settings change, so no report type to look anything up in.
-                resolved.append(single_value.resolve_settings_edit(report, existing, where, errors))
-                continue
             report = {**report, 'report_type': existing.report_type.slug if existing.report_type else ''}
         slug = report.get('report_type', '')
         catalogue = _catalogue_for(slug, catalogues, where, errors)
         if catalogue is None:
             continue
-        if existing is not None:
+        if existing is not None and existing.instance_type == TILES:
+            # Its settings and its tiles' targets and colours: never its tiles' own filters.
+            resolved.append(single_value.resolve_settings_edit(report, existing, catalogue, where, errors))
+        elif existing is not None:
             resolved.append(_resolve_edit(report, existing, catalogue, where, errors))
         else:
             resolved.append({**_resolve_report(report, catalogue, where, errors, catalogues), 'source_index': index})
