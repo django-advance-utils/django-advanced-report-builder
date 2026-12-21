@@ -48,11 +48,11 @@ from django.db import transaction
 from advanced_report_builder.ai import builder, plan, verify
 
 with transaction.atomic():
-    resolved = plan.resolve_plan(model_plan, user=request.user)   # PlanErrors: back to the model
+    resolved = plan.resolve_plan(model_plan, user=request.user)  # PlanErrors: back to the model
     made = builder.build(resolved, request_id=run_id)
     problems = verify.check_reports(made['reports'], user=request.user, host=request.get_host())
     if problems:
-        transaction.set_rollback(True)                                # back to the model, nothing kept
+        transaction.set_rollback(True)  # back to the model, nothing kept
 ```
 
 Keep `made['snapshots']`, `made['layout_changes']` and the ids of `made['reports']` to undo the run later with
