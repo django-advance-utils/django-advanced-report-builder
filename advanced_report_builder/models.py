@@ -28,6 +28,8 @@ from advanced_report_builder.globals import (
     CALENDAR_VIEW_TYPE_YEAR,
     FONT_SIZE_MAX,
     FONT_SIZE_MIN,
+    GRID_COLUMNS,
+    GRID_FIT_TYPES,
     PREFIX_TYPE_AUTOMATIC,
     PREFIX_TYPE_CHOICES,
     DashboardLayout,
@@ -1218,6 +1220,14 @@ class DashboardReport(TimeStampedModel):
         if size_type:
             return FontSize.percentage(size_type, custom=options.get('font_size'))
         return self.dashboard.font_size_percentage()
+
+    def own_top_width(self):
+        """The columns a report put at the top takes on a Grid by a width of its own, or None to share the row evenly
+        with the others there, as a row of single values does."""
+        if self.report.instance_type in GRID_FIT_TYPES or not self.display_option:
+            return None
+        width = GRID_COLUMNS // self.display_option
+        return min(GRID_COLUMNS, width * 2) if self.size == DisplaySizeOption.LARGE else width
 
     def get_class(self, extra_class_name=None):
         if self.display_option != DisplayOption.NONE:

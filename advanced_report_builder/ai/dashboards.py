@@ -566,27 +566,31 @@ def raise_to_top(dashboard_id, report_ids):
     )
     top = [slot for slot in slots if slot.top and (slot.report_id in report_ids or not slot.grid_w)]
     others = [slot for slot in slots if slot not in top and slot.grid_w]
-    if not top or not others:
+    if not top or not any(slot.grid_w for slot in slots):
         return
-    per_row = min(len(top), 4)
-    width = GRID_COLUMNS // per_row
-    y = 0
-    for start in range(0, len(top), per_row):
-        row = top[start : start + per_row]
-        heights = []
-        for column, slot in enumerate(row):
-            instance_type = slot.report.instance_type
-            height = GRID_DEFAULT_HEIGHTS.get(instance_type, GRID_DEFAULT_HEIGHT)
-            heights.append(height)
-            last = column == len(row) - 1
-            slot.grid_x = column * width
-            slot.grid_y = y
-            slot.grid_w = GRID_COLUMNS - width * (len(row) - 1) if last else width
-            # A single value with no height of its own grows to fit what it shows.
-            slot.grid_h = None if instance_type in GRID_FIT_TYPES else height
-            slot.save(update_fields=['grid_x', 'grid_y', 'grid_w', 'grid_h'])
-        y += max(heights)
-    shift = max(0, y - min(slot.grid_y or 0 for slot in others))
+    # Those with no width of their own share the band evenly, four to a row, the last taking what is left of its row.
+    widths = {slot.pk: slot.own_top_width() for slot in top}
+    sharing = [slot for slot in top if not widths[slot.pk]]
+    per_row = max(1, min(len(sharing), 4))
+    for number, slot in enumerate(sharing):
+        width = GRID_COLUMNS // per_row
+        last = number == len(sharing) - 1
+        widths[slot.pk] = GRID_COLUMNS - width * (number % per_row) if last else width
+    x, y, row_height = 0, 0, 0
+    for slot in top:
+        instance_type = slot.report.instance_type
+        height = GRID_DEFAULT_HEIGHTS.get(instance_type, GRID_DEFAULT_HEIGHT)
+        width = widths[slot.pk]
+        if x + width > GRID_COLUMNS:
+            x, y, row_height = 0, y + row_height, 0
+        slot.grid_x, slot.grid_y, slot.grid_w = x, y, width
+        # A single value with no height of its own grows to fit what it shows.
+        slot.grid_h = None if instance_type in GRID_FIT_TYPES else height
+        slot.save(update_fields=['grid_x', 'grid_y', 'grid_w', 'grid_h'])
+        x += width
+        row_height = max(row_height, height)
+    y += row_height
+    shift = max(0, y - min((slot.grid_y or 0 for slot in others), default=y))
     if shift:
         for slot in others:
             slot.grid_y = (slot.grid_y or 0) + shift
