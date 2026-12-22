@@ -29,7 +29,9 @@ from advanced_report_builder.models import (
     FunnelChartReport,
     KanbanReportLane,
     LineChartReport,
+    MultiValueHeldQuery,
     MultiValueReport,
+    MultiValueReportCell,
     PieChartReport,
     Report,
     ReportOption,
@@ -1456,8 +1458,9 @@ class OptionsMultiValueAndCustomTests(AssistantTestBase):
     def test_rebuilding_a_grid_names_what_a_plan_cannot_give(self):
         made = self.build(a_grid())
         typed = MultiValueReport.objects.get(pk=made['reports'][0].pk)
-        typed.multivaluereportcell_set.filter(row=1, column=1).update(col_span=2)
-        self.assertIn('cell A1 spans other cells', kinds.get('multi').losses(typed))
+        held = MultiValueHeldQuery.objects.create(multi_value_report=typed, name='Held')
+        typed.multivaluereportcell_set.filter(row=1, column=1).update(multi_value_held_query=held)
+        self.assertIn('cell A1 uses a held query', kinds.get('multi').losses(typed))
 
     @override_settings(
         ADVANCED_REPORT_BUILDER_AI_CUSTOM_VIEWS={
@@ -2546,3 +2549,86 @@ class TargetTests(AssistantTestBase):
         self.assertIn('there is no target "nope"', text)
         self.assertIn('a count target is a whole number', text)
         self.assertIn('each colour is #RRGGBB', text)
+
+
+class MultiValueCellTests(AssistantTestBase):
+    """A multi value report's cells as the editor makes them: every value, equations between cells, spans, styles,
+    a list of a cell's rows when clicked, and its columns' widths -- built, read back, and drawn."""
+
+    def test_a_grid_takes_every_cell_setting(self):
+        made = self.build(
+            {
+                'kind': 'multi',
+                'name': 'Takings',
+                'report_type': 'payment',
+                'column_widths': [40, '200px', 30],
+                'cells': [
+                    [{'text': 'Takings', 'span': {'columns': 3}, 'bold': True, 'font_size': 20,
+                      'background': '#003366', 'colour': '#ffffff', 'align': 'centre'}, {}, {}],
+                    [{'value': 'sum', 'field': 'currency_amount', 'breakdown_columns': ['date', 'currency_amount']},
+                     {'value': 'count'},
+                     {'equation': 'A2 + B2', 'decimal_places': 2, 'italic': True}],
+                    [{'value': 'percent', 'field': 'currency_amount', 'numerator': 'currency_amount',
+                      'part_filters': [RECEIVED]},
+                     {'value': 'average_over_time', 'field': 'currency_amount', 'average_per': 'month',
+                      'average_from': 'Last 12 months', 'average_to': 'This month'},
+                     {'text': ''}],
+                ],
+            }
+        )  # fmt: skip
+        typed = MultiValueReport.objects.get(pk=made['reports'][0].pk)
+        cells = {(c.row, c.column): c for c in typed.multivaluereportcell_set.select_related('multi_cell_style')}
+        self.assertNotIn((1, 2), cells)
+        heading = cells[1, 1]
+        self.assertEqual((heading.col_span, heading.multi_cell_style.font_size), (3, 20))
+        self.assertEqual(heading.multi_cell_style.background_colour, '003366')
+        self.assertEqual(
+            (cells[2, 3].multi_value_type, cells[2, 3].text), (MultiValueReportCell.MultiValueType.EQUATION, 'A2 + B2')
+        )
+        self.assertTrue(cells[2, 1].show_breakdown)
+        self.assertEqual([f['field'] for f in cells[2, 1].breakdown_fields], ['date', 'currency_amount'])
+        self.assertEqual((cells[3, 1].numerator, cells[3, 2].average_scale), ('currency_amount', 3))
+        widths = list(typed.multivaluereportcolumn_set.order_by('column').values_list('width_type', 'width'))
+        self.assertEqual(widths, [(0, 40), (1, 200), (0, 30)])
+        read = existing.read(self.user, typed.pk)
+        self.assertEqual(read['cells'][0][0]['span'], {'columns': 3, 'rows': 1})
+        self.assertEqual(read['cells'][1][2]['equation'], 'A2 + B2')
+        self.assertEqual(read['column_widths'], [40, '200px', 30])
+        self.assertEqual(kinds.get('multi').losses(typed), [])
+        self.assertEqual(self.draw(made['reports']), [])
+
+    def test_an_equation_dividing_by_zero_draws_blank(self):
+        made = self.build(
+            {
+                'kind': 'multi',
+                'name': 'Ratio',
+                'report_type': 'payment',
+                'cells': [[{'value': 'count', 'filters': [RECEIVED]}, {'value': 'count'}],
+                          [{'equation': 'A1 / B1'}, {'text': ''}]],
+            }
+        )  # fmt: skip
+        Payment.objects.all().delete()
+        self.assertEqual(self.draw(made['reports']), [])
+
+    def test_mistakes_are_explained(self):
+        text = '\n'.join(
+            self.errors(
+                {
+                    'kind': 'multi',
+                    'name': 'Bad',
+                    'report_type': 'payment',
+                    'column_widths': [50],
+                    'cells': [
+                        [{'text': 'X', 'span': {'columns': 2}}, {'text': 'in the way'}],
+                        [{'equation': 'import os'}, {'equation': 'Z9 + 1'}],
+                        [{'value': 'percent', 'field': 'currency_amount'}, {'text': 'y', 'font_size': 400}],
+                    ],
+                }
+            )
+        )
+        self.assertIn('it spans B1, which must be left empty', text)
+        self.assertIn('an equation is cells by name', text)
+        self.assertIn('its equation names Z9, outside the grid', text)
+        self.assertIn('a percent needs numerator', text)
+        self.assertIn('font_size must be', text)
+        self.assertIn('column_widths gives one width per column: 2', text)
