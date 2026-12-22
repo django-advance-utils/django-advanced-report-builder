@@ -1,7 +1,7 @@
 from django.conf import settings
 from django.contrib.auth.models import AbstractUser
 from django.db import models
-from django.db.models import Count, Sum
+from django.db.models import Avg, Count, Sum
 from django_datatables.columns import (
     ColumnBase,
     CurrencyPenceColumn,
@@ -134,6 +134,7 @@ class Company(TimeStampedModel):
         arrow_icon_column = ArrowColumn(title='Arrow Icon')
 
         total_contract_amount = CurrencyPenceColumn(annotations={'total_contract_amount': Sum('contract__amount')})
+        average_contract_amount = CurrencyPenceColumn(annotations={'average_contract_amount': Avg('contract__amount')})
         contract_notes = ReverseForeignKeyStrColumn(
             field_name='contract__notes',
             report_builder_class_name='report_builder_examples.Contract.ReportBuilder',
@@ -211,6 +212,7 @@ class Company(TimeStampedModel):
                 'text_colour_column',
                 'Tags',
                 'total_contract_amount',
+                'average_contract_amount',
                 'contract_notes',
                 'contract_valid',
                 'contract_temperature',

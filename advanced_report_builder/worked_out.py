@@ -7,17 +7,13 @@ and £100 of contracts shows £300. Worked out in a query of its own, each is to
 import copy
 
 from django.core.exceptions import FieldError
-from django.db.models import Count, Max, Min, OuterRef, Subquery, Sum
-from django.db.models.expressions import Col
+from django.db.models import BooleanField, Func, OuterRef, Subquery, Value
 from django.db.models.fields.reverse_related import ForeignObjectRel
 
-#: What makes a group's value out of its records' own values.
-OF_A_GROUP = {Sum: Sum, Count: Sum, Min: Min, Max: Max}
 
-
-class OfARecord(Subquery):
-    """A record's own value. An aggregate to the query showing it, as what it stands in for was: the query stays
-    grouped by record, where a filter on a list would otherwise repeat its rows."""
+class WorkedOut(Subquery):
+    """A row's own value. An aggregate to the query showing it, as what it stands in for was: the query stays grouped
+    as it was, where a filter on a list would otherwise repeat its rows."""
 
     contains_aggregate = True
 
@@ -25,56 +21,45 @@ class OfARecord(Subquery):
         return []
 
 
+class InGroup(Func):
+    """Whether a record is one of those the row outside is made of. Not told to Django as the aggregate it has, which
+    is the outside query's, not that of the query it filters."""
+
+    template = '%(expressions)s))'
+    arg_joiner = ' = ANY(ARRAY_AGG('
+    output_field = BooleanField()
+
+
 def relations_joined(query, annotations):
-    """The relations working out ``annotations`` joins to ``query``, and the annotations as the query has them."""
+    """The relations working out ``annotations`` joins to ``query``."""
     try:
         joined = query.annotate(**annotations).query
     except FieldError:
         # Worked out from the table's other columns, as a maths column is.
-        return [], {}
+        return []
     relations = [getattr(join, 'join_field', None) for join in joined.alias_map.values()]
-    return [relation for relation in relations if relation is not None], joined.annotations
-
-
-def adds_up(expression, relations):
-    """Whether a group's value can be made from its records' own.
-
-    Not an average or a joined up list, nor values counted once each, as two records can share one. But an item counted
-    by its key, reached only by going from a record to its own items, belongs to one record."""
-    if type(expression) not in OF_A_GROUP:
-        return False
-    if not getattr(expression, 'distinct', False) or type(expression) in (Min, Max):
-        return True
-    counted = expression.get_source_expressions()[0]
-    return (
-        type(expression) is Count
-        and isinstance(counted, Col)
-        and counted.target.primary_key
-        and all(isinstance(relation, ForeignObjectRel) and relation.one_to_many for relation in relations)
-    )
+    return [relation for relation in relations if relation is not None]
 
 
 def separate_worked_out_columns(table):
-    """Give each of ``table``'s columns worked out from a list a query of its own.
-
-    Where the table groups its rows, a group's value is made from those of its records. One that cannot be is left in
-    the table's own query."""
+    """Give each of ``table``'s columns worked out from a list a query of its own: over the row's record or, where the
+    table groups its rows, all of the group's."""
     grouped = bool(table.initial_values) or any(column.annotations_value for column in table.columns)
     query = table.base_queryset().order_by()
+    if grouped:
+        # One value for them all: grouped by something that is the same for each.
+        own = query.filter(InGroup('pk', OuterRef('pk'))).annotate(_group=Value(1)).values('_group')
+    else:
+        own = query.filter(pk=OuterRef('pk')).values('pk')
     for index, column in enumerate(table.columns):
         if not column.annotations:
             continue
-        relations, resolved = relations_joined(query, column.annotations)
+        relations = relations_joined(query, column.annotations)
         if not any(isinstance(relation, ForeignObjectRel) and not relation.one_to_one for relation in relations):
             continue
-        if grouped and not all(adds_up(resolved[name], relations) for name in column.annotations):
-            continue
-        row = query.filter(pk=OuterRef('pk')).values('pk')
-        worked_out = {name: row.annotate(**column.annotations).values(name)[:1] for name in column.annotations}
-        if grouped:
-            worked_out = {name: OF_A_GROUP[type(resolved[name])](Subquery(own)) for name, own in worked_out.items()}
-        else:
-            worked_out = {name: OfARecord(own) for name, own in worked_out.items()}
+        worked_out = {
+            name: WorkedOut(own.annotate(**column.annotations).values(name)[:1]) for name in column.annotations
+        }
         # A copy, as a column can be shared by every table that shows it: the table is all they still share.
         column = copy.deepcopy(column, {id(column.table): column.table})
         field, model_path = column.field, column.model_path
