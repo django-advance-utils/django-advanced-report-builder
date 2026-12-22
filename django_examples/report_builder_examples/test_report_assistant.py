@@ -13,12 +13,16 @@ from unittest import mock
 from urllib.parse import urlencode
 
 from django.db import transaction
+from django.db.models import Count
 from django.test import RequestFactory, TestCase, override_settings
+from django.urls import resolve
+from django_datatables.columns import ColumnBase
 
 from advanced_report_builder.ai import builder, common, dashboards, existing, kinds, plan, verify
 from advanced_report_builder.ai.catalogue import CatalogueError, ReportTypeCatalogue, report_types, targets
 from advanced_report_builder.ai.host import ReportAssistantHost, get_host, reset_host
 from advanced_report_builder.ai.kinds.base import COUNT, PALETTE, SeriesKind, _save_queries, _series
+from advanced_report_builder.field_utils import related_column
 from advanced_report_builder.globals import DashboardLayout
 from advanced_report_builder.models import (
     BarChartReport,
@@ -47,9 +51,10 @@ from advanced_report_builder.models import (
 )
 from advanced_report_builder.utils import decode_attribute, split_attr
 from advanced_report_builder.views.calendar import CalendarView
+from advanced_report_builder.views.datatables.datatables import TableView
 from advanced_report_builder.views.kanban import KanbanView
 from report_builder_examples.import_data import import_report_types
-from report_builder_examples.models import Company, Contract, Payment, Person, UserProfile
+from report_builder_examples.models import Company, CompanyInformation, Contract, Payment, Person, UserProfile
 
 BROKEN_QUERY = {
     'condition': 'AND',
@@ -903,6 +908,75 @@ class SharedColumnTests(AssistantTestBase):
         it for the next report type that reaches the same model."""
         ReportTypeCatalogue('company').column_kind('companyinformation__company_value')
         self.assertIn('company__companyinformation__company_value', ReportTypeCatalogue('contract').columns)
+
+    IMPORTANCE = 'company__importance_choice'
+    VALUE = 'company__companyinformation__company_value'
+
+    def contracts(self):
+        """Three contracts of two companies, whose importance runs against the order the contracts were made in."""
+        for name, importance, value, contracts in (('Acme', 3, 1000, 2), ('Birch Ltd', 1, 2550, 1)):
+            company = Company.objects.get(name=name)
+            Company.objects.filter(pk=company.pk).update(importance=importance)
+            CompanyInformation.objects.create(company=company, value=value, incorporated_date='2026-01-05')
+            for _ in range(contracts):
+                Contract.objects.create(company=company, notes='', amount=1, valid=True, temperature=1,
+                                        start_date='2026-01-05', end_date='2026-02-05')  # fmt: skip
+
+    def table_rows(self, *columns, **settings):
+        """The titles of a table report's columns that show, its rows, and the table."""
+        report = TableReport.objects.create(
+            name='Related',
+            report_type=ReportType.objects.get(name='Contract'),
+            table_fields=[{'field': field, 'title': title, 'data_attr': attr} for field, title, attr in columns],
+            **settings,
+        )
+        request = RequestFactory().get('/')
+        request.user, request.session = self.user, self.client.session
+        request.resolver_match = resolve(f'/report/{report.slug}/')
+        view, kwargs = TableView(), {'slug': f'pk-{report.pk}', 'report': report.report_ptr}
+        view.setup(request, **kwargs)
+        view.dispatch(request, **kwargs).render()
+        drawn = view.tables[f'table_{report.pk}']
+        shown = [index for index, column in enumerate(drawn.columns) if not column.options.get('hidden')]
+        rows = drawn.get_table_array(request, drawn.get_query())
+        return [drawn.columns[i].title for i in shown], [[row[i] for i in shown] for row in rows], drawn
+
+    def test_a_table_shows_a_related_column_with_a_name_of_its_own(self):
+        self.contracts()
+        name = ('company__name', 'Company', '')
+        # Twice: the column belongs to every report type that reaches it, so drawing a table must not change it.
+        for title in ('First', 'Second'):
+            titles, rows, _ = self.table_rows(name, (self.IMPORTANCE, title, ''), (self.VALUE, 'Value', ''))
+            self.assertEqual(titles, ['Company', title, 'Value'])
+            self.assertEqual(sorted(rows), [['Acme', 'Low', '£10.00']] * 2 + [['Birch Ltd', 'High', '£25.50']])
+        shared = Company.Datatable.importance_choice
+        self.assertEqual((shared.column_name, shared.field, shared.model_path), ('importance_choice', 'importance', ''))
+        # Added up over the contracts of each company.
+        _, rows, _ = self.table_rows((*name[:2], 'annotation_label-1'), (self.VALUE, 'Value', 'annotations_type-1'))
+        self.assertEqual(sorted(rows), [['Acme', '20.00'], ['Birch Ltd', '25.50']])
+
+    def test_a_table_is_sorted_and_pivoted_by_a_related_column_it_does_not_show(self):
+        self.contracts()
+        titles, rows, drawn = self.table_rows(('company__name', 'Company', ''), order_by_field=self.IMPORTANCE)
+        self.assertEqual((titles, len(rows)), (['Company'], 3))
+        self.assertEqual(drawn.columns[drawn.table_options['order'][0][0]].field, 'company__importance')
+        titles, rows, drawn = self.table_rows(
+            ('company__name', 'Company', ''), pivot_fields=[{'field': self.IMPORTANCE, 'title': 'Importance'}]
+        )
+        self.assertEqual((titles, len(rows)), (['Company'], 3))
+        self.assertIn('company__importance', [column.field for column in drawn.columns])
+
+    def test_a_related_column_worked_out_takes_its_path(self):
+        people = ColumnBase(column_name='staff', annotations={'staff': Count('person__id', distinct=True)})
+        own = related_column(people, 'company__staff')
+        self.assertEqual((own.column_name, own.field), ('company__staff', 'company__staff'))
+        self.contracts()
+        acme = Company.objects.get(name='Acme')
+        for first_name in ('Ann', 'Bob'):
+            Person.objects.create(company=acme, first_name=first_name, surname='P', date_entered='2026-01-05')
+        found = Contract.objects.annotate(**own.annotations).order_by('pk').values_list('company__staff', flat=True)
+        self.assertEqual(list(found), [2, 2, 0])
+        self.assertEqual((people.field, list(people.annotations)), ('staff', ['staff']))
 
 
 class UndoKeepsPeoplesWorkTests(AssistantTestBase):
