@@ -9,6 +9,7 @@ They run on Django's own test database: python manage.py test report_builder_exa
 import datetime
 import json
 import re
+from unittest import mock
 from urllib.parse import urlencode
 
 from django.db import transaction
@@ -2894,6 +2895,43 @@ class MathsColumnTests(AssistantTestBase):
         page = self.client.get(get_host().report_url(report)).content.decode()
         self.assertIn('<th>Totals</th>', page)
         self.assertIn('All pages', page)
+
+    def test_columns_from_two_lists_do_not_multiply_each_other(self):
+        acme, apex = Company.objects.get(name='Acme'), Company.objects.get(name='Apex')
+        Company.objects.exclude(pk__in=[acme.pk, apex.pk]).delete()
+        Company.objects.update(active=True)
+        for company, people in ((acme, 3), (apex, 2)):
+            for number in range(people):
+                Person.objects.create(company=company, first_name=f'P{number}', surname='X', date_entered='2026-01-05')
+            for notes in ('Support', 'Training'):
+                Contract.objects.create(company=company, notes=notes, amount=5000, valid=True, temperature=1,
+                                        start_date='2026-01-05', end_date='2026-02-05')  # fmt: skip
+        for _ in range(2):  # Alike, and both counted.
+            Payment.objects.create(company=acme, date=datetime.date(2026, 1, 5), amount=100, quantity=1)
+
+        def made(first, *others):
+            fields = [first, *({'field': name, 'title': name} for name in others)]
+            return TableReport.objects.create(name='Lists', report_type=ReportType.objects.get(name='Company'),
+                                              table_fields=fields)  # fmt: skip
+
+        lists = ('people', 'payments', 'total_contract_amount')
+        self.client.force_login(self.user)
+        name = {'field': 'name', 'title': 'Name'}
+        rows = self.drawn(made(name, *lists, 'contract_notes'))
+        self.assertEqual(sorted([row[0], row[1], row[2].strip('£'), row[3].strip('£'), row[4]] for row in rows), [
+            ['Acme', 3, '2.00', '100.00', 'Support, Training'], ['Apex', 2, '0.00', '100.00', 'Support, Training'],
+        ])  # fmt: skip
+        together = self.drawn(made({'field': 'active', 'title': 'Active', 'data_attr': 'annotation_label-1'}, *lists))
+        self.assertEqual([[row[1], *(cell.strip('£') for cell in row[2:])] for row in together],
+                         [[5, '2.00', '200.00']])  # fmt: skip
+        # A filter on a list neither repeats a company's row nor changes what is worked out for it.
+        filtered = made(name, 'total_contract_amount')
+        with mock.patch(
+            'advanced_report_builder.views.datatables.utils.TableUtilsMixin.extra_filters',
+            new=lambda self, query: query.filter(person__first_name__startswith='P'),
+        ):
+            rows = self.drawn(filtered)
+        self.assertEqual(sorted([row[0], row[1].strip('£')] for row in rows), [['Acme', '100.00'], ['Apex', '100.00']])
 
     def test_a_maths_column_works_on_number_columns(self):
         report = self.payments([

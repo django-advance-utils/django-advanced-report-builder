@@ -108,7 +108,7 @@ class Company(TimeStampedModel):
         company_number = DatatableColumn(field='number', title='Company Number')
         people = DatatableColumn(annotations={'people': Count('person__id', distinct=True)})
 
-        payments = CurrencyPenceColumn(annotations={'payments': Sum('payment__amount', distinct=True)})
+        payments = CurrencyPenceColumn(annotations={'payments': Sum('payment__amount')})
 
         # people = {'annotations': {'people': Count('person__id')}}
         collink_1 = ReportBuilderColumnLink(
