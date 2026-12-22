@@ -58,13 +58,24 @@
                             eventLimit: true, // allow "more" link when too many events
                             events: get_events_data(),
                             eventRender: function(info) {
-                                if ( info.event.extendedProps.description !== undefined) {
+                                var description = info.event.extendedProps.description;
+                                // The list views have a title of their own.
+                                var titleEl = info.el.querySelector('.fc-title, .fc-list-item-title');
+                                if (description !== undefined && titleEl) {
                                     var descriptionEl = document.createElement('div');
-                                    descriptionEl.innerText = info.event.extendedProps.description;
+                                    // HTML, as a kanban card's is: the values in it are escaped where it is written.
+                                    descriptionEl.innerHTML = description;
+                                    if (!/<(br|p|div)\b/i.test(description)) {
+                                        descriptionEl.style.whiteSpace = 'pre-line';  // text with lines of its own
+                                    }
                                     descriptionEl.style.fontSize = '0.85em';
                                     descriptionEl.style.color = info.event.color;
-                                    info.el.querySelector('.fc-title').appendChild(document.createElement('br'));
-                                    info.el.querySelector('.fc-title').appendChild(descriptionEl);
+                                    // A link in it goes where it says, not where the entry does.
+                                    descriptionEl.addEventListener('click', function (e) {
+                                        if (e.target.closest('a')) e.stopPropagation();
+                                    });
+                                    if (info.event.title) titleEl.appendChild(document.createElement('br'));
+                                    titleEl.appendChild(descriptionEl);
                                 }
                             }
                         });

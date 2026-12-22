@@ -67,7 +67,6 @@ class CalendarKind(BoardKind):
     lane_settings = (
         *BoardKind.lane_settings, 'date_field', 'end_date_field', 'duration_minutes', 'duration_field', 'display'
     )  # fmt: skip
-    html_cards = False
     schema = {
         **BoardKind.schema,
         **DATES,
@@ -130,8 +129,7 @@ class CalendarKind(BoardKind):
             view_type=spec['view'],
             **({'height': spec['height']} if spec.get('height') else {}),
         )
-        # An entry's description is set as text (innerText): newlines, and titles not escaped.
-        description = _descriptions(CalendarReportDescription, {'calendar_report': report}, 'Entry', as_html=False)
+        description = _descriptions(CalendarReportDescription, {'calendar_report': report}, 'Entry')
         for lane in spec['items']:
             lines = description(lane)
             display = DISPLAYS[lane['display']] if lane.get('display') else None
@@ -171,7 +169,7 @@ class CalendarKind(BoardKind):
                     'label': entries.name,
                     'report_type': entries.report_type.slug if entries.report_type else None,
                     'heading': entries.heading_field,
-                    **_card_columns(entries.calendar_report_description, as_html=False),
+                    **_card_columns(entries.calendar_report_description),
                     'link': entries.link_field,
                     'colour_field': entries.background_colour_field,
                     'date_field': entries.start_date_field,
@@ -197,7 +195,7 @@ class CalendarKind(BoardKind):
         if not HEIGHTS[0] <= calendar.height <= HEIGHTS[1]:
             losses.append(f'it is {calendar.height} pixels tall')
         for entries in calendar.calendarreportdataset_set.select_related('calendar_report_description'):
-            if 'card_template' in _card_columns(entries.calendar_report_description, as_html=False):
+            if 'card_template' in _card_columns(entries.calendar_report_description):
                 losses.append(f'set "{entries.name}" has entry text with template tags written in the report editor')
             if not plan_expressible(entries.query_data):
                 losses.append(f'set "{entries.name}" has filters a plan cannot give (alternatives across fields)')

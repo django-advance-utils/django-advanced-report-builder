@@ -62,7 +62,8 @@
             if(link !== ''){
                 // Attached, not written into an onclick attribute: there the browser would decode the link's
                 // entities back into quotes before running it.
-                item.on('click', function () { location.href = link; });
+                // A link in the card's text goes where it says.
+                item.on('click', function (e) { if (!$(e.target).closest('a').length) location.href = link; });
             }
             $('#' + table.table_id).append(item);
         })
