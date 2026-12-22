@@ -1157,13 +1157,75 @@ class ChartTests(AssistantTestBase):
         host.restore(saved)
         self.assertEqual(list(LineChartReport.objects.get(pk=line.pk).targets.all()), [self.takings])
 
+    def test_a_series_splits_into_one_per_value(self):
+        catalogue = ReportTypeCatalogue('payment')
+        colour = next(iter(catalogue.colour_fields))
+        bar, line = self.build(
+            a_chart('bar', date_field='date', items=[{**ALL, 'split_by': 'company', 'colour_field': colour,
+                                                      'negative_colour_field': colour, 'append_title': True}]),
+            a_chart('line', date_field='date', items=[{**ALL, 'split_by': 'user_profile'}]),
+        )['reports']  # fmt: skip
+        attributes = split_attr(BarChartReport.objects.get(pk=bar.pk).fields[0])
+        self.assertEqual(
+            {key: attributes.get(key) for key in ('multiple_columns', 'multiple_column_field', 'append_column_title',
+                                                 'positive_colour_field', 'negative_colour_field')},
+            {'multiple_columns': '1', 'multiple_column_field': 'company', 'append_column_title': '1',
+             'positive_colour_field': colour, 'negative_colour_field': colour},
+        )  # fmt: skip
+        item = existing.read(self.user, bar.pk)['items'][0]
+        self.assertEqual((item['split_by'], item['colour_field'], item['append_title']), ('company', colour, True))
+        self.assertEqual(existing.read(self.user, line.pk)['items'][0]['split_by'], 'user_profile')
+        self.assertEqual(kinds.get('bar').losses(Report.objects.get(pk=bar.pk)), [])
+        self.assertEqual(self.draw([bar, line]), [])
+        # Kept when the series is given again without a split; taken off with an empty one.
+        self.build({'report_id': bar.pk, 'items': [{**ALL, 'keep_filter': True, 'filters': []}]})
+        self.assertEqual(existing.read(self.user, bar.pk)['items'][0]['split_by'], 'company')
+        self.build({'report_id': bar.pk, 'items': [{**ALL, 'keep_filter': True, 'filters': [], 'split_by': ''}]})
+        attributes = split_attr(BarChartReport.objects.get(pk=bar.pk).fields[0])
+        self.assertNotIn('multiple_columns', attributes)
+        self.assertNotIn('positive_colour_field', attributes)
+
+    def test_a_split_with_too_many_values_is_refused(self):
+        for number in range(common.MAX_SERIES + 1):
+            company = Company.objects.create(name=f'Split {number}')
+            Payment.objects.create(company=company, date=datetime.date(2026, 3, 1), amount=1, quantity=1)
+        text = '\n'.join(self.errors(a_chart('line', date_field='date', items=[{**ALL, 'split_by': 'company'}])))
+        self.assertIn(f'split_by "company" makes more than {common.MAX_SERIES} series under these filters', text)
+        # Narrowed by the series' own filters, it can be read.
+        acme_only = {**ALL, 'split_by': 'company', 'filters': [{'filter_id': 'company__name', 'operator': 'equal',
+                                                                 'value': 'Acme'}]}  # fmt: skip
+        self.assertEqual(len(self.build(a_chart('line', date_field='date', items=[acme_only]))['reports']), 1)
+        # A table can have 30 columns: these 18 are fine.
+        wide = table(name='Wide', report_type='payment', columns=[
+            {'column': 'date', 'title': 'Month', 'group_by': 'month'},
+            {'column': 'currency_amount', 'title': 'Taken', 'sum_by': 'sum', 'split_by': 'company'},
+        ])  # fmt: skip
+        self.assertEqual(len(self.build(wide)['reports']), 1)
+
+    def test_split_mistakes_are_explained(self):
+        text = '\n'.join(
+            self.errors(
+                a_chart('bar', date_field='date', items=[{**ALL, 'split_by': 'nowhere'}]),
+                a_chart('line', 'L', date_field='date', items=[{**ALL, 'colour_field': 'x'}]),
+                a_chart('line', 'M', date_field='date', items=[{**ALL, 'split_by': 'company', 'colour_field': 'x'}]),
+                a_chart('pie', 'Slices', items=[{**ALL, 'split_by': 'company'}]),
+            )
+        )
+        for expected in (
+            'split_by "nowhere" is not one of its split_by_fields',
+            'colour_field need split_by',
+            'colour_field "x" is not one of its colour_fields',
+            "split_by are for a bar or line chart's series",
+        ):
+            self.assertIn(expected, text)
+
     def test_settings_the_editor_made_that_a_plan_cannot_give_are_named(self):
-        bar = self.build(a_chart('bar', date_field='date', items=[ALL]))['reports'][0]
-        chart = BarChartReport.objects.get(pk=bar.pk)
+        pie = self.build(a_chart('pie', 'Slices', items=[ALL]))['reports'][0]
+        chart = PieChartReport.objects.get(pk=pie.pk)
         chart.fields[0]['data_attr'] += '-multiple_columns-1-multiple_column_field-company'
         chart.save()
         self.assertEqual(
-            kinds.get('bar').losses(Report.objects.get(pk=bar.pk)),
+            kinds.get('pie').losses(Report.objects.get(pk=pie.pk)),
             ['series "All" is split into one series per company'],
         )
 
@@ -2704,7 +2766,7 @@ class MathsColumnTests(AssistantTestBase):
 
     def test_a_summed_column_splits_into_one_per_value(self):
         catalogue = ReportTypeCatalogue('payment')
-        self.assertIn('user_profile', catalogue.column_split_fields)
+        self.assertIn('user_profile', catalogue.split_by_fields)
         report = self.payments([
             {'column': 'date', 'title': 'Month', 'group_by': 'month'},
             {'column': 'currency_amount', 'title': 'Taken', 'sum_by': 'sum', 'split_by': 'user_profile'},
@@ -2735,7 +2797,7 @@ class MathsColumnTests(AssistantTestBase):
         )  # fmt: skip
         for expected in (
             'id is letters, digits and _',
-            'split_by "nowhere" is not one of its column_split_fields',
+            'split_by "nowhere" is not one of its split_by_fields',
             'works on "nothing", which is not a column of the table',
             'maths column "maths:y" needs maths',
             'a maths column gives of: its two columns',

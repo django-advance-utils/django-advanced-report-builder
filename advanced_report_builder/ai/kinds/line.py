@@ -2,7 +2,7 @@
 month... of a date field -- with the targets it is measured against drawn as lines of their own."""
 
 from advanced_report_builder.ai.common import PERIODS
-from advanced_report_builder.ai.kinds.base import PERIOD_NAMES, _save_queries
+from advanced_report_builder.ai.kinds.base import PERIOD_NAMES, SPLIT_SCHEMA, _save_queries
 from advanced_report_builder.ai.kinds.chart import LABELS_SCHEMA, VALUE_SCHEMA, ChartKind, _flag, _text, chart_targets
 from advanced_report_builder.models import LineChartReport
 
@@ -14,6 +14,8 @@ class LineKind(ChartKind):
     plural = 'line charts'
     description = 'a line per series over time, counted or added up, with targets drawn as lines'
     colour_key = 'line_colour'
+    splits = True
+    item_schema = {**ChartKind.item_schema, **SPLIT_SCHEMA}
     items_use = 'one per line.'
     schema = {
         **VALUE_SCHEMA,

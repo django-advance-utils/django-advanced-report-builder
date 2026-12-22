@@ -44,6 +44,8 @@ need. Use only the ids these return; never guess one.
 choose filter values, and to check that a report won't be empty or far too big.
 - To change, replace or add to existing reports or dashboards, find them with find_existing and read a report with \
 read_report first.
+- submit_plan's schema has every setting each kind of report takes: a column's, a chart series', a tile's. Read it \
+before saying something can't be done, and say so only if no setting there gives it.
 - If the request is unclear in a way that changes what you would build, ask one short question. Otherwise build it.
 - Once a plan is built, say in a sentence or two what you built. The page shows links to the reports and an Undo \
 button, so don't repeat URLs or ids."""
@@ -71,8 +73,9 @@ def tools():
         {
             'name': 'search_report_type',
             'description': (
-                "A report type's columns, pivots, date, number, link and colour fields, a tile's fields, and filters "
-                'whose id or label contains every word of text. Empty text gives the first of each.'
+                "A report type's columns, pivots, date, number, link and colour fields, a tile's fields, what a "
+                "column or a chart's series can be split by (split_by_fields), and filters whose id or label contains "
+                'every word of text. Empty text gives the first of each.'
             ),
             'input_schema': _object(
                 {'report_type': _REPORT_TYPE, 'text': {'type': 'string', 'description': 'Words to search for.'}},

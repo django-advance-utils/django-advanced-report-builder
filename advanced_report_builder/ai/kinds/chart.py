@@ -197,6 +197,8 @@ class ChartKind(SeriesKind):
         for series in typed.fields or []:
             title = series.get('title', '')
             attributes = split_attr(series)
+            if self.splits:
+                continue  # A bar or line chart's plan gives its splits and their colours.
             if attributes.get('multiple_columns') == '1':
                 split = attributes.get('multiple_column_field')
                 losses.append(f'series "{title}" is split into one series per {split}')
