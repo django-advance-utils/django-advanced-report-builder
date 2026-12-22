@@ -1,0 +1,26 @@
+{% comment %}The datatables library's Totals line, for the page showing, with a line for the whole list below it.{% endcomment %}
+{% include 'datatables/plugins/column_totals.html' %}
+<script>
+    (function (totals_line) {
+        plugin.refresh = function (table) {
+            totals_line.call(this, table);
+            var api = table.table.api();
+            var pages = api.page.info();
+            // A table paged by the server only holds the page showing.
+            if (pages.pages < 2 || pages.serverSide) {
+                return;
+            }
+            var footer = $(api.table().footer());
+            var page_line = footer.html();
+            // The library's line adds up the rows it asks for: answer with those of every page a search leaves.
+            var every_page = Object.create(api, {
+                rows: {value: function () { return api.rows({search: 'applied'}); }}
+            });
+            totals_line.call(this, {table: {api: function () { return every_page; }}});
+            footer.find('th').filter(function () { return $(this).text() === 'Totals'; }).text('All pages');
+            footer.children('tr').addClass('arb-all-pages-total');
+            footer.prepend(page_line);
+            api.columns.adjust();
+        };
+    })(plugin.refresh);
+</script>

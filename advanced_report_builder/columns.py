@@ -50,6 +50,9 @@ class ReportBuilderDateColumn(ColumnBase):
 
 
 class ReportBuilderNumberColumn(ColumnBase):
+    #: The currency sign of a number that is money (a maths column's), which also groups its thousands.
+    prefix = ''
+
     def __init__(self, *, decimal_places=0, trim_zeros=True, **kwargs):
         if not self.initialise(locals()):
             return
@@ -64,9 +67,8 @@ class ReportBuilderNumberColumn(ColumnBase):
         else:
             number = self.decimal_places.format(number)
         if self.trim_zeros and '.' in number:
-            return number.rstrip('0').rstrip('.')
-        else:
-            return number
+            number = number.rstrip('0').rstrip('.')
+        return f'{self.prefix}{intcomma(number)}' if self.prefix else number
 
 
 class ReportBuilderCurrencyPenceColumn(CurrencyPenceColumn):
