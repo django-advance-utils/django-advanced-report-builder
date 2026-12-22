@@ -955,6 +955,25 @@ class SharedColumnTests(AssistantTestBase):
         _, rows, _ = self.table_rows((*name[:2], 'annotation_label-1'), (self.VALUE, 'Value', 'annotations_type-1'))
         self.assertEqual(sorted(rows), [['Acme', '20.00'], ['Birch Ltd', '25.50']])
 
+    def test_a_heading_switched_off_is_blank_whatever_the_column(self):
+        self.contracts()
+        fields = (
+            ('currency_amount', ''),  # money, a number, a link, a list of related values, a choice and text
+            ('currency_amount', '-annotations_type-1'),
+            ('company__importance', ''),
+            ('company__collink_1', ''),
+            ('company__contract_notes', ''),
+            ('company__total_contract_amount', ''),
+            (self.IMPORTANCE, ''),
+            ('company__name', ''),
+        )
+        for field, options in fields:
+            with self.subTest(field=field, options=options):
+                titles, _, _ = self.table_rows((field, 'Shown', f'display_heading-0{options}'))
+                self.assertEqual(titles, [''])
+                titles, _, _ = self.table_rows((field, 'Shown', f'display_heading-1{options}'))
+                self.assertEqual(titles, ['Shown'])
+
     def test_a_table_is_sorted_and_pivoted_by_a_related_column_it_does_not_show(self):
         self.contracts()
         titles, rows, drawn = self.table_rows(('company__name', 'Company', ''), order_by_field=self.IMPORTANCE)

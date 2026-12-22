@@ -450,6 +450,14 @@ class TableUtilsMixin(ReportUtilsMixin):
                         field = (field, field_attr)
                     fields.append(field)
 
+            if int(data_attr.get('display_heading', 1)) == 0:
+                # Those added by name were given a blank title above; one made here may have kept its own.
+                for column in fields[fields_before:]:
+                    if isinstance(column, tuple):
+                        column = column[0]
+                    if isinstance(column, ColumnBase):
+                        column.title = ''
+
             self.apply_column_max_width(data_attr=data_attr, fields=fields, start_index=fields_before)
 
             if not first_field_name:
