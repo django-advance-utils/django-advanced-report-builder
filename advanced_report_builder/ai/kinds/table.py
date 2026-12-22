@@ -487,11 +487,38 @@ COLUMN_CHANGES_SCHEMA = {
 }
 
 
+def _collapsed(report, pivots, where, errors):
+    """The pivots ``collapsed_pivots`` names, each one of the table's ``pivots``; None when not given."""
+    collapsed = report.get('collapsed_pivots')
+    if collapsed is None:
+        return None
+    if not isinstance(collapsed, list):
+        errors.append(f'{where}: collapsed_pivots must be a list of its pivots.')
+        return None
+    unknown = [pivot for pivot in collapsed if pivot not in pivots]
+    if unknown:
+        errors.append(f'{where}: collapsed_pivots names {", ".join(map(str, unknown))}, not pivots of this table.')
+    return [pivot for pivot in collapsed if pivot in pivots]
+
+
+def _pivot_fields(pivots, catalogue, collapsed=None, stored=None):
+    """A table's pivot_fields: each pivot as stored (``stored``), or new, collapsed or open as ``collapsed`` says
+    (None: as it was, new ones open)."""
+    fields = []
+    for pivot in pivots:
+        field = {**(stored or {}).get(pivot, {'field': pivot, 'title': catalogue.pivots[pivot]})}
+        if collapsed is not None:
+            field['data_attr'] = merge_attributes(field.get('data_attr'), f'collapsed-{int(pivot in collapsed)}')
+        fields.append(field)
+    return fields or None
+
+
 class TableKind(ReportKind):
     """A table: rows of records, or of groups when a column adds them up."""
 
     kind = 'table'
     instance_type = 'tablereport'
+    flags = ('record_nav', 'allow_new_version', 'row_link')
     label = 'a table'
     plural = 'tables'
     description = 'rows of records'
@@ -509,6 +536,11 @@ class TableKind(ReportKind):
         'order_by': {'type': ['string', 'null'], 'description': 'a column the rows are sorted by.'},
         'descending': {'type': 'boolean', 'description': 'order_by highest first.'},
         'pivots': {'type': 'array', 'items': {'type': 'string'}, 'description': 'pivots from search_report_type.'},
+        'collapsed_pivots': {
+            'type': ['array', 'null'],
+            'items': {'type': 'string'},
+            'description': 'which of its pivots start collapsed; the rest start open.',
+        },
         **COLUMN_CHANGES_SCHEMA,
         'page_length': {
             'type': ['integer', 'null'],
@@ -548,6 +580,7 @@ class TableKind(ReportKind):
         resolved['pivots'] = _checked(report.get('pivots') or [], catalogue.pivots, 'pivot', where, errors)
         for pivot in resolved['pivots']:
             _check_pivot_size(catalogue, pivot, resolved['query'], where, errors)
+        resolved['collapsed_pivots'] = _collapsed(report, resolved['pivots'], where, errors)
         resolved['order_by'] = self.field(
             report.get('order_by'), catalogue.columns, 'order_by', 'a column', catalogue, where, errors
         )
@@ -563,6 +596,9 @@ class TableKind(ReportKind):
         query = resolved['query'] or (stored.query if stored else None)
         for pivot in resolved['pivots'] or []:
             _check_pivot_size(catalogue, pivot, query, where, errors)
+        stored_pivots = [p['field'] for p in existing.tablereport.pivot_fields or []]
+        pivots_after = resolved['pivots'] if resolved['pivots'] is not None else stored_pivots
+        resolved['collapsed_pivots'] = _collapsed(report, pivots_after, where, errors)
         # UNCHANGED when not given; None when given as null, which removes the ordering.
         order_by = report.get('order_by', UNCHANGED)
         if order_by is not UNCHANGED:
@@ -576,8 +612,7 @@ class TableKind(ReportKind):
             report_type=spec['catalogue'].report_type,
             notes=note,
             table_fields=_grouped(new_columns(spec), spec['catalogue']),
-            pivot_fields=[{'field': pivot, 'title': spec['catalogue'].pivots[pivot]} for pivot in spec['pivots']]
-            or None,
+            pivot_fields=_pivot_fields(spec['pivots'], spec['catalogue'], spec['collapsed_pivots']),
             order_by_field=spec['order_by'],
             order_by_ascending=not spec['descending'],
             page_length=spec.get('page_length') or 25,
@@ -592,8 +627,11 @@ class TableKind(ReportKind):
             typed.table_fields = _grouped(changed_columns(spec, typed.table_fields), spec['catalogue'])
         if spec.get('page_length'):
             typed.page_length = spec['page_length']
-        if spec['pivots'] is not None:
-            typed.pivot_fields = [{'field': p, 'title': spec['catalogue'].pivots[p]} for p in spec['pivots']] or None
+        if spec['pivots'] is not None or spec['collapsed_pivots'] is not None:
+            # Each pivot kept keeps how it was set up in the editor (its title, open or collapsed), unless given.
+            stored = {p['field']: p for p in typed.pivot_fields or []}
+            pivots = spec['pivots'] if spec['pivots'] is not None else list(stored)
+            typed.pivot_fields = _pivot_fields(pivots, spec['catalogue'], spec['collapsed_pivots'], stored)
         if spec['order_by'] is not UNCHANGED:
             typed.order_by_field = spec['order_by'] or None
         if spec['descending'] is not None:
@@ -603,6 +641,7 @@ class TableKind(ReportKind):
         return {
             'columns': [read_column(field) for field in typed.table_fields or []],
             'pivots': [p['field'] for p in typed.pivot_fields or []],
+            'collapsed_pivots': [p['field'] for p in typed.pivot_fields or [] if split_attr(p).get('collapsed') == '1'],
             'order_by': typed.order_by_field,
             'descending': not typed.order_by_ascending,
             'page_length': typed.page_length,

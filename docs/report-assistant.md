@@ -165,6 +165,24 @@ down just enough to make room. Undo puts them all back.
 the defaults. Undo puts a dashboard's settings back only while they're still as the run left them. A setting someone
 has changed since is theirs, and stays.
 
+## Tags, notes and the editor's switches
+
+Any report can give `tags`, by name, the tags it's filed under in the list of reports. They replace the ones it has,
+and `[]` takes them all off. Tags are made in the report builder, not by the assistant: `report_settings.tag_names()`
+lists them (offer it to the model as `list_tags`), and a tag that isn't there is refused. `notes` are the notes its
+editor shows. A report the assistant builds keeps the line saying which request built it, after them.
+
+A kind's `flags` say which of the editor's switches it has:
+
+| Setting | Kinds | What it does |
+|---|---|---|
+| `record_nav` | tables, tiles, bar charts | Previous and next buttons on a record opened from its rows |
+| `allow_new_version` | tables | A New Version button on its page |
+| `row_link` | tables | A link field whose record a click anywhere on a row opens, or `false` to turn it off |
+
+A table's `collapsed_pivots` names which of its pivots start collapsed; the rest start open. A pivot it keeps keeps
+the title its editor gave it. `read_report` gives all of these back, and Undo puts them back.
+
 ## Shared or only on a dashboard
 
 A report's `shared` says whether it's in the list of reports (`true`) or only on its dashboards (`false`), as the

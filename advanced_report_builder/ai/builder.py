@@ -13,7 +13,7 @@ from collections import defaultdict
 
 from django.db.models import Q
 
-from advanced_report_builder.ai import dashboards, existing, kinds, options
+from advanced_report_builder.ai import dashboards, existing, kinds, options, report_settings
 from advanced_report_builder.ai.host import get_host
 from advanced_report_builder.models import Dashboard, DashboardReport, Report, ReportQuery
 
@@ -100,6 +100,7 @@ def build(resolved, *, request_id, prefix=''):
         numbers[spec['kind']] += 1
         if spec.get('replaces'):
             _carry_over(spec['replaces'], report)
+        report_settings.apply(report, spec.get('report_settings'), note=note)
         made.append((spec, report))
     # Made for a dashboard, a report is only on it -- not in the list of reports -- unless the plan says it is
     # shared; one that takes another's place is as that one was.
@@ -254,6 +255,7 @@ def _edit(spec, prefix):
         typed.shared = spec['shared']
     changed = kinds.get(spec['kind']).change(spec, typed, prefix)
     options.save_options(changed, spec.get('options'))
+    report_settings.apply(changed, spec.get('report_settings'))
     return changed
 
 
