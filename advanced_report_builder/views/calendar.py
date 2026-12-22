@@ -110,6 +110,7 @@ class CalendarView(DataMergeUtils, ReportBase, FilterQueryMixin, TemplateView):
     def get_calendar_events(self, base_model, calendar_report_data_set, lanes, label=None, extra_query_filter=None):
         table = self.chart_js_table(model=base_model)
         table.column_initialisor_cls = self.column_initialisor_cls
+        table.enable_links = bool(self.kwargs.get('enable_links'))
 
         report_builder_class = get_report_builder_class(
             model=base_model, report_type=calendar_report_data_set.report_type

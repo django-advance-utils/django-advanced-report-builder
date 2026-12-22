@@ -346,9 +346,11 @@ class ReportBuilderColumnLink(ColumnLink):
             self._url = f'#?{DUMMY_ID}'
 
     def enable_links(self):
+        if self.table and self.table.view is None:
+            # A card's table has no view: it is told (KanbanView, CalendarView).
+            return getattr(self.table, 'enable_links', True)
         return (
             not self.table
-            or self.table.view is None
             or self.table.view.kwargs.get('enable_links')
             or getattr(self.table.view, 'enable_links', False)
         )
