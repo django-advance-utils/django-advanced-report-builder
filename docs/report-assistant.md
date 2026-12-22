@@ -222,16 +222,27 @@ contracts and payments can sit side by side in one grid.
 |---|---|
 | `count` | How many rows its `filters` match |
 | `sum`, `average` | The sum, or the average per row, of `field`, one of the type's number fields |
+| `percent` | `numerator` summed over `field` summed, as a percentage; `part_filters` narrow the numerator |
 | `percent_of_count` | The share of those rows that `part_filters` also match |
+| `average_over_time`, `average_over_working_days` | The sum of `field` per `average_per` (`day` to `year`), between `average_from` and `average_to` (date ranges by name) |
 
-A cell can also give `prefix` (`auto`, `none` or the text), `decimal_places`, `bold` and `align` (`left`, `centre`
-or `right`). A shorter row is filled with empty cells. Text can't contain `<`, since the report draws a cell's text as
-it is.
+Instead of a value, a cell can give an `equation` between other cells by name, as in `"B2 / B3 * 100"`: cells,
+numbers, `+ - * /` and brackets only. One that divides by a cell holding 0 draws blank.
+
+A cell can also give:
+
+- `prefix` (`auto`, `none` or the text) and `decimal_places`;
+- `span`, `{columns, rows}`: the cells it covers from its own place, which are left empty (`{}`);
+- `bold`, `italic`, `align` (`left`, `centre` or `right`), `font_size` in pixels, `colour` and `background`;
+- `breakdown_columns`: the columns of the list of its rows that a click on it opens. A currency column gets a total
+  line.
+
+The report's `column_widths` gives each column's width, left to right: a percentage, or pixels (`"120px"`). A shorter
+row is filled with empty cells. Text can't contain `<`, since the report draws a cell's text as it is.
 
 The render check reads each cell. A cell the report builder couldn't work out is a problem, named by its place in the
-grid (`B2`). What the editor has beyond this (equations, rows that repeat per period or value, held queries, cells
-that span others, colours) a plan can't give. A grid is rebuilt rather than changed in place, and `read_report` names
-anything a rebuild would lose.
+grid (`B2`). A grid is rebuilt rather than changed in place, and `read_report` gives everything a rebuild needs. Only
+rows that repeat per period or value, and held queries, can't be given, and `read_report` names them.
 
 ## Custom reports
 
