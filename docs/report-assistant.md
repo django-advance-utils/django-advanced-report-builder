@@ -47,8 +47,9 @@ the `id` of a summed column, the name of another maths column, or a number colum
 (`quantity`, but not a worked-out one such as `currency_amount`). For example, average payment per person is
 `{"column": "maths:average", "maths": "divide", "of": ["taken", "how_many"]}`, beside
 `{"column": "currency_amount", "sum_by": "sum", "id": "taken"}` and `{"column": "quantity", "sum_by": "count",
-"id": "how_many"}`. Maths columns also take `total`, `decimal_places` and `align`. `read_report` gives them back the
-same way, and they're changed and removed by that name.
+"id": "how_many"}`. Maths columns also take `total`, `decimal_places` and `align`. A maths column works on a currency
+column's amounts as the table shows them (pounds, when they are held in pence), and shows the currency sign when its
+result is money. `read_report` gives them back the same way, and they're changed and removed by that name.
 
 In a table that adds up its rows, each text column is one the rows are grouped by. This is the editor's
 "Annotation label", and the builder turns it on. A number or date column there needs its own `sum_by` or `group_by`,
@@ -61,7 +62,8 @@ ones the column has: anything else it has, including settings a plan cannot give
 kept.
 `read_report` (`existing.read`) gives each column's options. `page_length` sets the rows per page.
 
-A currency column gets a total line at the foot of the table unless it's given `total: false`, which also takes a
+A total line adds up the page showing. A list of more than one page has a second line below it, "All pages", for the
+whole list. A currency column gets a total line at the foot of the table unless it's given `total: false`, which also takes a
 total off a column that has one. On a change, only currency columns new to the table get one: columns already there
 keep what they have. A currency column with any options always records its prefix, the site's own sign unless it
 says otherwise, as the table editor does: the table draws one with options and no prefix setting with no sign.

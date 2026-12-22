@@ -2745,6 +2745,46 @@ class MathsColumnTests(AssistantTestBase):
         self.assertNotIn('rb_percentage', [c['field'] for c in stored])
         self.assertEqual(self.draw([report]), [])
 
+    def test_maths_on_pence_columns_works_in_pounds(self):
+        people = [UserProfile.objects.create_user(name, first_name=name, last_name='Payer') for name in ('Ann', 'Bob')]
+        company = Company.objects.get(name='Acme')
+        for person, pence in ((people[0], 1000050), (people[0], 2000), (people[1], 555)):
+            Payment.objects.create(company=company, date=datetime.date(2026, 1, 5), user_profile=person,
+                                   amount=pence, quantity=2, received=True)  # fmt: skip
+        taken = {'column': 'currency_amount', 'title': 'Taken', 'sum_by': 'sum', 'id': 'taken'}
+
+        def maths(name, sum_, *of):
+            return {'column': f'maths:{name}', 'title': name, 'maths': sum_, 'of': list(of), 'decimal_places': 2,
+                    'total': True}  # fmt: skip
+
+        report = self.payments([
+            {'column': 'user_profile__full_name', 'title': 'Who'},
+            taken,
+            {'column': 'quantity', 'title': 'Payments', 'sum_by': 'count', 'id': 'how_many'},
+            maths('average', 'divide', 'taken', 'how_many'),
+            # On another maths column: converted from pence once, not twice.
+            maths('twice', 'add', 'average', 'average'),
+            maths('share', 'percent', 'taken', 'taken'),
+            maths('ratio', 'divide', 'taken', 'taken'),
+        ])  # fmt: skip
+        self.client.force_login(self.user)
+        response = self.client.post(
+            get_host().report_url(report),
+            urlencode({'datatable_data': 'true', 'table_id': f'table_{report.pk}'}),
+            content_type='application/x-www-form-urlencoded',
+            HTTP_X_REQUESTED_WITH='XMLHttpRequest',
+        )
+        rows = {row[0]: row[1:] for row in json.loads(response.content)['data']}
+        self.assertEqual(rows['Ann Payer'], ['£10,020.50', '2', '£5,010.25', '£10,020.50', '100', '1.00'])
+        self.assertEqual(rows['Bob Payer'], ['£5.55', '1', '£5.55', '£11.10', '100', '1.00'])
+
+    def test_a_total_line_comes_with_one_for_all_pages(self):
+        report = self.payments([{'column': 'date', 'title': 'Date'}, {'column': 'currency_amount', 'title': 'Taken'}])
+        self.client.force_login(self.user)
+        page = self.client.get(get_host().report_url(report)).content.decode()
+        self.assertIn('<th>Totals</th>', page)
+        self.assertIn('All pages', page)
+
     def test_a_maths_column_works_on_number_columns(self):
         report = self.payments([
             {'column': 'date', 'title': 'Date'},

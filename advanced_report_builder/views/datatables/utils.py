@@ -1,11 +1,12 @@
 import copy
 import json
+import operator
 
 from django.core.exceptions import FieldDoesNotExist
-from django.db.models import ExpressionWrapper, F, FloatField, Q
+from django.db.models import ExpressionWrapper, F, FloatField, Q, Value
 from django.db.models.functions import NullIf
 from django.template import Context, Template, TemplateSyntaxError
-from django_datatables.columns import ColumnBase, DateColumn, DateTimeColumn
+from django_datatables.columns import ColumnBase, CurrencyPenceColumn, DateColumn, DateTimeColumn
 from django_datatables.helpers import render_replace
 from django_datatables.plugins.column_totals import ColumnTotals
 
@@ -25,11 +26,15 @@ from advanced_report_builder.field_access import check_field_path, check_mathema
 from advanced_report_builder.globals import (
     ALIGNMENT_CHOICE_RIGHT,
     ALIGNMENT_CLASS,
+    ANNOTATION_CHOICE_COUNT,
     ANNOTATION_CHOICE_NA,
     ANNOTATION_VALUE_FUNCTIONS,
     DATE_FORMAT_TYPE_DD_MM_YY_SLASH,
     DATE_FORMAT_TYPES_DJANGO_FORMAT,
     DATE_FORMAT_TYPES_MOMENT_FORMAT,
+    PREFIX_TYPE_AUTOMATIC,
+    PREFIX_TYPE_CUSTOM,
+    PREFIX_TYPE_NONE,
     REVERSE_FOREIGN_KEY_ANNOTATION_BOOLEAN_XOR,
     REVERSE_FOREIGN_KEY_DELIMITER_COMMA,
 )
@@ -37,10 +42,25 @@ from advanced_report_builder.restrict import restrict_queryset
 from advanced_report_builder.utils import decode_attribute, split_attr
 from advanced_report_builder.views.report_utils_mixin import ReportUtilsMixin
 
+#: Each maths column: its two operands' names in the column's attributes, and what it does with them.
+MATHS_COLUMNS = {
+    'rb_addition': ('first_value_column', 'second_value_column', operator.add),
+    'rb_subtraction': ('first_value_column', 'second_value_column', operator.sub),
+    'rb_times': ('multiplicand_column', 'multiplier_column', operator.mul),
+    'rb_division': ('numerator_column', 'denominator_column', operator.truediv),
+    'rb_percentage': ('numerator_column', 'denominator_column', None),
+}
+
+
+class ReportColumnTotals(ColumnTotals):
+    """A Totals line for the page showing and, when the list has more than one page, a line below it for them all."""
+
+    base_template = 'advanced_report_builder/datatables/column_totals.html'
+
 
 class TableUtilsMixin(ReportUtilsMixin):
     date_field = ReportBuilderDateColumn
-    column_totals_class = ColumnTotals
+    column_totals_class = ReportColumnTotals
 
     def __init__(self, *args, **kwargs):
         self.table_report = None
@@ -211,6 +231,7 @@ class TableUtilsMixin(ReportUtilsMixin):
         fields = []
         totals = {}
 
+        money = None
         has_annotations = False
         if not table_fields:
             return fields, totals, first_field_name
@@ -280,22 +301,7 @@ class TableUtilsMixin(ReportUtilsMixin):
                     decimal_places=2,
                     convert_currency_fields=True,
                 )
-                from advanced_report_builder.globals import PREFIX_TYPE_AUTOMATIC, PREFIX_TYPE_CUSTOM, PREFIX_TYPE_NONE
-
-                if 'currency_prefix_type' in data_attr:
-                    prefix_type = int(data_attr['currency_prefix_type'])
-                elif data_attr:
-                    prefix_type = PREFIX_TYPE_NONE  # existing saved field without prefix setting
-                else:
-                    prefix_type = PREFIX_TYPE_AUTOMATIC  # new field, no data_attr yet
-                if prefix_type == PREFIX_TYPE_AUTOMATIC:
-                    currency_prefix = self.get_currency_prefix()
-                elif prefix_type == PREFIX_TYPE_CUSTOM:
-                    from advanced_report_builder.utils import decode_attribute as _decode
-
-                    currency_prefix = _decode(data_attr['currency_prefix']) if 'currency_prefix' in data_attr else ''
-                else:
-                    currency_prefix = ''
+                currency_prefix = self.column_currency_prefix(data_attr)
                 if currency_prefix:
                     for f in fields[fields_before:]:
                         if hasattr(f, 'currency_prefix'):
@@ -372,13 +378,9 @@ class TableUtilsMixin(ReportUtilsMixin):
                     fields=fields,
                 )
 
-            elif django_field is None and table_field['field'] in [
-                'rb_addition',
-                'rb_subtraction',
-                'rb_times',
-                'rb_division',
-                'rb_percentage',
-            ]:
+            elif django_field is None and table_field['field'] in MATHS_COLUMNS:
+                if money is None:
+                    money = self.money_columns(base_model, report_builder_class, table_fields)
                 self.setup_mathematical_field(
                     base_model=base_model,
                     report_builder_class=report_builder_class,
@@ -389,6 +391,7 @@ class TableUtilsMixin(ReportUtilsMixin):
                     col_type_override=col_type_override,
                     index=index,
                     totals=totals,
+                    money=money,
                 )
             else:
                 if col_type_override is not None and data_attr.get('annotation_label') == '1':
@@ -549,6 +552,107 @@ class TableUtilsMixin(ReportUtilsMixin):
             )
         return restrict_queryset(query, getattr(self, 'request', None))
 
+    def column_currency_prefix(self, data_attr):
+        """The sign a currency column's settings give it."""
+        if 'currency_prefix_type' in data_attr:
+            prefix_type = int(data_attr['currency_prefix_type'])
+        elif data_attr:
+            prefix_type = PREFIX_TYPE_NONE  # existing saved field without prefix setting
+        else:
+            prefix_type = PREFIX_TYPE_AUTOMATIC  # new field, no data_attr yet
+        if prefix_type == PREFIX_TYPE_AUTOMATIC:
+            return self.get_currency_prefix()
+        if prefix_type == PREFIX_TYPE_CUSTOM and 'currency_prefix' in data_attr:
+            return decode_attribute(data_attr['currency_prefix'])
+        return ''
+
+    def money_columns(self, base_model, report_builder_class, table_fields):
+        """``{name: (in pence, currency sign)}`` for each column of the table a maths column can name, with None for
+        one that is not money. A maths column's own result is in pounds."""
+        money, maths, stored = {}, {}, {}
+        for index, table_field in enumerate(table_fields):
+            field, data_attr = table_field['field'], split_attr(table_field)
+            if field in MATHS_COLUMNS:
+                column_id = data_attr.get('column_id')
+                name = decode_attribute(column_id) if column_id else f'{field}_{index}'
+                maths[name] = (field, data_attr)
+                continue
+            column = self.get_field_details(
+                base_model=base_model, field=field, report_builder_class=report_builder_class
+            )[1]
+            annotations_type = int(data_attr.get('annotations_type', 0))
+            found = None
+            if isinstance(column, CURRENCY_COLUMNS) and annotations_type != ANNOTATION_CHOICE_COUNT:
+                found = (isinstance(column, CurrencyPenceColumn), self.column_currency_prefix(data_attr))
+            declared = getattr(column, 'annotations', None)
+            name = field
+            if declared and int(data_attr.get('append_annotation_query', 0)):
+                name = f'{field}_{index}'
+            if annotations_type != ANNOTATION_CHOICE_NA and (
+                not declared or annotations_type == ANNOTATION_CHOICE_COUNT
+            ):
+                name = self.get_new_annotation_field_name(
+                    annotations_type=annotations_type, field_name=name, index=index, data_attr=data_attr
+                )
+            money[name] = found
+            if found and not declared and isinstance(column.field, str):
+                # The model's field behind it, which a maths column can name too, holds the same amounts.
+                stored[column.field] = found
+
+        def resolve(name, above=()):
+            if name in money:
+                return money[name]
+            if name in maths and name not in above:
+                field, data_attr = maths[name]
+                *keys, _ = MATHS_COLUMNS[field]
+                operands = [
+                    resolve(decode_attribute(data_attr[key]), (*above, name)) if data_attr.get(key) else None
+                    for key in keys
+                ]
+                money[name] = self.maths_money(field, operands)
+                return money[name]
+            return stored.get(name)
+
+        for name in maths:
+            resolve(name)
+        return {**stored, **money}
+
+    @staticmethod
+    def maths_money(field, operands):
+        """What a maths column of ``operands`` is: money (in pounds, with their sign) or, for None, a plain number.
+        Money by a number is money; a share of money, or money by money, is not."""
+        first, second = operands
+        if field in ('rb_addition', 'rb_subtraction'):
+            found = first or second
+        elif field == 'rb_times':
+            found = None if first and second else first or second
+        elif field == 'rb_division':
+            found = None if second else first
+        else:
+            found = None
+        return (False, found[1]) if found else None
+
+    def operand_money(self, name, money, base_model, report_builder_class):
+        """``money_columns``' entry for ``name``, or for the report type's own column when the table has none."""
+        if name in money:
+            return money[name]
+        try:
+            column = self.get_field_details(
+                base_model=base_model, field=name, report_builder_class=report_builder_class
+            )[1]
+        except ReportError:
+            return None
+        if isinstance(column, CURRENCY_COLUMNS):
+            return isinstance(column, CurrencyPenceColumn), self.get_currency_prefix()
+        return None
+
+    @staticmethod
+    def operand_expression(name, money):
+        """A maths column's operand as the table shows it: an amount held in pence is worked on in pounds."""
+        if money and money[0]:
+            return ExpressionWrapper(F(name) / Value(100.0), output_field=FloatField())
+        return F(name)
+
     def setup_mathematical_field(
         self,
         base_model,
@@ -560,91 +664,48 @@ class TableUtilsMixin(ReportUtilsMixin):
         col_type_override,
         index,
         totals,
+        money=None,
     ):
         field = table_field['field']
+        first_name, second_name, work_out = MATHS_COLUMNS[field]
+        values = self.decode_mathematical_columns(
+            base_model=base_model,
+            report_builder_class=report_builder_class,
+            data_attr=data_attr,
+            first_value_column_name=first_name,
+            second_value_column_name=second_name,
+        )
+        if values is None:
+            return
+        operands = [self.operand_money(name, money or {}, base_model, report_builder_class) for name in values]
+        first, second = (self.operand_expression(name, held) for name, held in zip(values, operands, strict=True))
         if field == 'rb_percentage':
             self.get_mathematical_percentage_field(
-                base_model=base_model,
-                report_builder_class=report_builder_class,
                 fields=fields,
                 field_attr=field_attr,
                 data_attr=data_attr,
                 table_field=table_field,
                 index=index,
                 totals=totals,
+                values=values,
+                expression=ExpressionWrapper(NullIf(first * 100.00, 0) / second, output_field=FloatField()),
             )
-        elif field == 'rb_division':
-            values = self.decode_mathematical_columns(
-                base_model=base_model,
-                report_builder_class=report_builder_class,
-                data_attr=data_attr,
-                first_value_column_name='numerator_column',
-                second_value_column_name='denominator_column',
-            )
-            if values is not None:
-                expression = ExpressionWrapper(NullIf(F(values[0]), 0) / F(values[1]), output_field=FloatField())
-                self.get_mathematical_field(
-                    fields=fields,
-                    field_attr=field_attr,
-                    data_attr=data_attr,
-                    table_field=table_field,
-                    col_type_override=col_type_override,
-                    index=index,
-                    totals=totals,
-                    expression=expression,
-                )
-        elif field == 'rb_times':
-            values = self.decode_mathematical_columns(
-                base_model=base_model,
-                report_builder_class=report_builder_class,
-                data_attr=data_attr,
-                first_value_column_name='multiplicand_column',
-                second_value_column_name='multiplier_column',
-            )
-            if values is not None:
-                expression = ExpressionWrapper(NullIf(F(values[0]), 0) * F(values[1]), output_field=FloatField())
-                self.get_mathematical_field(
-                    fields=fields,
-                    field_attr=field_attr,
-                    data_attr=data_attr,
-                    table_field=table_field,
-                    col_type_override=col_type_override,
-                    index=index,
-                    totals=totals,
-                    expression=expression,
-                )
-        elif field == 'rb_addition':
-            values = self.decode_mathematical_columns(
-                base_model=base_model, report_builder_class=report_builder_class, data_attr=data_attr
-            )
-            if values is not None:
-                expression = ExpressionWrapper(NullIf(F(values[0]), 0) + F(values[1]), output_field=FloatField())
-                self.get_mathematical_field(
-                    fields=fields,
-                    field_attr=field_attr,
-                    data_attr=data_attr,
-                    table_field=table_field,
-                    col_type_override=col_type_override,
-                    index=index,
-                    totals=totals,
-                    expression=expression,
-                )
-        elif field == 'rb_subtraction':
-            values = self.decode_mathematical_columns(
-                base_model=base_model, report_builder_class=report_builder_class, data_attr=data_attr
-            )
-            if values is not None:
-                expression = ExpressionWrapper(NullIf(F(values[0]), 0) - F(values[1]), output_field=FloatField())
-                self.get_mathematical_field(
-                    fields=fields,
-                    field_attr=field_attr,
-                    data_attr=data_attr,
-                    table_field=table_field,
-                    col_type_override=col_type_override,
-                    index=index,
-                    totals=totals,
-                    expression=expression,
-                )
+            return
+        self.get_mathematical_field(
+            fields=fields,
+            field_attr=field_attr,
+            data_attr=data_attr,
+            table_field=table_field,
+            col_type_override=col_type_override,
+            index=index,
+            totals=totals,
+            expression=ExpressionWrapper(work_out(NullIf(first, 0), second), output_field=FloatField()),
+        )
+        result = self.maths_money(field, operands)
+        if result and result[1]:
+            fields[-1].prefix = result[1]
+            if fields[-1].column_name in totals:
+                totals[fields[-1].column_name]['prefix'] = result[1]
 
     @staticmethod
     def decode_mathematical_columns(
@@ -667,19 +728,8 @@ class TableUtilsMixin(ReportUtilsMixin):
         return first_value_column, second_value_column
 
     def get_mathematical_percentage_field(
-        self, base_model, report_builder_class, fields, field_attr, data_attr, table_field, index, totals
+        self, fields, field_attr, data_attr, table_field, index, totals, values, expression
     ):
-        values = self.decode_mathematical_columns(
-            base_model=base_model,
-            report_builder_class=report_builder_class,
-            data_attr=data_attr,
-            first_value_column_name='numerator_column',
-            second_value_column_name='denominator_column',
-        )
-        if values is None:
-            return False
-
-        expression = ExpressionWrapper(NullIf(F(values[0]) * 100.00, 0) / F(values[1]), output_field=FloatField())
         decimal_places = data_attr.get('decimal_places', 2)
         field_attr['decimal_places'] = int(decimal_places)
         alignment_class = ALIGNMENT_CLASS.get(int(data_attr.get('alignment', ALIGNMENT_CHOICE_RIGHT)))
