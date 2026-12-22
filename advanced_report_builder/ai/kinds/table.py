@@ -328,15 +328,15 @@ def merge_attributes(stored, given):
     return '-'.join(f'{key}-{value}' for key, value in pairs.items())
 
 
-def store_column(field, title, given, had, catalogue):
+def store_column(field, title, given, had, catalogue, *, named=False):
     """A column as it is stored after a plan: ``had`` (the stored one, or None for a new one) titled ``title``, with
-    the attributes the plan ``given`` it merged in. A currency column given any says which prefix it shows -- the
-    site's sign unless it says otherwise -- as the editor always does: one with attributes and no prefix type is
-    drawn with none."""
+    the attributes the plan ``given`` it merged in. A currency column given any -- or ``named`` on its own, added or
+    moved -- says which prefix it shows, the site's sign unless it says otherwise, as the editor always does: one
+    with attributes and no prefix type is drawn with none."""
     column = {**had, 'title': title} if had else {'field': field, 'title': title}
-    if given is None:
+    if given is None and not named:
         return column
-    attributes = merge_attributes(column.pop('data_attr', ''), given)
+    attributes = merge_attributes(column.pop('data_attr', ''), given or '')
     if catalogue.column_kind(field) == 'currency' and attributes and 'currency_prefix_type' not in _pairs(attributes):
         attributes += '-currency_prefix_type-0'
     if attributes:
@@ -360,14 +360,14 @@ def changed_columns(spec, stored):
     options = spec.get('column_options') or {}
     had = {column['field']: column for column in stored or []}
 
-    def kept(field, title):
-        return store_column(field, title, options.get(field), had.get(field), spec['catalogue'])
+    def kept(field, title, named=False):
+        return store_column(field, title, options.get(field), had.get(field), spec['catalogue'], named=named)
 
     if spec['columns'] is not None:
         return [kept(field, title) for field, title in spec['columns']]
     columns = [column for column in stored or [] if column['field'] not in spec.get('remove_columns', ())]
     for added in spec.get('add_columns', ()):
-        column = kept(added['column'], added['title'])
+        column = kept(added['column'], added['title'], named=True)
         if added['changed']:
             index = next(i for i, c in enumerate(columns) if c['field'] == added['column'])
             if not (added['after'] or added.get('first')):
