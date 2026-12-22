@@ -11,8 +11,9 @@ from advanced_report_builder.models import *
 from report_builder_examples.models import Company
 company = Company.objects.order_by('pk').first()
 print('WAS', company.pk, company.name, company.created.isoformat(), sep='|')
-# Today, for the week, day and list views; update(), as saving would leave created as it is.
-Company.objects.filter(pk=company.pk).update(name='Entry & <i>Co</i>', created=timezone.now())
+# Midday today, for the week, day and list views (late on, they would run into tomorrow);
+# update(), as saving would leave created as it is.
+Company.objects.filter(pk=company.pk).update(name='Entry & <i>Co</i>', created=timezone.now().replace(hour=12))
 own = '{"condition": "AND", "valid": true, "rules": [{"id": "name", "field": "name", "type": "string", ' + \\
     '"input": "text", "operator": "begins_with", "value": "Entry &"}]}'
 import json
