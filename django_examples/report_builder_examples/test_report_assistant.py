@@ -17,7 +17,7 @@ from django.test import TestCase, override_settings
 from advanced_report_builder.ai import builder, dashboards, existing, kinds, plan, verify
 from advanced_report_builder.ai.catalogue import CatalogueError, ReportTypeCatalogue, report_types, targets
 from advanced_report_builder.ai.host import ReportAssistantHost, get_host, reset_host
-from advanced_report_builder.ai.kinds.base import COUNT, SeriesKind, _save_queries, _series
+from advanced_report_builder.ai.kinds.base import COUNT, PALETTE, SeriesKind, _save_queries, _series
 from advanced_report_builder.globals import DashboardLayout
 from advanced_report_builder.models import (
     BarChartReport,
@@ -2002,3 +2002,91 @@ class ColumnSettingsTests(AssistantTestBase):
         self.assertEqual(self.attrs(typed.breakdown_fields, 'name'), {'max_width': '200'})
         self.assertEqual(self.attrs(typed.breakdown_fields, 'contract_notes'), {'delimiter_type': '2'})
         self.assertEqual(self.column(report.pk, 'name')['max_width'], 200)
+
+
+class SeriesColourTests(AssistantTestBase):
+    """A chart's series take their colours from the plan, and a change to its series keeps what each has -- its
+    colour, what only the editor sets -- found by its label, or the label it was."""
+
+    @staticmethod
+    def attrs(series):
+        return split_attr(series)
+
+    def bar(self, **extra):
+        return {
+            'kind': 'bar',
+            'name': 'Takings',
+            'report_type': 'payment',
+            'date_field': 'date',
+            'period': 'month',
+            'items': [
+                {'label': 'Received', 'filters': [RECEIVED], 'colour': '#112233', 'negative_colour': '#aa0000'},
+                {'label': 'All', 'filters': []},
+            ],
+            **extra,
+        }
+
+    def test_colours_are_set_and_read_back(self):
+        report = self.build(self.bar())['reports'][0]
+        fields = BarChartReport.objects.get(pk=report.pk).fields
+        self.assertEqual(self.attrs(fields[0])['positive_bar_colour'], '112233')
+        self.assertEqual(self.attrs(fields[0])['negative_bar_colour'], 'AA0000')
+        self.assertEqual(self.attrs(fields[1])['positive_bar_colour'], PALETTE[1])
+        items = existing.read(self.user, report.pk)['items']
+        self.assertEqual((items[0]['colour'], items[0]['negative_colour']), ('#112233', '#AA0000'))
+        pie = {
+            'kind': 'pie',
+            'name': 'Split',
+            'report_type': 'payment',
+            'items': [{'label': 'A', 'filters': [], 'colour': '#00ff00'}],
+        }
+        made = self.build(pie)['reports'][0]
+        self.assertEqual(existing.read(self.user, made.pk)['items'][0]['colour'], '#00FF00')
+        self.assertEqual(self.draw([report, made]), [])
+
+    def test_a_change_keeps_what_each_series_has(self):
+        report = self.build(self.bar())['reports'][0]
+        typed = BarChartReport.objects.get(pk=report.pk)
+        # As the editor leaves a series split into one per company.
+        typed.fields[1]['data_attr'] += '-multiple_columns-1-multiple_column_field-company'
+        typed.save()
+        received_filter = self.attrs(typed.fields[0])['filter']
+        self.build(
+            {
+                'report_id': report.pk,
+                'items': [
+                    {'label': 'Paid', 'was': 'Received', 'keep_filter': True, 'filters': []},
+                    {'label': 'All', 'filters': [], 'colour': '#445566'},
+                    {'label': 'New one', 'filters': [RECEIVED]},
+                ],
+            }
+        )
+        typed.refresh_from_db()
+        paid, everything, new = (self.attrs(series) for series in typed.fields)
+        self.assertEqual(typed.fields[0]['title'], 'Paid')
+        self.assertEqual(
+            (paid['positive_bar_colour'], paid['negative_bar_colour'], paid['filter']),
+            ('112233', 'AA0000', received_filter),
+        )
+        self.assertEqual((everything['positive_bar_colour'], everything['multiple_columns']), ('445566', '1'))
+        self.assertEqual(new['positive_bar_colour'], PALETTE[2])
+        self.assertEqual(self.draw([report]), [])
+
+    def test_mistakes_are_explained(self):
+        text = '\n'.join(self.errors(self.bar(items=[{'label': 'A', 'filters': [], 'colour': 'red', 'was': 'B'}])))
+        self.assertIn('colour must be a colour as #RRGGBB', text)
+        self.assertIn('was and keep_filter are for changing a chart', text)
+        report = self.build(self.bar())['reports'][0]
+        text = '\n'.join(
+            self.errors(
+                {
+                    'report_id': report.pk,
+                    'items': [
+                        {'label': 'X', 'was': 'Nothing', 'filters': []},
+                        {'label': 'Received', 'keep_filter': True, 'filters': [RECEIVED]},
+                    ],
+                }
+            )
+        )
+        self.assertIn('the chart has no series "Nothing" to rename', text)
+        self.assertIn('give keep_filter or filters, not both', text)

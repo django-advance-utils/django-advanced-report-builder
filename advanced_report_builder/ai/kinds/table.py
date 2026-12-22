@@ -28,7 +28,7 @@ from advanced_report_builder.ai.common import (
     default_title,
     option_given,
 )
-from advanced_report_builder.ai.kinds.base import PERIOD_NAMES, ReportKind, _save_queries, _series_filter
+from advanced_report_builder.ai.kinds.base import PERIOD_NAMES, ReportKind, _pairs, _save_queries, _series_filter
 from advanced_report_builder.ai.rules import _rules
 from advanced_report_builder.models import TableReport
 from advanced_report_builder.utils import decode_attribute, encode_attribute, split_attr
@@ -305,12 +305,6 @@ def with_currency_totals(column_options, entries, catalogue, existing=None):
 
 #: In the options a plan gives a column, the value of a key it takes off (``total: false``).
 REMOVE = '~'
-
-
-def _pairs(attributes):
-    """``attributes`` (key-value-key-value, as a column stores them) as a dict, in order."""
-    parts = (attributes or '').split('-')
-    return {parts[i]: parts[i + 1] for i in range(0, len(parts) - 1, 2)}
 
 
 def merge_attributes(stored, given):

@@ -1,6 +1,6 @@
 """A pie, or a doughnut: one filtered count per slice, or a number field added up."""
 
-from advanced_report_builder.ai.kinds.base import _save_queries, _series
+from advanced_report_builder.ai.kinds.base import _save_queries
 from advanced_report_builder.ai.kinds.chart import VALUE_SCHEMA, ChartKind
 from advanced_report_builder.models import PieChartReport
 
@@ -41,7 +41,7 @@ class PieKind(ChartKind):
             notes=note,
             axis_value_type=spec['value'],
             style=spec['style'],
-            fields=_series(spec, self.colour_key),
+            fields=self.series(spec),
         )
         report.save()
         _save_queries(report, spec)

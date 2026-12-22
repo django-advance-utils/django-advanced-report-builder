@@ -5,7 +5,7 @@ A series is a field of the chart's ``fields``: ``id`` for a count, else the numb
 chart's ``axis_value_type`` saying how. Each series can add up a field of its own -- invoiced and paid on one chart.
 """
 
-from advanced_report_builder.ai.kinds.base import COUNT, SeriesKind
+from advanced_report_builder.ai.kinds.base import COUNT, SERIES_SCHEMA, SeriesKind
 from advanced_report_builder.globals import PeriodType
 from advanced_report_builder.models import Target
 from advanced_report_builder.utils import split_attr
@@ -100,7 +100,7 @@ class ChartKind(SeriesKind):
 
     has_columns = False
     schema = VALUE_SCHEMA
-    item_schema = ITEM_VALUE_SCHEMA
+    item_schema = {**ITEM_VALUE_SCHEMA, **SERIES_SCHEMA}
 
     # --- Checking -------------------------------------------------------------------------------------
     def resolve(self, report, resolved, catalogue, where, errors, catalogues=None):

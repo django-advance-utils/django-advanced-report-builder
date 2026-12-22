@@ -2,7 +2,7 @@
 month... of a date field -- with the targets it is measured against drawn as lines of their own."""
 
 from advanced_report_builder.ai.common import PERIODS
-from advanced_report_builder.ai.kinds.base import PERIOD_NAMES, _save_queries, _series
+from advanced_report_builder.ai.kinds.base import PERIOD_NAMES, _save_queries
 from advanced_report_builder.ai.kinds.chart import LABELS_SCHEMA, VALUE_SCHEMA, ChartKind, _flag, _text, chart_targets
 from advanced_report_builder.models import LineChartReport
 
@@ -78,7 +78,7 @@ class LineKind(ChartKind):
             axis_scale=spec['period'],
             date_field=spec['date_field'],
             axis_value_type=spec['value'],
-            fields=_series(spec, self.colour_key),
+            fields=self.series(spec),
             x_label=spec['x_label'] or None,
             y_label=spec['y_label'] or None,
             show_totals=bool(spec['show_totals']),
