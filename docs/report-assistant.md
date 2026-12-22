@@ -82,9 +82,26 @@ Each item can also give a `target`, by its slug, and a `colour` of its own. `cat
 offer it to the model as `list_targets`. A percentage is measured against a percentage target, and every other value
 against a count or money target. `catalogue.search` lists a type's `number_fields`, `split_fields` and `model_fields`.
 
-An existing tile report can have any of these settings changed in place, and each tile's `target` and `colour`, with
-`items` naming tiles by their label. Its tiles' own filters can't change, because each tile has its own place on
-dashboards. `read_report` gives every setting and each tile.
+An existing tile report can have any of these settings changed in place, and its tiles, with `items` naming them by
+their label:
+
+- a tile's `target` and `colour`;
+- its own `filters`: those given replace its own, on top of the filters all its tiles share. None keeps them;
+- a new `label`, with the label it has as `was`;
+- `delete: true` takes a tile out, and its places on dashboards with it;
+- `new: true` adds a tile, with its own filters, target and colour. Wherever the report's tiles are on a dashboard, it
+  gets a place straight after the last of them, sized as that one is;
+- `reorder`, on the report, lists tile labels in the order wanted.
+
+Undo puts all of it back, the tiles' places on dashboards too. `read_report` gives every setting and each tile.
+
+## Versions
+
+A table, chart or other report with versions can have them changed in place too. `version_changes` names each by the
+name it has, with a new `name`, its own `filters` in place of the ones it has (the filters all its versions share
+stay), or `delete: true`. `reorder` lists the version names in the order wanted; any left out follow. A change can add
+versions (`versions`) at the same time, and `reorder` may name those. A report keeps at least one version, and a
+dashboard place showing a version taken out goes with it. Undo puts both back.
 
 ## Charts
 

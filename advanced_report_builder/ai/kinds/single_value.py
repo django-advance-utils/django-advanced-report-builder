@@ -8,6 +8,7 @@ own filters: its queries are its tiles, each with a dashboard slot of its own.""
 
 import re
 
+from advanced_report_builder.ai import queries
 from advanced_report_builder.ai.common import (
     _FILTER,
     MAX_NAME,
@@ -28,7 +29,7 @@ from advanced_report_builder.ai.kinds.table import (
     read_column,
     with_currency_totals,
 )
-from advanced_report_builder.ai.rules import _query
+from advanced_report_builder.ai.rules import _query, _rules, version_base, with_rules
 from advanced_report_builder.globals import PREFIX_TYPE_AUTOMATIC, PREFIX_TYPE_CUSTOM, PREFIX_TYPE_NONE
 from advanced_report_builder.models import Report, SingleValueReport, Target
 from advanced_report_builder.utils import get_single_value_icons, get_template_type_class
@@ -174,13 +175,19 @@ ITEM_SCHEMA = {
         'type': ['string', 'null'],
         'description': "this tile's own colour, as #RRGGBB, over the report's.",
     },
+    'was': {
+        'type': ['string', 'null'],
+        'description': 'changing tiles: the label a tile has now, to rename it to label.',
+    },
+    'new': {'type': 'boolean', 'description': 'changing tiles: add this as a new tile, with its own filters.'},
+    'delete': {'type': 'boolean', 'description': 'changing tiles: take this tile out (and its places on dashboards).'},
 }
 #: What a change to a tile report may give: its settings, its breakdown columns and each tile's target and colour.
 #: What a change to tiles may give: its own settings, and what any report has that isn't a query (its options, and
 #: whether it is shared).
 TILE_EDIT_KEYS = {
     'report_id', 'kind', 'name', 'keep_filters', 'report_type', 'columns', 'items', 'options', 'shared', *SCHEMA,
-    *COLUMN_CHANGES_SCHEMA,
+    *COLUMN_CHANGES_SCHEMA, 'reorder',
 }  # fmt: skip
 
 
@@ -452,34 +459,61 @@ def _resolve_tile(item, stored, where, errors):
     }
 
 
-def _resolve_tile_changes(items, existing, stored, where, errors):
-    """Each existing tile a change names, by its label, with its new target and colour: {query pk: changes}."""
+def _resolve_tile_changes(items, existing, stored, catalogue, where, errors):
+    """Each tile a change names: one it has, by its label or the label it had (``was``, to rename it) -- its target,
+    colour, own filters (those given replace them; none keeps them) or ``delete``; or a new one (``new``). Returns
+    ({query pk: target and colour}, [renames, filters and deletes, for queries.resolve], [new tiles])."""
     if not items:
-        return {}
+        return {}, [], []
     value = VALUE_NAMES[stored['single_value_type']]
-    tiles = {query.name.lower(): query for query in existing.reportquery_set.all()}
-    changes = {}
+    tiles = {query.name.strip().lower(): query for query in existing.reportquery_set.all()}
+    changes, entries, added = {}, [], []
     for number, item in enumerate(items, start=1):
-        here = f'{where} item {number}'
-        label = str(item.get('label') or '').strip() if isinstance(item, dict) else ''
-        query = tiles.get(label.lower())
-        if query is None:
-            errors.append(
-                f'{here}: it has no tile "{label}" (its tiles: {", ".join(q.name for q in tiles.values())}). '
-                'Tiles cannot be added to it: add a new tile report.'
-            )
+        if not isinstance(item, dict):
             continue
-        if item.get('filters'):
-            errors.append(f"{here}: a tile's own filters cannot change; only its target and colour.")
+        here = f'{where} item {number}'
+        label = str(item.get('label') or '').strip()
+        was = str(item.get('was') or '').strip()
         change = {}
         if 'target' in item:
             change['target'] = _target(item['target'], value, here, errors) if item['target'] else None
         if 'colour' in item:
             change['colour'] = _colour(item['colour'], here, 'colour', errors)
-        if not change:
-            errors.append(f"{here}: give the tile's new target or colour.")
-        changes[query.pk] = change
-    return changes
+        if item.get('new'):
+            if was or item.get('delete'):
+                errors.append(f'{here}: a new tile has no was or delete.')
+            elif not label:
+                errors.append(f'{here}: a new tile needs a label.')
+            else:
+                added.append({'label': label, 'rules': _rules(catalogue, item.get('filters') or [], here, errors),
+                              **change})  # fmt: skip
+            continue
+        query = tiles.get((was or label).lower())
+        if query is None:
+            errors.append(
+                f'{here}: it has no tile "{was or label}" (its tiles: {", ".join(q.name for q in tiles.values())}). '
+                'To add one, give new: true.'
+            )
+            continue
+        entry = {
+            'name': query.name,
+            'rename': label if was else None,
+            'filters': item.get('filters') or None,
+            'delete': bool(item.get('delete')),
+        }
+        if entry['rename'] or entry['filters'] is not None or entry['delete']:
+            entries.append(entry)
+        elif not change:
+            errors.append(f"{here}: give the tile's new label (with was), filters, target or colour, or delete.")
+        if change:
+            changes[query.pk] = change
+    return changes, entries, added
+
+
+#: What a change to a tile report can change.
+CHANGEABLE = (
+    "its settings, columns and tiles: each one's label, filters, target and colour; tiles added, taken out or reordered"
+)
 
 
 class TilesKind(BreakdownColumns, ReportKind):
@@ -491,7 +525,7 @@ class TilesKind(BreakdownColumns, ReportKind):
     label = 'a tile report'
     plural = 'tiles'
     description = 'one value per tile: a count, sum, percentage or average'
-    editable_summary = "its settings, columns and each tile's target and colour -- not its tiles' filters"
+    editable_summary = CHANGEABLE
     has_versions = False
     no_versions_reason = 'Each tile is already its own filter.'
     #: A slot per tile on a dashboard, which one report cannot step into.
@@ -549,9 +583,19 @@ class TilesKind(BreakdownColumns, ReportKind):
             has_breakdown = bool(typed.show_breakdown and typed.breakdown_fields)
         settings = _resolve_settings(report, settings_of(typed), catalogue, has_breakdown, where, errors)
         part_query, denominator_query = _resolve_parts(report, settings, catalogue, where, errors, new=False)
-        tiles = _resolve_tile_changes(report.get('items'), existing, settings, where, errors)
+        tiles, entries, added = _resolve_tile_changes(report.get('items'), existing, settings, catalogue, where, errors)
+        query_changes = None
+        if entries or report.get('reorder'):
+            labels = [tile['label'] for tile in added]
+            query_changes = queries.resolve(
+                entries, report.get('reorder'), existing, catalogue, where, errors, noun='tile', adding=labels
+            )
+        deleted = sum(1 for entry in entries if entry['delete'])
+        if existing.reportquery_set.count() - deleted + len(added) > MAX_TILES:
+            errors.append(f'{where}: a tile report can have at most {MAX_TILES} tiles.')
         changes = [key for key in SCHEMA if key in report] + (['columns'] if has_column_changes(breakdown) else [])
-        if not (name or changes or tiles or report.get('options') is not None or report.get('shared') is not None):
+        given = tiles or query_changes or added
+        if not (name or changes or given or report.get('options') is not None or report.get('shared') is not None):
             errors.append(f'{where}: give what to change: a name, a setting such as value or colour, or its tiles.')
         return {
             'kind': 'tiles',
@@ -563,6 +607,8 @@ class TilesKind(BreakdownColumns, ReportKind):
             'part_query': part_query,
             'denominator_query': denominator_query,
             'tiles': tiles,
+            'query_changes': query_changes,
+            'added_tiles': added,
         }
 
     def build(self, spec, name, note, number=0):
@@ -599,6 +645,8 @@ class TilesKind(BreakdownColumns, ReportKind):
             typed.show_breakdown = bool(typed.breakdown_fields)
         typed.save()
         report = Report.objects.get(pk=typed.pk)
+        # The filters its tiles share, before any is changed or added: a tile's own go on top of them.
+        base = version_base([query.query for query in report.reportquery_set.order_by('order', 'pk')])
         for query in report.reportquery_set.order_by('order', 'pk'):
             changed = False
             for key in ('part_query', 'denominator_query'):
@@ -612,6 +660,23 @@ class TilesKind(BreakdownColumns, ReportKind):
             if changed:
                 query.report = report
                 query.save()
+        queries.apply(Report.objects.get(pk=typed.pk), spec.get('query_changes'), base=base)
+        first = Report.objects.get(pk=typed.pk).reportquery_set.order_by('order', 'pk').first()
+        for tile in spec.get('added_tiles') or ():
+            part = spec['part_query'] if spec['part_query'] is not UNCHANGED else (first.extra_query if first else None)
+            denominator = spec['denominator_query']
+            if denominator is UNCHANGED:
+                denominator = first.denominator_query if first else None
+            query = _save_query(Report.objects.get(pk=typed.pk), with_rules(base, tile['rules']), name=tile['label'])
+            query.extra_query = part
+            query.denominator_query = denominator
+            query.target = tile.get('target')
+            query.colour = tile.get('colour')
+            query.save()
+            queries.place_new(Report.objects.get(pk=typed.pk), query, tile['label'])
+        if spec.get('added_tiles') and spec.get('query_changes') and spec['query_changes']['order']:
+            # The order names the new tiles too: put once they are there.
+            queries.apply(Report.objects.get(pk=typed.pk), {'queries': [], 'order': spec['query_changes']['order']})
         return Report.objects.get(pk=typed.pk)
 
     def read(self, report, typed):
@@ -630,7 +695,7 @@ class TilesKind(BreakdownColumns, ReportKind):
                 }
             )
         return {
-            'changeable': "its settings, columns and each tile's target and colour -- not its tiles' filters",
+            'changeable': CHANGEABLE,
             **settings_of(typed),
             'columns': [read_column(field) for field in typed.breakdown_fields or []],
             'stored_part_filter': part,

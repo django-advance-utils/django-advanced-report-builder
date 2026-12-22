@@ -789,15 +789,15 @@ class SingleValueTests(AssistantTestBase):
             all(query.extra_query is None and query.target is None for query in report.reportquery_set.all())
         )
 
-    def test_a_tiles_own_filters_cannot_change_in_place(self):
+    def test_a_tile_not_there_is_not_added_unasked(self):
         report = self.build(tiles())['reports'][0]
         text = '\n'.join(
             self.errors(
                 {'report_id': report.pk, 'items': [{'label': 'All', 'filters': [RECEIVED]}, {'label': 'Other'}]},
             )
         )
-        self.assertIn("a tile's own filters cannot change", text)
         self.assertIn('it has no tile "Other"', text)
+        self.assertIn('To add one, give new: true', text)
 
 
 class LineKind(SeriesKind):
@@ -2090,3 +2090,105 @@ class SeriesColourTests(AssistantTestBase):
         )
         self.assertIn('the chart has no series "Nothing" to rename', text)
         self.assertIn('give keep_filter or filters, not both', text)
+
+
+class VersionAndTileChangeTests(AssistantTestBase):
+    """A report's versions, and a tile report's tiles, renamed, re-filtered, taken out, added and reordered -- each
+    on the filters its report's queries share -- and Undo putting all of it back, the slots that went with it too."""
+
+    def names(self, report):
+        return list(ReportQuery.objects.filter(report=report).order_by('order', 'pk').values_list('name', flat=True))
+
+    def test_versions_are_renamed_refiltered_taken_out_and_reordered(self):
+        report = self.build(
+            payments(
+                columns=['date', 'quantity'],
+                filters=[{'filter_id': 'quantity', 'operator': 'greater', 'value': 0}],
+                versions=[
+                    {'name': 'Received', 'filters': [RECEIVED]},
+                    {'name': 'Not received', 'filters': [{**RECEIVED, 'value': False}]},
+                    {'name': 'Spare', 'filters': []},
+                ],
+            )
+        )['reports'][0]
+        made = self.build(
+            {
+                'report_id': report.pk,
+                'version_changes': [
+                    {'version': 'received', 'name': 'Paid'},
+                    {'version': 'Not received', 'filters': []},
+                    {'version': 'Spare', 'delete': True},
+                ],
+                'reorder': ['Not received', 'Paid'],
+            }
+        )
+        self.assertEqual(self.names(report), ['Not received', 'Paid'])
+        unpaid = ReportQuery.objects.get(report=report, name='Not received').query
+        # Its own filter gone, the shared one kept.
+        self.assertEqual([rule['id'] for rule in unpaid['rules']], ['quantity'])
+        builder.undo([], made['snapshots'], layout_changes=made['layout_changes'])
+        self.assertEqual(self.names(report), ['Received', 'Not received', 'Spare'])
+
+    def test_version_mistakes_are_explained(self):
+        report = self.build(payments(columns=['date']))['reports'][0]
+        text = '\n'.join(
+            self.errors(
+                {
+                    'report_id': report.pk,
+                    'version_changes': [{'version': 'Nope'}, {'version': 'Standard', 'delete': True}],
+                    'reorder': ['Who'],
+                }
+            )
+        )
+        self.assertIn('it has no version "Nope"', text)
+        self.assertIn('this would take out every version', text)
+        self.assertIn('reorder names Who', text)
+        board = self.build(table(), dashboard_name='Board')['reports'][0]
+        text = '\n'.join(self.errors({'report_id': board.pk, 'kind': 'table', 'reorder': ['x']}))
+        self.assertIn('reorder names x', text)
+
+    def test_tiles_are_renamed_refiltered_added_taken_out_and_reordered(self):
+        made = self.build(
+            tiles(items=[{'label': 'All'}, {'label': 'Received', 'filters': [RECEIVED]}, {'label': 'Spare'}]),
+            dashboard_name='Board',
+        )
+        report, board = made['reports'][0], made['dashboard']
+        slots = lambda: list(  # noqa: E731
+            DashboardReport.objects.filter(dashboard=board).order_by('order').values_list('name_override', flat=True)
+        )
+        self.assertEqual(slots(), ['All', 'Received', 'Spare'])
+        change = self.build(
+            {
+                'report_id': report.pk,
+                'items': [
+                    {'label': 'Paid', 'was': 'Received', 'filters': []},
+                    {'label': 'Unpaid', 'new': True, 'filters': [{**RECEIVED, 'value': False}], 'colour': '#aa0000'},
+                    {'label': 'Spare', 'delete': True},
+                    {'label': 'All', 'filters': [RECEIVED]},
+                ],
+                'reorder': ['Unpaid', 'Paid', 'All'],
+            }
+        )
+        self.assertEqual(self.names(report), ['Unpaid', 'Paid', 'All'])
+        self.assertEqual(slots(), ['Unpaid', 'Paid', 'All'])
+        unpaid = ReportQuery.objects.get(report=report, name='Unpaid')
+        self.assertEqual((unpaid.colour, unpaid.query['rules'][-1]['id']), ('AA0000', 'received'))
+        self.assertEqual(ReportQuery.objects.get(report=report, name='All').query['rules'][-1]['id'], 'received')
+        self.assertEqual(self.draw([report]), [])
+        # Undo: the tiles and their places as they were.
+        builder.undo([], change['snapshots'], layout_changes=change['layout_changes'])
+        self.assertEqual(self.names(report), ['All', 'Received', 'Spare'])
+        self.assertEqual(slots(), ['All', 'Received', 'Spare'])
+
+    def test_tile_mistakes_are_explained(self):
+        report = self.build(tiles(items=[{'label': 'All'}]))['reports'][0]
+        text = '\n'.join(
+            self.errors(
+                {
+                    'report_id': report.pk,
+                    'items': [{'label': 'Nope', 'colour': '#000000'}, {'label': 'All', 'delete': True}],
+                }
+            )
+        )
+        self.assertIn('To add one, give new: true', text)
+        self.assertIn('this would take out every tile', text)
