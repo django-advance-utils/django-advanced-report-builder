@@ -139,6 +139,7 @@ class KanbanView(DataMergeUtils, ReportBase, FilterQueryMixin, TemplateView):
         multiple=False,
     ):
         table = self.chart_js_table(model=base_model)
+        table.column_initialisor_cls = self.column_initialisor_cls
 
         report_builder_class = get_report_builder_class(model=base_model, report_type=kanban_report_lane.report_type)
         for path in (

@@ -2,7 +2,7 @@ import copy
 
 from django.apps import apps
 from django.core.exceptions import FieldDoesNotExist
-from django_datatables.columns import ColumnNameError
+from django_datatables.columns import ColumnBase, ColumnNameError
 from django_datatables.datatables import ColumnInitialisor
 
 from advanced_report_builder.column_types import (
@@ -16,8 +16,47 @@ from advanced_report_builder.field_access import check_field_path, checks_suspen
 from advanced_report_builder.utils import get_report_builder_class
 
 
+def related_column(column, name, options=None, title=None):
+    """A copy of ``column`` as the one reached by the path ``name`` (``company__importance_choice``).
+
+    A column declared with a name of its own is one object, shared by every report type that reaches it, and does not
+    know the relation it was reached through: as it is, its fields are looked for on the report's own model."""
+    # The table is the one thing the copy shares.
+    own = copy.deepcopy(column, {id(column.table): column.table})
+    own.column_name = name
+    own.options.update(options or {})
+    if title is not None:
+        own.title = title
+    annotations = own.annotations or {}
+    fields = own.field
+    own.model_path = name.rpartition('__')[0] + '__'
+    if isinstance(fields, list | tuple):
+        own.field = [field for field in fields if field not in annotations] or None
+    else:
+        own.field = None if fields in annotations else fields  # its setter adds the path
+    if annotations:
+        own.annotations = annotations  # as does this one's, which adds the names to the field
+    return own
+
+
+class RelatedColumnInitialisor(ColumnInitialisor):
+    """Finds the columns of a path as datatables does, but a related column with a name of its own knows its path."""
+
+    def get_columns(self):
+        columns = super().get_columns()
+        if (
+            self.next_prefix
+            and isinstance(self.setup, ColumnBase)
+            and self.setup.initialised
+            and self.setup.model_path == ''
+        ):
+            name, options = ColumnBase.extract_options(self.kwargs['column_name'])
+            self.columns = columns = [related_column(self.setup, name, options, self.kwargs.get('title'))]
+        return columns
+
+
 class ReportBuilderFieldUtils:
-    column_initialisor_cls = ColumnInitialisor
+    column_initialisor_cls = RelatedColumnInitialisor
 
     def get_field_details(self, base_model, field, report_builder_class, table=None, field_attr=None):
         if field_attr is None:

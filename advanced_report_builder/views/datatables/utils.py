@@ -252,6 +252,8 @@ class TableUtilsMixin(ReportUtilsMixin):
         table_fields,
         pivot_fields=None,
     ):
+        # The table finds the columns added by name as this does.
+        table.column_initialisor_cls = self.column_initialisor_cls
         first_field_name = None
 
         field_name = None
