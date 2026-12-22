@@ -107,6 +107,12 @@ An existing chart can have any of these changed in place. Given a new `value` or
 keep their labels, filters and colours and add up the new way. `read_report` gives every setting, and each series'
 `field` when it adds one up.
 
+Each series (or slice, or stage) can give `colour` as `#RRGGBB`; a bar's can give `negative_colour` too, for its
+bars below zero. One with none takes the next palette colour. A change that gives `items` gives the whole list, and
+each series the chart already has is found by its label, or by the label it had, given as `was`, to rename it. It
+keeps its colour and what only the editor sets, such as a split into one series per value, unless the plan gives a
+new colour. `keep_filter: true` keeps its own filter, so the plan doesn't need to give it again.
+
 ## Dashboards
 
 A plan's `dashboard` object sets the dashboard's own settings: on the new dashboard it makes (`dashboard_name`), or

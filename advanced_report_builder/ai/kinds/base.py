@@ -47,16 +47,35 @@ def _save_queries(report, spec):
         _save_query(report, with_rules(spec['query'], version['rules']), name=version['name'])
 
 
-def _series(spec, colour_key):
-    return [
-        {
-            # What the series adds up: a chart's number field, or its rows (id) for a count.
-            'field': item.get('field') or 'id',
-            'title': item['label'],
-            'data_attr': f'{colour_key}-{PALETTE[number % len(PALETTE)]}-has_filter-1-filter-{_encode(item["rules"])}',
-        }
-        for number, item in enumerate(spec['items'])
-    ]
+def _pairs(attributes):
+    """``attributes`` (key-value-key-value, as a column or series stores them) as a dict, in order."""
+    parts = (attributes or '').split('-')
+    return {parts[i]: parts[i + 1] for i in range(0, len(parts) - 1, 2)}
+
+
+def _series(spec, colour_key, stored=None, negative_key=None):
+    """A chart's series as it stores them, one per item: each its label, the field it adds up, its filter and its
+    colour. One the chart already has -- found by the label it had (``was``) or has -- keeps all it has besides,
+    its colour and what only the editor sets (a split into one series per value, a colour from a field); a new one
+    takes the next palette colour. ``negative_key``: where a bar's colour below zero goes."""
+    had = {(series.get('title') or '').strip().lower(): series for series in stored or []}
+    fields = []
+    for number, item in enumerate(spec['items']):
+        old = had.get((item.get('was') or item['label']).strip().lower())
+        pairs = _pairs(old.get('data_attr')) if old else {colour_key: PALETTE[number % len(PALETTE)]}
+        rules_from_old = item.get('keep_filter') and old
+        encoded = pairs.pop('filter', None)
+        pairs.pop('has_filter', None)
+        if item.get('colour'):
+            pairs[colour_key] = item['colour']
+        if negative_key and item.get('negative_colour'):
+            pairs[negative_key] = item['negative_colour']
+        pairs['has_filter'] = '1'
+        pairs['filter'] = encoded if rules_from_old and encoded else _encode(item['rules'])
+        series = {**(old or {}), 'field': item.get('field') or 'id', 'title': item['label']}
+        series['data_attr'] = '-'.join(f'{key}-{value}' for key, value in pairs.items())
+        fields.append(series)
+    return fields
 
 
 def _encode(rules):
@@ -445,30 +464,86 @@ class ReportKind:
         return []
 
 
-class SeriesKind(ReportKind):
-    """A chart whose items are its series or slices: each a label and the filters it adds to the report's, drawn in
-    ``colour_key``'s colour from the palette."""
+#: What a chart's series take besides a label and filters: a colour, and on a change which series it is.
+SERIES_SCHEMA = {
+    'colour': {'type': ['string', 'null'], 'description': "this series' colour, as #RRGGBB."},
+    'was': {
+        'type': ['string', 'null'],
+        'description': 'changing a chart: the label a series has now, to rename it and keep the rest of it.',
+    },
+    'keep_filter': {
+        'type': 'boolean',
+        'description': 'changing a chart: a series it has keeps its own filter (give no filters).',
+    },
+}
 
-    #: Where a series keeps its colour in the chart's ``fields``.
+
+class SeriesKind(ReportKind):
+    """A chart whose items are its series or slices: each a label and the filters it adds to the report's, in its
+    colour -- ``colour_key``'s, from the palette unless the plan gives one."""
+
+    #: Where a series keeps its colour in the chart's ``fields``; and, for a bar, its colour below zero.
     colour_key = None
+    negative_key = None
     max_items = 16  # MAX_SERIES
 
     def resolve(self, report, resolved, catalogue, where, errors, catalogues=None):
         from advanced_report_builder.ai.common import series_items
 
         resolved['items'] = series_items(report, catalogue, where, errors, self.max_items)
+        self._series_settings(report, resolved['items'], None, where, errors)
 
     def resolve_own_change(self, report, existing, resolved, catalogue, where, errors):
         from advanced_report_builder.ai.common import series_items
 
         given = report.get('items')
         resolved['items'] = series_items(report, catalogue, where, errors, self.max_items) if given else None
+        if resolved['items'] is not None:
+            typed = getattr(existing, existing.instance_type)
+            self._series_settings(report, resolved['items'], typed.fields or [], where, errors)
+
+    def _series_settings(self, report, items, stored, where, errors):
+        """Each item's colour, and on a change (``stored``, the series the chart has) the series it is."""
+        from advanced_report_builder.ai.common import _colour
+
+        labels = {(series.get('title') or '').strip().lower() for series in stored or []}
+        given = [item if isinstance(item, dict) else {} for item in report.get('items') or []]
+        for number, (item, entry) in enumerate(zip(items, given, strict=False), start=1):
+            here = f'{where} item {number}'
+            item['colour'] = _colour(entry.get('colour'), here, 'colour', errors)
+            if self.negative_key:
+                item['negative_colour'] = _colour(entry.get('negative_colour'), here, 'negative_colour', errors)
+            was = (entry.get('was') or '').strip()
+            if (was or entry.get('keep_filter')) and stored is None:
+                errors.append(f'{here}: was and keep_filter are for changing a chart; this one is new.')
+                continue
+            if was and was.lower() not in labels:
+                errors.append(f'{here}: the chart has no series "{was}" to rename.')
+                continue
+            if entry.get('keep_filter'):
+                if (was or item['label']).lower() not in labels:
+                    errors.append(f'{here}: keep_filter keeps the filter of a series the chart has; it has no '
+                                  f'"{was or item["label"]}".')  # fmt: skip
+                elif entry.get('filters'):
+                    errors.append(f'{here}: give keep_filter or filters, not both.')
+            item['was'] = was or None
+            item['keep_filter'] = bool(entry.get('keep_filter'))
+
+    def series(self, spec, stored=None):
+        return _series(spec, self.colour_key, stored, self.negative_key)
 
     def edit(self, spec, typed):
         if spec['items'] is not None:
-            typed.fields = _series(spec, self.colour_key)
+            typed.fields = self.series(spec, typed.fields)
 
     def read(self, report, typed):
-        return {
-            'items': [{'label': f.get('title', ''), 'stored_filter': _series_filter(f)} for f in typed.fields or []]
-        }
+        items = []
+        for series in typed.fields or []:
+            attributes = _pairs(series.get('data_attr'))
+            item = {'label': series.get('title', ''), 'stored_filter': _series_filter(series)}
+            if attributes.get(self.colour_key):
+                item['colour'] = f'#{attributes[self.colour_key]}'
+            if self.negative_key and attributes.get(self.negative_key):
+                item['negative_colour'] = f'#{attributes[self.negative_key]}'
+            items.append(item)
+        return {'items': items}

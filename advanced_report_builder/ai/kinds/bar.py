@@ -3,7 +3,7 @@ dates -- a bar per day, week, month... of a date field -- or for the values of a
 yes and no). Each series counts its rows or adds up a number field; clicking a bar for dates lists its columns."""
 
 from advanced_report_builder.ai.common import PERIODS
-from advanced_report_builder.ai.kinds.base import PERIOD_NAMES, _save_queries, _series
+from advanced_report_builder.ai.kinds.base import PERIOD_NAMES, _save_queries
 from advanced_report_builder.ai.kinds.chart import LABELS_SCHEMA, VALUE_SCHEMA, ChartKind, _flag, _text
 from advanced_report_builder.ai.kinds.table import (
     COLUMN_CHANGES_SCHEMA,
@@ -33,6 +33,11 @@ class BarKind(BreakdownColumns, ChartKind):
     plural = 'bar charts'
     description = 'a bar per date period, or per value of a field; one coloured series each, counted or added up'
     colour_key = 'positive_bar_colour'
+    negative_key = 'negative_bar_colour'
+    item_schema = {
+        **ChartKind.item_schema,
+        'negative_colour': {'type': ['string', 'null'], 'description': "this series' colour below zero, as #RRGGBB."},
+    }
     has_columns = True
     columns_use = 'what clicking through lists (bars for dates only).'
     items_use = 'one per series.'
@@ -166,7 +171,7 @@ class BarKind(BreakdownColumns, ChartKind):
             date_field_type=BarChartReport.DATE_FIELD_RANGE if ranged else BarChartReport.DATE_FIELD_SINGLE,
             end_date_field=spec['end_date_field'] or None,
             axis_value_type=spec['value'],
-            fields=_series(spec, self.colour_key),
+            fields=self.series(spec),
             stacked=spec['stacked'],
             bar_chart_orientation=spec['orientation'],
             x_label=spec['x_label'] or None,
