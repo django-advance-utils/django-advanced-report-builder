@@ -6,7 +6,6 @@ var description_index = indexes.indexOf('description');
 var background_colour_index = indexes.indexOf('background_colour');
 var start_date_field_index = indexes.indexOf('start_date_field');
 var end_date_field_index = indexes.indexOf('end_date_field');
-var description = indexes.indexOf('description');
 var link_index = -1;
 if(table.initsetup.tableOptions.row_href) {
     link_details = table.initsetup.tableOptions.row_href[0];
@@ -36,12 +35,12 @@ $.each(table.data, function( index, card ) {
             : null;
         var colour = colour_match ? '#' + colour_match[1] : undefined;
         var event = {
-            title: card[heading_index],
+            title: heading_index >= 0 ? card[heading_index] : '',
             start: start_date,
             end: end_date,
             backgroundColor: colour,
             borderColor: colour,
-            description: card[description],
+            description: description_index >= 0 ? card[description_index] : undefined,
             url: link
         }
         events.push(event)

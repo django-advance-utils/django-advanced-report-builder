@@ -212,16 +212,9 @@ class CalendarView(DataMergeUtils, ReportBase, FilterQueryMixin, TemplateView):
             columns, column_map = self.get_data_merge_columns(
                 base_model=base_model, report_builder_class=report_builder_class, html=description, table=table
             )
-            description_column_name = (
-                'description'
-                if calendar_report_data_set.display_type == CalendarReportDataSet.DISPLAY_TYPE_NAME_AND_DESCRIPTION
-                else 'heading'
-            )
-            table_indexes.append(description_column_name)
+            table_indexes.append('description')
             table.add_columns(
-                DescriptionColumn(
-                    column_name=description_column_name, field='', html=description, column_map=column_map
-                )
+                DescriptionColumn(column_name='description', field='', html=description, column_map=column_map)
             )
             table.add_columns(*columns)
 

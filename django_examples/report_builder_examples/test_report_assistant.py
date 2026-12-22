@@ -2748,6 +2748,26 @@ class BoardSettingsTests(AssistantTestBase):
         self.assertEqual(kinds.get('calendar').losses(calendar), [])
         self.assertEqual(self.draw(made['reports']), [])
 
+    def test_a_calendars_own_text_is_escaped_as_a_cards_is(self):
+        entries = {
+            'kind': 'calendar',
+            'name': 'Created',
+            'report_type': 'company',
+            'heading': 'name',
+            'date_field': 'date_created',
+        }
+        text = 'Size <b>{active}</b> & up\nMade {date_created}'
+        made = self.build({**entries, 'items': [{'label': 'A', 'card_text': text}]})
+        used = CalendarReportDescription.objects.get(calendar_report__report_ptr=made['reports'][0])
+        self.assertEqual(used.description, 'Size &lt;b&gt;{{ active }}&lt;/b&gt; &amp; up<br>Made {{ date_created }}')
+        self.assertEqual(existing.read(self.user, made['reports'][0].pk)['items'][0]['card_text'], text)
+        # One saved as plain lines, before its text was HTML, is read as it was.
+        used.description = 'Active: {{ active }}\nMade: {{ date_created }}'
+        used.save()
+        columns = existing.read(self.user, made['reports'][0].pk)['items'][0]['columns']
+        self.assertEqual([column['column'] for column in columns], ['active', 'date_created'])
+        self.assertEqual(self.draw(made['reports']), [])
+
     def test_mistakes_are_explained(self):
         text = '\n'.join(
             self.errors(

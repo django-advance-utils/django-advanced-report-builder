@@ -88,17 +88,16 @@ def _encode(rules):
     return encode_attribute(json.dumps({'condition': 'AND', 'valid': True, 'rules': rules}))
 
 
-def _description_text(columns, as_html=True):
+def _description_text(columns):
     """What a card or entry shows under its heading: a line per column, each titled. Written here from the plan's
     columns, never by the model -- the report builder renders it as a template, so a title can hold no template
-    delimiters. A kanban card shows it as HTML, its titles escaped and its lines broken with <br>; a calendar entry
-    as text, its titles as they are and its lines broken with newlines."""
+    delimiters. It is shown as HTML: its titles are escaped and its lines broken with <br>."""
 
     def line(field, title):
         title = title.replace('{', '(').replace('}', ')').replace('%', '')
-        return f'{escape(title) if as_html else title}: {{{{ {field} }}}}'
+        return f'{escape(title)}: {{{{ {field} }}}}'
 
-    return ('<br>' if as_html else '\n').join(line(field, title) for field, title in columns)
+    return '<br>'.join(line(field, title) for field, title in columns)
 
 
 #: A column put into a card's own text: {company__name}.
@@ -107,10 +106,9 @@ PLACEHOLDER = re.compile(r'\{(\w+)\}')
 MAX_CARD_TEXT = 1000
 
 
-def card_template(text, catalogue, where, errors, as_html=True):
+def card_template(text, catalogue, where, errors):
     """A card's or entry's own text as the template the report builder renders: each {column} a value, the rest
-    text -- escaped on a kanban card (HTML, its newlines as <br>), as it is on a calendar entry. The model writes the
-    text, so no template syntax of its own gets through: a brace that is not round a column is refused."""
+    text, escaped (it is shown as HTML), its newlines as <br>. The model writes the text, so no template syntax of its own gets through: a brace that is not round a column is refused."""
     if not isinstance(text, str) or not text.strip():
         errors.append(f'{where}: card_text must be text.')
         return None
@@ -134,7 +132,7 @@ def card_template(text, catalogue, where, errors, as_html=True):
     def written(kind, part):
         if kind == 'column':
             return f'{{{{ {part} }}}}'
-        return escape(part).replace('\n', '<br>') if as_html else part
+        return escape(part).replace('\n', '<br>')
 
     return ''.join(written(kind, part) for kind, part in parts).strip()
 
@@ -143,22 +141,20 @@ def card_template(text, catalogue, where, errors, as_html=True):
 _TEMPLATE_SYNTAX = re.compile(r'\{%|\{#|\{\{(?!\s*\w+\s*\}\})')
 
 
-def card_text(template, as_html=True):
+def card_text(template):
     """A card's or entry's own text, from its template, as a plan gives it -- or None where it uses template
     syntax a plan can't give (tags, filters)."""
     if not template or _TEMPLATE_SYNTAX.search(template):
         return None
     text = re.sub(r'\{\{\s*(\w+)\s*\}\}', r'{\1}', template)
-    if as_html:
-        text = re.sub(r'<br\s*/?>', '\n', text)
-        if '<' in text:
-            # Markup of its own (bold, a link): a plan's text is escaped, so it could not be given again.
-            return None
-        text = html.unescape(text)
-    return text
+    text = re.sub(r'<br\s*/?>', '\n', text)
+    if '<' in text:
+        # Markup of its own (bold, a link): a plan's text is escaped, so it could not be given again.
+        return None
+    return html.unescape(text)
 
 
-def _descriptions(model, owner, name, as_html=True):
+def _descriptions(model, owner, name):
     """The description a lane or set of entries uses: one per report type and set of lines (or text of its own),
     shared by every lane that shows the same."""
     made = {}
@@ -167,7 +163,7 @@ def _descriptions(model, owner, name, as_html=True):
         if not lane['columns'] and not lane.get('card_text'):
             return None
         report_type = lane['catalogue'].report_type
-        text = lane.get('card_text') or _description_text(lane['columns'], as_html)
+        text = lane.get('card_text') or _description_text(lane['columns'])
         if (report_type.pk, text) not in made:
             made[report_type.pk, text] = model.objects.create(
                 **owner, name=f'{name} {len(made) + 1}' if made else name, report_type=report_type, description=text
@@ -198,21 +194,18 @@ def _series_filter(field):
 CARD_LINE = re.compile(r'^(?P<title>.*?): \{\{ (?P<field>[\w]+) \}\}$')
 
 
-def _card_columns(description, as_html=True):
-    """The columns a lane's or a set's card text shows, read back from the text the builder writes for them: a
-    kanban card's titles escaped (``as_html``), a calendar entry's as plain text. A description written by hand in
-    the editor is not that shape, and is given as its text instead -- a rebuild could not keep it."""
+def _card_columns(description):
+    """The columns a lane's or a set's card text shows, read back from the text the builder writes for them: a line
+    each, its title escaped. (A calendar's written before its text was HTML has newlines for its lines.) A description
+    written by hand in the editor is not that shape, and is given as its text instead -- a rebuild could not keep
+    it."""
     if description is None:
         return {'columns': []}
     lines = re.split(r'<br>|\n', description.description or '')
     matched = [CARD_LINE.match(line.strip()) for line in lines if line.strip()]
     if matched and all(matched):
-        return {
-            'columns': [
-                {'column': m['field'], 'title': html.unescape(m['title']) if as_html else m['title']} for m in matched
-            ]
-        }
-    text = card_text(description.description, as_html)
+        return {'columns': [{'column': m['field'], 'title': html.unescape(m['title'])} for m in matched]}
+    text = card_text(description.description)
     if text is None:
         # Written in the editor with more than a plan can give: shown as it is, and a rebuild would lose it.
         return {'columns': [], 'card_template': description.description}

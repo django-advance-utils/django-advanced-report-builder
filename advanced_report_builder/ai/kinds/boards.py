@@ -76,8 +76,6 @@ class BoardKind(ReportKind):
     links = True
     #: Each item's settings it can give for itself, else take from the report's.
     lane_settings = ('heading', 'columns', 'link', 'colour_field', 'card_text')
-    #: Whether its cards show their text as HTML (a kanban's) or as plain text (a calendar's).
-    html_cards = True
     #: An item: "lane", "set". The most rows one can hold, and what they are called: neither pages.
     item_noun = 'item'
     max_rows = 500
@@ -151,9 +149,7 @@ def resolve_board(report, kind, resolved, catalogue, where, errors, catalogues=N
         if settings.get('card_text'):
             if 'columns' in given and given['columns']:
                 errors.append(f'{here}: give columns or card_text, not both.')
-            lane['card_text'] = card_template(
-                settings['card_text'], own, at.get('card_text', here), errors, as_html=kind.html_cards
-            )
+            lane['card_text'] = card_template(settings['card_text'], own, at.get('card_text', here), errors)
             lane['columns'] = []
         heading = settings.get('heading')
         if not heading:
