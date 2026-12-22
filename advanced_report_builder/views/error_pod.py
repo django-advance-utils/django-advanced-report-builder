@@ -38,6 +38,8 @@ class ErrorPodView(CustomBaseView):
             report_menu = self.pod_dashboard_view_menu()
         else:
             view = self.extra_kwargs.get('report_cls')(*self.args, **self.kwargs)
+            # Its menu reads the request, which a view made here (not dispatched) doesn't have yet.
+            view.request = self.request
             report_menu = view.edit_report_menu(request=self.request, chart_report_id=self.report.id, slug_str='')
         if self.enable_queries:
             self.add_menu('button_menu', 'button_group').add_items(

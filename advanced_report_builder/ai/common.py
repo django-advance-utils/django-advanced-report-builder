@@ -78,7 +78,16 @@ MAX_VERSION_NAME = 100
 COLUMN_OPTIONS = (
     'sum_by', 'group_by', 'total', 'decimal_places', 'prefix', 'align', 'filters',
     'heading', 'max_width', 'date_format', 'link_text', 'link_css', 'icon', 'delimiter', 'combine',
+    'id', 'maths', 'of', 'hidden', 'split_by',
 )  # fmt: skip
+#: A maths column's sums, as a plan names them: the column the table editor stores, and its two operands' names.
+MATHS = {
+    'add': ('rb_addition', 'first_value_column', 'second_value_column'),
+    'subtract': ('rb_subtraction', 'first_value_column', 'second_value_column'),
+    'times': ('rb_times', 'multiplicand_column', 'multiplier_column'),
+    'divide': ('rb_division', 'numerator_column', 'denominator_column'),
+    'percent': ('rb_percentage', 'numerator_column', 'denominator_column'),
+}
 
 UNCHANGED = object()
 
@@ -180,6 +189,39 @@ _COLUMN = {
                 'or latest.'
             ),
         },
+        'id': {
+            'type': ['string', 'null'],
+            'description': (
+                'table, a number_column with sum_by: a name for it (letters, digits, _) that maths columns use in of.'
+            ),
+        },
+        'maths': {
+            'type': ['string', 'null'],
+            'enum': [*MATHS, None],
+            'description': (
+                'table: a maths column, given as column "maths:<a name for it>": works out the two columns in of '
+                'for each row -- a + b, a - b, a * b, a / b, or a as a percentage of b.'
+            ),
+        },
+        'of': {
+            'type': ['array', 'null'],
+            'items': {'type': 'string'},
+            'description': (
+                'a maths column: its two columns, in order: the id of a summed column, the name of another maths '
+                'column, or a number_column.'
+            ),
+        },
+        'hidden': {
+            'type': 'boolean',
+            'description': 'a maths column: worked out but not shown, for another maths column to use.',
+        },
+        'split_by': {
+            'type': ['string', 'null'],
+            'description': (
+                'table, a number_column with sum_by: one column per value of this column_split_field -- e.g. '
+                'payments per account manager. "" takes the split off.'
+            ),
+        },
         'after_column': {
             'type': ['string', 'null'],
             'description': 'add_columns only: the column to go after -- for one already there, a move.',
@@ -252,15 +294,21 @@ def default_title(label):
     return parts[-1]
 
 
-def _columns(columns, catalogue, where, errors):
-    """``[(column id, title)]``; a column may come as a bare id, titled from its label."""
+def _columns(columns, catalogue, where, errors, maths=False):
+    """``[(column id, title)]``; a column may come as a bare id, titled from its label. ``maths``: a table's,
+    which can have maths columns."""
     result = []
     for entry in columns:
         column, title = (entry, '') if isinstance(entry, str) else (entry.get('column', ''), entry.get('title', ''))
-        if column not in catalogue.columns:
-            errors.append(f'{where}: "{column}" is not a column of this report type. Search for one.')
+        if not catalogue.is_column(column, maths):
+            if isinstance(column, str) and column.startswith('maths:'):
+                errors.append(
+                    f'{where}: "{column}": only a table has maths columns, named "maths:" and letters, digits or _.'
+                )
+            else:
+                errors.append(f'{where}: "{column}" is not a column of this report type. Search for one.')
             continue
-        result.append((column, (title or '').strip() or default_title(catalogue.columns[column])))
+        result.append((column, (title or '').strip() or default_title(catalogue.column_label(column))))
     return result
 
 

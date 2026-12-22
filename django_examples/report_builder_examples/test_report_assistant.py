@@ -42,7 +42,7 @@ from advanced_report_builder.models import (
     Target,
     TargetColour,
 )
-from advanced_report_builder.utils import split_attr
+from advanced_report_builder.utils import decode_attribute, split_attr
 from report_builder_examples.import_data import import_report_types
 from report_builder_examples.models import Company, Payment, UserProfile
 
@@ -1867,7 +1867,7 @@ class ColumnMergeTests(AssistantTestBase):
         self.assertEqual(self.attrs(table.table_fields, 'currency_amount')['currency_prefix_type'], '0')
         # Decimal places are for numbers: money is always shown to 2.
         errors = '\n'.join(self.errors(payments(columns=[{'column': 'currency_amount', 'decimal_places': 0}])))
-        self.assertIn('decimal_places need a number column; this one is currency', errors)
+        self.assertIn('decimal_places need a maths or number column; this one is currency', errors)
 
     def test_a_table_column_is_moved(self):
         report = self.build(payments(columns=['company__name', 'date', 'quantity']))['reports'][0]
@@ -2632,3 +2632,113 @@ class MultiValueCellTests(AssistantTestBase):
         self.assertIn('a percent needs numerator', text)
         self.assertIn('font_size must be', text)
         self.assertIn('column_widths gives one width per column: 2', text)
+
+
+class MathsColumnTests(AssistantTestBase):
+    """A table's maths columns (add, subtract, times, divide, percent), the ids summed columns give themselves for
+    them, hidden ones, and a summed column split into one column per value -- built, read back, changed, drawn."""
+
+    @staticmethod
+    def attrs(columns, field):
+        return next(split_attr(column) for column in columns if column['field'] == field)
+
+    def payments(self, columns):
+        return self.build(table(name='Takings', report_type='payment', columns=columns))['reports'][0]
+
+    def test_a_maths_column_works_on_summed_columns(self):
+        report = self.payments([
+            {'column': 'user_profile__full_name', 'title': 'Who'},
+            {'column': 'currency_amount', 'title': 'Taken', 'sum_by': 'sum', 'id': 'taken'},
+            {'column': 'quantity', 'title': 'Payments', 'sum_by': 'count', 'id': 'how_many'},
+            {'column': 'maths:per_payment', 'title': 'Per payment', 'maths': 'divide', 'of': ['taken', 'how_many'],
+             'decimal_places': 2, 'total': True},
+            {'column': 'maths:share', 'title': 'Share', 'maths': 'percent', 'of': ['taken', 'taken'], 'hidden': True},
+        ])  # fmt: skip
+        stored = TableReport.objects.get(pk=report.pk).table_fields
+        self.assertEqual([c['field'] for c in stored][2:], ['quantity', 'rb_division', 'rb_percentage'])
+        division = self.attrs(stored, 'rb_division')
+        self.assertEqual(decode_attribute(division['numerator_column']), 'taken')
+        self.assertEqual(decode_attribute(division['column_id']), 'per_payment')
+        self.assertEqual((division['decimal_places'], division['show_totals']), ('2', '1'))
+        self.assertNotIn('annotation_label', division)
+        self.assertEqual(self.attrs(stored, 'rb_percentage')['hidden'], '1')
+        self.assertEqual(decode_attribute(self.attrs(stored, 'currency_amount')['annotation_column_id']), 'taken')
+        read = {c['column']: c for c in existing.read(self.user, report.pk)['columns']}
+        self.assertEqual(read['maths:per_payment']['maths'], 'divide')
+        self.assertEqual(read['maths:per_payment']['of'], ['taken', 'how_many'])
+        self.assertTrue(read['maths:share']['hidden'])
+        self.assertEqual(read['currency_amount']['id'], 'taken')
+        self.assertEqual(self.draw([report]), [])
+
+        # Changed in place: the sum and its columns, the hidden one shown, a title on its own kept.
+        self.build({'report_id': report.pk, 'add_columns': [
+            {'column': 'maths:per_payment', 'title': 'Average', 'maths': 'times', 'of': ['taken', 'how_many']},
+            {'column': 'maths:share', 'title': 'Share', 'hidden': False},
+        ]})  # fmt: skip
+        stored = TableReport.objects.get(pk=report.pk).table_fields
+        times = self.attrs(stored, 'rb_times')
+        self.assertEqual(decode_attribute(times['multiplicand_column']), 'taken')
+        self.assertNotIn('numerator_column', times)
+        self.assertEqual(next(c['title'] for c in stored if c['field'] == 'rb_times'), 'Average')
+        self.assertNotIn('hidden', self.attrs(stored, 'rb_percentage'))
+        self.build({'report_id': report.pk, 'remove_columns': ['maths:share']})
+        stored = TableReport.objects.get(pk=report.pk).table_fields
+        self.assertNotIn('rb_percentage', [c['field'] for c in stored])
+        self.assertEqual(self.draw([report]), [])
+
+    def test_a_maths_column_works_on_number_columns(self):
+        report = self.payments([
+            {'column': 'date', 'title': 'Date'},
+            {'column': 'quantity', 'title': 'Quantity'},
+            {'column': 'maths:double', 'title': 'Twice', 'maths': 'add', 'of': ['quantity', 'quantity']},
+        ])  # fmt: skip
+        stored = TableReport.objects.get(pk=report.pk).table_fields
+        self.assertEqual(stored[-1]['field'], 'rb_addition')
+        self.assertEqual(self.draw([report]), [])
+        # A column worked out, or shown under a name of its own, has no path of its own to work on.
+        text = '\n'.join(self.errors(table(name='Bad', report_type='payment', columns=[
+            {'column': 'currency_amount', 'title': 'A'},
+            {'column': 'maths:x', 'title': 'X', 'maths': 'add', 'of': ['currency_amount', 'quantity']},
+        ])))  # fmt: skip
+        self.assertIn('works on "currency_amount", which is not a column of the table', text)
+
+    def test_a_summed_column_splits_into_one_per_value(self):
+        catalogue = ReportTypeCatalogue('payment')
+        self.assertIn('user_profile', catalogue.column_split_fields)
+        report = self.payments([
+            {'column': 'date', 'title': 'Month', 'group_by': 'month'},
+            {'column': 'currency_amount', 'title': 'Taken', 'sum_by': 'sum', 'split_by': 'user_profile'},
+        ])  # fmt: skip
+        stored = TableReport.objects.get(pk=report.pk).table_fields
+        self.assertEqual(self.attrs(stored, 'currency_amount')['multiple_column_field'], 'user_profile')
+        read = existing.read(self.user, report.pk)['columns']
+        self.assertEqual(read[1]['split_by'], 'user_profile')
+        self.assertEqual(self.draw([report]), [])
+        self.build({'report_id': report.pk, 'add_columns': [{'column': 'currency_amount', 'title': 'Taken',
+                                                             'split_by': ''}]})  # fmt: skip
+        stored = TableReport.objects.get(pk=report.pk).table_fields
+        self.assertNotIn('multiple_columns', self.attrs(stored, 'currency_amount'))
+
+    def test_mistakes_are_explained(self):
+        text = '\n'.join(
+            self.errors(
+                table(name='Bad', report_type='payment', columns=[
+                    {'column': 'currency_amount', 'title': 'A', 'sum_by': 'sum', 'id': 'date'},
+                    {'column': 'quantity', 'title': 'Q', 'sum_by': 'sum', 'split_by': 'nowhere'},
+                    {'column': 'maths:x', 'title': 'X', 'maths': 'divide', 'of': ['nothing', 'quantity']},
+                    {'column': 'maths:y', 'title': 'Y'},
+                    {'column': 'maths:z', 'title': 'Z', 'maths': 'add', 'of': ['quantity']},
+                    {'column': 'user_profile__full_name', 'title': 'U', 'hidden': True},
+                ]),
+                {'kind': 'bar', 'name': 'Bars', 'report_type': 'payment', 'columns': ['maths:x']},
+            )
+        )  # fmt: skip
+        for expected in (
+            'id is letters, digits and _',
+            'split_by "nowhere" is not one of its column_split_fields',
+            'works on "nothing", which is not a column of the table',
+            'maths column "maths:y" needs maths',
+            'a maths column gives of: its two columns',
+            'hidden need a maths column',
+        ):
+            self.assertIn(expected, text)

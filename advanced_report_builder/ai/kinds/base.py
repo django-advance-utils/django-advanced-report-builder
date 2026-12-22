@@ -251,6 +251,8 @@ class ReportKind:
     no_versions_reason = 'Give it items with their own filters instead.'
     #: Has columns (a table's, or what clicking through lists).
     has_columns = True
+    #: Whether its columns can be maths columns (``maths:<id>``): a table's.
+    maths_columns = False
     #: Its query is on each item (lane, set of entries), not on the report: no versions, no Standard query.
     board = False
     #: Takes options: dropdowns that narrow it to one record of something it belongs to (a company).
@@ -294,7 +296,7 @@ class ReportKind:
             'name': name,
             'catalogue': catalogue,
             'query': _query(catalogue, report.get('filters') or [], where, errors),
-            'columns': _columns(report.get('columns') or [], catalogue, where, errors),
+            'columns': _columns(report.get('columns') or [], catalogue, where, errors, self.maths_columns),
             'width': WIDTHS.get(_text(report.get('width')), WIDTHS[self.default_width]),
             'top': bool(report.get('top')),
             'versions': self.versions(report, catalogue, where, errors),
@@ -343,7 +345,9 @@ class ReportKind:
         if given and not self.has_columns:
             errors.append(f'{where}: {self.label} has no columns to change.')
             given = None
-        resolved['columns'] = _columns(given, catalogue, where, errors) if given is not None else None
+        resolved['columns'] = (
+            _columns(given, catalogue, where, errors, self.maths_columns) if given is not None else None
+        )
         resolved['column_options'] = self.column_options(
             [*(report.get('columns') or []), *(report.get('add_columns') or [])], catalogue, where, errors
         )
@@ -407,7 +411,7 @@ class ReportKind:
             given = [key for key in COLUMN_OPTIONS if option_given(entry.get(key))]
             if 'prefix' in entry and entry['prefix'] == '' and 'prefix' not in given:
                 given.append('prefix')
-            if given and entry.get('column', '') in catalogue.columns:
+            if given and catalogue.is_column(entry.get('column', ''), maths=True):
                 errors.append(
                     f'{where} column "{entry["column"]}": {", ".join(given)} are for a table\'s columns only.'
                 )
