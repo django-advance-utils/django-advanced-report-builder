@@ -70,6 +70,11 @@ def _series(spec, colour_key, stored=None, negative_key=None):
             pairs[colour_key] = item['colour']
         if negative_key and item.get('negative_colour'):
             pairs[negative_key] = item['negative_colour']
+        if item.get('split') is not None:
+            # Split anew, or not at all (an empty split): what it was split by before goes.
+            for key in SPLIT_KEYS:
+                pairs.pop(key, None)
+            pairs.update(item['split'])
         pairs['has_filter'] = '1'
         pairs['filter'] = encoded if rules_from_old and encoded else _encode(item['rules'])
         series = {**(old or {}), 'field': item.get('field') or 'id', 'title': item['label']}
@@ -508,6 +513,29 @@ class ReportKind:
 
 
 #: What a chart's series take besides a label and filters: a colour, and on a change which series it is.
+#: Where a series split into one series per value keeps how: the editor's "multiple columns".
+SPLIT_KEYS = (
+    'multiple_columns', 'multiple_column_field', 'append_column_title',
+    'positive_colour_field', 'negative_colour_field',
+)  # fmt: skip
+SPLIT_SCHEMA = {
+    'split_by': {
+        'type': ['string', 'null'],
+        'description': (
+            'this series split into one per value of what a row belongs to: one of the split_by_fields '
+            'search_report_type lists (e.g. "company" for a line per company). "" takes the split off.'
+        ),
+    },
+    'colour_field': {
+        'type': ['string', 'null'],
+        'description': 'a split series: each takes its colour from this colour_field of what it is split by.',
+    },
+    'append_title': {
+        'type': 'boolean',
+        'description': "a split series: each one's name starts with this series' label.",
+    },
+}
+
 SERIES_SCHEMA = {
     'colour': {'type': ['string', 'null'], 'description': "this series' colour, as #RRGGBB."},
     'was': {
@@ -529,12 +557,15 @@ class SeriesKind(ReportKind):
     colour_key = None
     negative_key = None
     max_items = 16  # MAX_SERIES
+    #: Whether a series can be split into one per value (SPLIT_SCHEMA): a bar or line chart's.
+    splits = False
 
     def resolve(self, report, resolved, catalogue, where, errors, catalogues=None):
         from advanced_report_builder.ai.common import series_items
 
         resolved['items'] = series_items(report, catalogue, where, errors, self.max_items)
-        self._series_settings(report, resolved['items'], None, where, errors)
+        self._series_settings(report, resolved['items'], None, where, errors, catalogue)
+        self._check_splits(resolved['items'], resolved['query'], catalogue, where, errors)
 
     def resolve_own_change(self, report, existing, resolved, catalogue, where, errors):
         from advanced_report_builder.ai.common import series_items
@@ -543,10 +574,25 @@ class SeriesKind(ReportKind):
         resolved['items'] = series_items(report, catalogue, where, errors, self.max_items) if given else None
         if resolved['items'] is not None:
             typed = getattr(existing, existing.instance_type)
-            self._series_settings(report, resolved['items'], typed.fields or [], where, errors)
+            self._series_settings(report, resolved['items'], typed.fields or [], where, errors, catalogue)
+            stored = existing.reportquery_set.order_by('order', 'pk').first()
+            query = resolved['query'] or (stored.query if stored else None)
+            self._check_splits(resolved['items'], query, catalogue, where, errors)
 
-    def _series_settings(self, report, items, stored, where, errors):
-        """Each item's colour, and on a change (``stored``, the series the chart has) the series it is."""
+    def _check_splits(self, items, query, catalogue, where, errors):
+        """Each series split into one per value has few enough values, under the report's filters and its own, to
+        read as lines or bars."""
+        from advanced_report_builder.ai.common import MAX_SERIES, check_split_size
+
+        for number, item in enumerate(items or [], start=1):
+            field = (item.get('split') or {}).get('multiple_column_field')
+            if field:
+                rules = [*((query or {}).get('rules') or []), *(item.get('rules') or [])]
+                combined = {'condition': 'AND', 'valid': True, 'rules': rules}
+                check_split_size(catalogue, field, combined, MAX_SERIES, 'series', f'{where} item {number}', errors)
+
+    def _series_settings(self, report, items, stored, where, errors, catalogue):
+        """Each item's colour and split, and on a change (``stored``, the series the chart has) the series it is."""
         from advanced_report_builder.ai.common import _colour
 
         labels = {(series.get('title') or '').strip().lower() for series in stored or []}
@@ -556,6 +602,7 @@ class SeriesKind(ReportKind):
             item['colour'] = _colour(entry.get('colour'), here, 'colour', errors)
             if self.negative_key:
                 item['negative_colour'] = _colour(entry.get('negative_colour'), here, 'negative_colour', errors)
+            item['split'] = self._split(entry, catalogue, here, errors)
             was = (entry.get('was') or '').strip()
             if (was or entry.get('keep_filter')) and stored is None:
                 errors.append(f'{here}: was and keep_filter are for changing a chart; this one is new.')
@@ -571,6 +618,44 @@ class SeriesKind(ReportKind):
                     errors.append(f'{here}: give keep_filter or filters, not both.')
             item['was'] = was or None
             item['keep_filter'] = bool(entry.get('keep_filter'))
+
+    def _split(self, entry, catalogue, where, errors):
+        """How a series is split into one per value, as its data_attr keeps it: {} for not split, None when the
+        plan doesn't say (a series the chart has keeps its own)."""
+        keys = ['split_by', 'colour_field', 'append_title', *(['negative_colour_field'] if self.negative_key else [])]
+        given = [key for key in keys if entry.get(key) not in (None, False)]
+        if not self.splits:
+            if given:
+                errors.append(f"{where}: {', '.join(given)} are for a bar or line chart's series.")
+            return None
+        if 'split_by' not in entry or entry['split_by'] is None:
+            if given:
+                errors.append(f'{where}: {", ".join(given)} need split_by: what the series is split by.')
+            return None
+        split = entry['split_by']
+        if split == '':
+            return {}
+        if split not in catalogue.split_by_fields:
+            errors.append(
+                f'{where}: split_by "{split}" is not one of its split_by_fields: '
+                f'{", ".join(catalogue.split_by_fields) or "none"}.'
+            )
+            return None
+        pairs = {'multiple_columns': '1', 'multiple_column_field': split}
+        if entry.get('append_title'):
+            pairs['append_column_title'] = '1'
+        for key, stored in (
+            ('colour_field', 'positive_colour_field'),
+            ('negative_colour_field', 'negative_colour_field'),
+        ):
+            field = entry.get(key)
+            if not field:
+                continue
+            if field not in catalogue.colour_fields:
+                errors.append(f'{where}: {key} "{field}" is not one of its colour_fields. Search for one.')
+                continue
+            pairs[stored] = field
+        return pairs
 
     def series(self, spec, stored=None):
         return _series(spec, self.colour_key, stored, self.negative_key)
@@ -588,5 +673,13 @@ class SeriesKind(ReportKind):
                 item['colour'] = f'#{attributes[self.colour_key]}'
             if self.negative_key and attributes.get(self.negative_key):
                 item['negative_colour'] = f'#{attributes[self.negative_key]}'
+            if attributes.get('multiple_columns') == '1' and attributes.get('multiple_column_field'):
+                item['split_by'] = attributes['multiple_column_field']
+                for key, name in (('positive_colour_field', 'colour_field'),
+                                  ('negative_colour_field', 'negative_colour_field')):  # fmt: skip
+                    if attributes.get(key):
+                        item[name] = attributes[key]
+                if attributes.get('append_column_title') == '1':
+                    item['append_title'] = True
             items.append(item)
         return {'items': items}

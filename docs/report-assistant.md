@@ -38,7 +38,7 @@ lists which columns are `number_columns`, `currency_columns`, `date_columns` and
 | `delimiter` | many text, many dates | `comma`, `semicolon`, `pipe`, `dash` or `space` between the values |
 | `combine` | many yes/no, many dates | Yes/no: `any`, `all` or `list`. Dates: `list`, `earliest` or `latest` |
 | `id` | number, currency, with `sum_by` | A name for the column that maths columns use in `of` |
-| `split_by` | number, currency, with `sum_by` | One column per value of a `column_split_field`, e.g. payments per account manager; `""` takes the split off |
+| `split_by` | number, currency, with `sum_by` | One column per value of a `split_by_field`, e.g. payments per account manager; `""` takes the split off |
 | `maths`, `of` | maths | The sum (`add`, `subtract`, `times`, `divide` or `percent`) and the two columns it works on, in order |
 | `hidden` | maths | Worked out but not shown, for another maths column to use |
 
@@ -135,6 +135,11 @@ stages, widest first. Each is a label and the filters it adds to the report's. E
 An existing chart can have any of these changed in place. Given a new `value` or `field` without `items`, its series
 keep their labels, filters and colours and add up the new way. `read_report` gives every setting, and each series'
 `field` when it adds one up.
+
+A bar or line chart's series can give `split_by`, one of the type's `split_by_fields`, to become one series per
+value: a line per account manager, say. A split series can take each one's colour from a `colour_field` of what it is
+split by (a bar's below zero from `negative_colour_field`), and `append_title` starts each one's name with the
+series' label. `split_by: ""` takes a split off; a series given again without `split_by` keeps its own.
 
 Each series (or slice, or stage) can give `colour` as `#RRGGBB`; a bar's can give `negative_colour` too, for its
 bars below zero. One with none takes the next palette colour. A change that gives `items` gives the whole list, and

@@ -218,7 +218,7 @@ _COLUMN = {
         'split_by': {
             'type': ['string', 'null'],
             'description': (
-                'table, a number_column with sum_by: one column per value of this column_split_field -- e.g. '
+                'table, a number_column with sum_by: one column per value of this split_by_field -- e.g. '
                 'payments per account manager. "" takes the split off.'
             ),
         },
@@ -273,6 +273,24 @@ def _colour(value, where, label, errors):
         errors.append(f'{where}: {label} must be a colour as #RRGGBB, not "{value}".')
         return None
     return match.group(1).upper()
+
+
+def check_split_size(catalogue, field, query, limit, noun, where, errors):
+    """A split into one column or series per value of ``field`` that would have more than ``limit`` under ``query``
+    is a mistake to point out: past that it can't be read."""
+    from django.db import transaction
+
+    try:
+        # In a savepoint: a query the database refuses would otherwise leave the caller's transaction aborted.
+        with transaction.atomic():
+            values = catalogue.queryset(query).order_by().values(field).distinct()[: limit + 1].count()
+    except Exception:  # noqa: BLE001 -- a split we cannot count is left to the render check
+        return
+    if values > limit:
+        errors.append(
+            f'{where}: split_by "{field}" makes more than {limit} {noun} under these filters, too many to read. '
+            'Narrow it with filters, or split by something with fewer values.'
+        )
 
 
 def _checked(ids, known, noun, where, errors):

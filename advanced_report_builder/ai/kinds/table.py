@@ -27,6 +27,7 @@ from advanced_report_builder.ai.common import (
     _columns,
     _is_id,
     _link,
+    check_split_size,
     default_title,
     option_given,
 )
@@ -319,10 +320,10 @@ def _maths_options(given, off, kind, catalogue, here, errors, attributes):
         split = given['split_by']
         if split == '':
             attributes += [f'multiple_columns-{REMOVE}', f'multiple_column_field-{REMOVE}']
-        elif split not in catalogue.column_split_fields:
+        elif split not in catalogue.split_by_fields:
             errors.append(
-                f'{here}: split_by "{split}" is not one of its column_split_fields: '
-                f'{", ".join(catalogue.column_split_fields) or "none"}.'
+                f'{here}: split_by "{split}" is not one of its split_by_fields: '
+                f'{", ".join(catalogue.split_by_fields) or "none"}.'
             )
             return False
         else:
@@ -520,6 +521,14 @@ def changed_columns(spec, stored):
 
 def has_column_changes(spec):
     return spec['columns'] is not None or bool(spec.get('add_columns')) or bool(spec.get('remove_columns'))
+
+
+def _check_split_columns(column_options, query, catalogue, where, errors):
+    """Each column the plan splits into one per value has few enough values under the report's filters."""
+    for column, attributes in column_options.items():
+        field = _pairs(attributes).get('multiple_column_field')
+        if field and field != REMOVE:
+            check_split_size(catalogue, field, query, MAX_PIVOT_VALUES, 'columns', f'{where} column "{column}"', errors)
 
 
 def _check_pivot_size(catalogue, pivot, query, where, errors):
@@ -732,6 +741,7 @@ class TableKind(ReportKind):
                 resolved['columns'].insert(0, (column, default_title(catalogue.link_fields[column])))
         _check_grouping(resolved['columns'], resolved['column_options'], catalogue, where, errors)
         _check_maths([c for c, _ in resolved['columns']], resolved['column_options'], catalogue, where, errors)
+        _check_split_columns(resolved['column_options'], resolved['query'], catalogue, where, errors)
         resolved['pivots'] = _checked(report.get('pivots') or [], catalogue.pivots, 'pivot', where, errors)
         for pivot in resolved['pivots']:
             _check_pivot_size(catalogue, pivot, resolved['query'], where, errors)
@@ -749,6 +759,7 @@ class TableKind(ReportKind):
         resolved['pivots'] = _checked(pivots, catalogue.pivots, 'pivot', where, errors) if pivots is not None else None
         stored = existing.reportquery_set.order_by('order', 'pk').first()
         query = resolved['query'] or (stored.query if stored else None)
+        _check_split_columns(resolved['column_options'], query, catalogue, where, errors)
         for pivot in resolved['pivots'] or []:
             _check_pivot_size(catalogue, pivot, query, where, errors)
         stored_pivots = [p['field'] for p in existing.tablereport.pivot_fields or []]

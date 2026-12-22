@@ -222,7 +222,7 @@ class ReportTypeCatalogue:
         return False
 
     @cached_property
-    def column_split_fields(self):
+    def split_by_fields(self):
         """What a table's summed column can be split by, one column per value (the editor's "multiple columns"):
         what a row belongs to whose report builder says how to title its columns."""
         split = {}
@@ -358,8 +358,9 @@ class ReportTypeCatalogue:
             # What a tile's style shows: the first item (any of model_fields), or segments (split_fields).
             'model_fields': _first({k: v for k, v in self.model_fields.items() if matches(k, v)}, limit),
             'split_fields': _first({k: v for k, v in self.split_fields.items() if matches(k, v)}, limit),
-            # What a table's summed column can be split by, one column per value (its split_by).
-            'column_split_fields': _first({k: v for k, v in self.column_split_fields.items() if matches(k, v)}, limit),
+            # What a table's summed column, or a bar or line chart's series, can be split by: one column or series
+            # per value (their split_by).
+            'split_by_fields': _first({k: v for k, v in self.split_by_fields.items() if matches(k, v)}, limit),
             # What a report's options can narrow it to one of (each option's field).
             'option_fields': _first(
                 {k: v['label'] for k, v in self.option_fields.items() if matches(k, v['label'])}, limit
