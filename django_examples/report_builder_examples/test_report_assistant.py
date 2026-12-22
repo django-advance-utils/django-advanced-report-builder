@@ -2192,3 +2192,80 @@ class VersionAndTileChangeTests(AssistantTestBase):
         )
         self.assertIn('To add one, give new: true', text)
         self.assertIn('this would take out every tile', text)
+
+
+class ReportSettingsTests(AssistantTestBase):
+    """What the report editors set beyond columns and filters: tags and notes on any report, and a table's record
+    navigation, New Version button, clickable rows and collapsed pivots -- set, read back and put back by Undo."""
+
+    def setUp(self):
+        super().setUp()
+        ReportTag.objects.create(name='Finance', slug='finance', order=1)
+        ReportTag.objects.create(name='Sales', slug='sales', order=2)
+
+    def test_a_new_table_takes_tags_notes_and_switches(self):
+        report = self.build(
+            table(
+                tags=['finance', 'Sales'],
+                notes='For the Monday meeting.',
+                record_nav=False,
+                allow_new_version=True,
+                row_link='collink_1',
+                pivots=['tags', 'importance_choice'],
+                collapsed_pivots=['importance_choice'],
+            )
+        )['reports'][0]
+        typed = TableReport.objects.get(pk=report.pk)
+        self.assertEqual(sorted(typed.report_tags.values_list('name', flat=True)), ['Finance', 'Sales'])
+        self.assertTrue(typed.notes.startswith('For the Monday meeting.\n\n[ai-report:'))
+        self.assertEqual(
+            (typed.record_nav, typed.allow_new_version, typed.has_clickable_rows, typed.link_field),
+            (False, True, True, 'collink_1'),
+        )
+        described = existing.read(self.user, report.pk)
+        self.assertEqual(described['notes'], 'For the Monday meeting.')
+        self.assertEqual(described['collapsed_pivots'], ['importance_choice'])
+        self.assertEqual((described['row_link'], described['tags']), ('collink_1', ['Finance', 'Sales']))
+        self.assertEqual(self.draw([report]), [])
+
+    def test_a_change_sets_them_and_undo_puts_them_back(self):
+        report = self.build(table(pivots=['tags']))['reports'][0]
+        TableReport.objects.filter(pk=report.pk).update(
+            pivot_fields=[{'field': 'tags', 'title': 'My tags', 'data_attr': 'collapsed-0'}]
+        )
+        made = self.build(
+            {
+                'report_id': report.pk,
+                'tags': ['Sales'],
+                'notes': 'Checked.',
+                'record_nav': False,
+                'row_link': False,
+                'collapsed_pivots': ['tags'],
+            }
+        )
+        typed = TableReport.objects.get(pk=report.pk)
+        self.assertEqual(list(typed.report_tags.values_list('name', flat=True)), ['Sales'])
+        # The marker it was built with stays, after the notes.
+        self.assertTrue(typed.notes.startswith('Checked.\n\n[ai-report:'))
+        self.assertFalse(typed.record_nav)
+        # Its title from the editor kept, now collapsed.
+        self.assertEqual(typed.pivot_fields, [{'field': 'tags', 'title': 'My tags', 'data_attr': 'collapsed-1'}])
+        builder.undo([], made['snapshots'], layout_changes=made['layout_changes'])
+        typed = TableReport.objects.get(pk=report.pk)
+        self.assertEqual(list(typed.report_tags.all()), [])
+        self.assertTrue(typed.record_nav)
+        self.assertEqual(typed.pivot_fields[0]['data_attr'], 'collapsed-0')
+
+    def test_mistakes_are_explained(self):
+        text = '\n'.join(
+            self.errors(
+                table(tags=['Nope'], row_link='name', collapsed_pivots=['tags']),
+                payments(columns=['date'], allow_new_version='yes'),
+                {**tiles(), 'allow_new_version': True},
+            )
+        )
+        self.assertIn('there is no tag Nope (the tags: Finance, Sales)', text)
+        self.assertIn('row_link "name" is not a link_field', text)
+        self.assertIn('collapsed_pivots names tags, not pivots of this table', text)
+        self.assertIn('allow_new_version must be true or false', text)
+        self.assertIn('a tile report has no allow_new_version', text)

@@ -16,7 +16,7 @@ from django.conf import settings
 from django.db import close_old_connections, transaction
 from django.urls import reverse
 
-from advanced_report_builder.ai import builder, catalogue, existing, plan, rules, verify
+from advanced_report_builder.ai import builder, catalogue, existing, plan, report_settings, rules, verify
 from advanced_report_builder.ai.common import _FILTER
 from report_builder_examples.models import AssistantChat, AssistantSettings
 
@@ -98,6 +98,11 @@ def tools():
                 'The targets a tile is measured against, or a line chart draws (monthly ones): slug, name, type and '
                 'period.'
             ),
+            'input_schema': _object({}),
+        },
+        {
+            'name': 'list_tags',
+            'description': 'The tags a report can be filed under in the list of reports, by name.',
             'input_schema': _object({}),
         },
         {
@@ -187,6 +192,9 @@ class Turn:
     def list_targets(self, inputs):
         return catalogue.targets(), 'Listed the targets'
 
+    def list_tags(self, inputs):
+        return report_settings.tag_names(), 'Listed the tags'
+
     def find_existing(self, inputs):
         return existing.find(self.user, inputs.get('text', '')), f'Looked for "{inputs.get("text", "")}"'
 
@@ -254,8 +262,8 @@ class Turn:
 
 
 TOOL_NAMES = {
-    'list_report_types', 'search_report_type', 'list_values', 'count_rows', 'list_targets', 'find_existing',
-    'read_report', 'submit_plan',
+    'list_report_types', 'search_report_type', 'list_values', 'count_rows', 'list_targets', 'list_tags',
+    'find_existing', 'read_report', 'submit_plan',
 }  # fmt: skip
 
 

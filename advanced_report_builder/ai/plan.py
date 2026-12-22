@@ -13,7 +13,7 @@ filters, versions, widths -- and what a plan does to a dashboard: placing, repla
 
 import json
 
-from advanced_report_builder.ai import dashboards, kinds
+from advanced_report_builder.ai import dashboards, kinds, report_settings
 from advanced_report_builder.ai.common import (
     _COLUMN,
     _FILTER,
@@ -128,6 +128,7 @@ def plan_schema():
                         },
                         'top': {'type': 'boolean', 'description': 'Put at the top of the dashboard (headline tiles).'},
                         'options': OPTIONS_SCHEMA,
+                        **report_settings.SCHEMA,
                         'shared': {
                             'type': ['boolean', 'null'],
                             'description': (
@@ -254,6 +255,7 @@ def resolve_plan(plan, user=None, catalogues=None):
             kinds.check_owned(report, kind, where, errors)
             spec = kind.resolve_change(report, existing, catalogue, where, errors)
             spec['shared'] = _shared(report, where, errors)
+            spec['report_settings'] = report_settings.resolve(report, kind, catalogue, where, errors)
             if spec['shared'] is False and not existing.dashboardreport_set.exists():
                 errors.append(f'{where}: it is on no dashboard, so with shared false nothing would show it.')
             resolved.append({**spec, 'options': kind.resolve_options(report, catalogue, where, errors)})
@@ -263,6 +265,7 @@ def resolve_plan(plan, user=None, catalogues=None):
             # A kind without options refuses them without needing a report type to check them against.
             spec['options'] = kind.resolve_options(report, catalogue, where, errors)
         spec['shared'] = _shared(report, where, errors)
+        spec['report_settings'] = report_settings.resolve(report, kind, catalogue, where, errors)
         if spec['shared'] is False and not (plan.get('dashboard_id') or plan.get('dashboard_name')):
             errors.append(f'{where}: a report not shared is only on its dashboards; give it one, or leave shared out.')
         resolved.append({**spec, 'source_index': index})

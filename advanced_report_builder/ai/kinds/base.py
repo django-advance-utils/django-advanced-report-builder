@@ -182,6 +182,8 @@ class ReportKind:
     editable = True
     #: What a plan can change of one in place, as ``find`` tells the model; None for everything a plan can give.
     editable_summary = None
+    #: The report editor's switches it has, from ``report_settings.FLAGS``, and ``row_link`` for rows that open records.
+    flags = ()
     #: Has saved versions (a dropdown of named filters). Not where each item is already its own filter.
     has_versions = True
     #: Why it has none, for the model, when ``has_versions`` is False.
@@ -469,6 +471,9 @@ class ReportKind:
             from advanced_report_builder.ai.options import describe_options
 
             described['options'] = describe_options(report)
+        from advanced_report_builder.ai import report_settings
+
+        described.update(report_settings.read(report, self))
         described.update(self.read(report, typed))
         return described
 

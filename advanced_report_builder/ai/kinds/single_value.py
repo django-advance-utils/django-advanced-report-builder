@@ -522,6 +522,7 @@ class TilesKind(BreakdownColumns, ReportKind):
 
     kind = 'tiles'
     instance_type = 'singlevaluereport'
+    flags = ('record_nav',)
     label = 'a tile report'
     plural = 'tiles'
     description = 'one value per tile: a count, sum, percentage or average'

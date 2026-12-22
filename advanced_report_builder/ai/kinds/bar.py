@@ -29,6 +29,7 @@ DATE_SETTINGS = ('date_field', 'period', 'end_date_field', 'show_blank_dates')
 class BarKind(BreakdownColumns, ChartKind):
     kind = 'bar'
     instance_type = 'barchartreport'
+    flags = ('record_nav',)
     label = 'a bar chart'
     plural = 'bar charts'
     description = 'a bar per date period, or per value of a field; one coloured series each, counted or added up'
