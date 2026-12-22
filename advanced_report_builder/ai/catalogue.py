@@ -8,6 +8,7 @@ the assistant makes out of them is one a person could have made in the editor --
 is copied from the builder's own definition, never written by the model.
 """
 
+import re
 from functools import cached_property
 
 from django.apps import apps
@@ -71,6 +72,11 @@ def targets():
         }
         for target in Target.objects.order_by('name')
     ]
+
+
+#: A table's maths column, as a plan names it: ``maths:`` and the id it gives itself.
+MATHS_PREFIX = 'maths:'
+MATHS_ID = re.compile(r'^[A-Za-z][A-Za-z0-9_]{0,39}$')
 
 
 class ReportTypeCatalogue:
@@ -193,10 +199,71 @@ class ReportTypeCatalogue:
                 ranges[field_id] = (f'{field_id}_min', f'{field_id}_max')
         return ranges
 
+    def is_column(self, key, maths=False):
+        """Whether ``key`` names a column: one of the type's, or -- ``maths``, in a table -- a maths column."""
+        return key in self.columns or (maths and self.is_maths(key))
+
+    @staticmethod
+    def is_maths(key):
+        return isinstance(key, str) and key.startswith(MATHS_PREFIX) and bool(MATHS_ID.match(key[len(MATHS_PREFIX) :]))
+
+    def column_label(self, key):
+        return 'Maths' if self.is_maths(key) else self.columns[key]
+
+    def is_free_id(self, name):
+        """Whether ``name`` can be a column's id: a maths column would read one of the model's own fields as that
+        field rather than as the column (check_mathematical_operand)."""
+        if name in self.columns:
+            return False
+        try:
+            self.model._meta.get_field(name)
+        except FieldDoesNotExist:
+            return True
+        return False
+
+    @cached_property
+    def column_split_fields(self):
+        """What a table's summed column can be split by, one column per value (the editor's "multiple columns"):
+        what a row belongs to whose report builder says how to title its columns."""
+        split = {}
+
+        def walk(builder, model_here, prefix, title, came_from):
+            for include_field, include in (getattr(builder, 'includes', None) or {}).items():
+                app_label, model_name, class_name = include['model'].split('.')
+                model = apps.get_model(app_label, model_name)
+                if model == came_from or prefix.count('__') >= 2:
+                    continue
+                included = get_report_builder_class(model=model, class_name=class_name)
+                if getattr(included, 'default_multiple_column_fields', None):
+                    split[f'{prefix}{include_field}'] = f'{title}{include["title"]}'
+                walk(included, model, f'{prefix}{include_field}__', f'{title}{include["title"]} -> ', model_here)
+
+        walk(self.builder_class, self.model, '', '', None)
+        return split
+
+    @cached_property
+    def maths_operands(self):
+        """The number columns a maths column can work on row by row, as {column id: its database path}: those
+        that are a field of the model, not worked out, under their own path (the report checks the path is one it
+        offers)."""
+        operands = {}
+        for column in self.number_fields:
+            try:
+                django_field, _, _, path = self._mixin.get_field_details(
+                    base_model=self.model, field=column, report_builder_class=self.builder_class
+                )
+            except (ReportError, LookupError, AttributeError, FieldDoesNotExist):
+                continue
+            if django_field is not None and path == column:
+                operands[column] = path
+        return operands
+
     def column_kind(self, field_id):
         """What a column holds, which decides the options it can have in a table: ``date`` (grouped by a
         period), ``currency`` and ``number`` (summed, averaged, totalled...), ``link``; ``many_text``, ``many_yes_no``
         or ``many_date`` for one listing several records' values; or ``other``. In the table editor's order."""
+        if self.is_maths(field_id):
+            return 'maths'
         if field_id not in self._kinds:
             try:
                 django_field, column, _, _ = self._mixin.get_field_details(
@@ -291,6 +358,8 @@ class ReportTypeCatalogue:
             # What a tile's style shows: the first item (any of model_fields), or segments (split_fields).
             'model_fields': _first({k: v for k, v in self.model_fields.items() if matches(k, v)}, limit),
             'split_fields': _first({k: v for k, v in self.split_fields.items() if matches(k, v)}, limit),
+            # What a table's summed column can be split by, one column per value (its split_by).
+            'column_split_fields': _first({k: v for k, v in self.column_split_fields.items() if matches(k, v)}, limit),
             # What a report's options can narrow it to one of (each option's field).
             'option_fields': _first(
                 {k: v['label'] for k, v in self.option_fields.items() if matches(k, v['label'])}, limit

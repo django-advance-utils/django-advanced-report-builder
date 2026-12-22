@@ -7,6 +7,7 @@ import re
 
 from django.db import transaction
 
+from advanced_report_builder.ai.catalogue import MATHS_ID, MATHS_PREFIX
 from advanced_report_builder.ai.common import (
     _COLUMN,
     ALIGNS,
@@ -16,6 +17,7 @@ from advanced_report_builder.ai.common import (
     DATE_FORMATS,
     DATE_TIME_FORMATS,
     DELIMITERS,
+    MATHS,
     MAX_PIVOT_VALUES,
     PAGE_LENGTHS,
     PERIODS,
@@ -33,15 +35,20 @@ from advanced_report_builder.ai.rules import _rules
 from advanced_report_builder.models import TableReport
 from advanced_report_builder.utils import decode_attribute, encode_attribute, split_attr
 
-ALL_KINDS = ('date', 'currency', 'number', 'link', 'many_text', 'many_yes_no', 'many_date', 'other')
+ALL_KINDS = ('date', 'currency', 'number', 'link', 'many_text', 'many_yes_no', 'many_date', 'other', 'maths')
 
 #: What each option of a table column needs the column to be.
 COLUMN_OPTION_KINDS = {
     'sum_by': ('number', 'currency'),
-    'total': ('number', 'currency'),
+    'total': ('number', 'currency', 'maths'),
     # A currency column is always shown to 2 places: the editor has no decimal places for one.
-    'decimal_places': ('number',),
-    'align': ('number', 'currency'),
+    'decimal_places': ('number', 'maths'),
+    'align': ('number', 'currency', 'maths'),
+    'id': ('number', 'currency'),
+    'split_by': ('number', 'currency'),
+    'maths': ('maths',),
+    'of': ('maths',),
+    'hidden': ('maths',),
     'filters': ('number', 'currency'),
     'prefix': ('currency',),
     'group_by': ('date',),
@@ -103,7 +110,8 @@ def resolve_column_changes(report, stored_fields, catalogue, resolved, where, er
     removed = report.get('remove_columns') or []
     resolved['add_columns'] = []
     resolved['remove_columns'] = []
-    stored = {field['field']: field.get('data_attr', '') for field in stored_fields or []}
+    stored_fields = keyed(stored_fields)
+    stored = {field['field']: field.get('data_attr', '') for field in stored_fields}
     resolved['column_options'] = with_currency_totals(
         resolved['column_options'], [*(report.get('columns') or []), *added], catalogue, existing=stored
     )
@@ -113,6 +121,11 @@ def resolve_column_changes(report, stored_fields, catalogue, resolved, where, er
             options = {column: merge_attributes(stored.get(column, ''), resolved['column_options'].get(column))
                        for column, _ in resolved['columns']}  # fmt: skip
             _check_grouping(resolved['columns'], options, catalogue, where, errors)
+            _check_maths([column for column, _ in resolved['columns']], options, catalogue, where, errors)
+        elif table:
+            options = {column: merge_attributes(attributes, resolved['column_options'].get(column))
+                       for column, attributes in stored.items()}  # fmt: skip
+            _check_maths(list(stored), options, catalogue, where, errors)
         return
     if resolved['columns'] is not None:
         errors.append(f'{where}: give columns (the whole list), or add_columns and remove_columns, not both.')
@@ -125,9 +138,11 @@ def resolve_column_changes(report, stored_fields, catalogue, resolved, where, er
             resolved['remove_columns'].append(column)
     left = [column for column in having if column not in resolved['remove_columns']]
     known = [
-        entry for entry in added if (entry if isinstance(entry, str) else entry.get('column', '')) in catalogue.columns
+        entry
+        for entry in added
+        if catalogue.is_column(entry if isinstance(entry, str) else entry.get('column', ''), maths=table)
     ]
-    for entry, (column, title) in zip(known, _columns(added, catalogue, where, errors), strict=True):
+    for entry, (column, title) in zip(known, _columns(added, catalogue, where, errors, table), strict=True):
         after = entry.get('after_column') if isinstance(entry, dict) else None
         first = bool(entry.get('first')) if isinstance(entry, dict) else False
         if after and first:
@@ -152,6 +167,7 @@ def resolve_column_changes(report, stored_fields, catalogue, resolved, where, er
         options = {column: merge_attributes(stored.get(column, ''), resolved['column_options'].get(column))
                    for column in left}  # fmt: skip
         _check_grouping([(column, '') for column in left], options, catalogue, where, errors)
+        _check_maths(left, options, catalogue, where, errors)
 
 
 #: The options a column entry may give besides its id and title.
@@ -168,17 +184,17 @@ def _column_options(entries, catalogue, where, errors):
         if 'prefix' in entry and entry['prefix'] == '':
             given['prefix'] = ''
         # False is an answer for these: take a total off, hide a heading, a link's text no icon.
-        off = {key for key in ('total', 'heading', 'icon') if entry.get(key) is False}
+        off = {key for key in ('total', 'heading', 'icon', 'hidden') if entry.get(key) is False}
         given.pop('heading', None)
         if entry.get('heading') is True:
             given['heading'] = True
-        for key in ('link_text', 'date_format'):
+        for key in ('link_text', 'date_format', 'split_by'):
             if entry.get(key) == '':
                 given[key] = ''
         if not given and not off:
             continue
         column = entry.get('column', '')
-        if column not in catalogue.columns:
+        if not catalogue.is_column(column, maths=True):
             continue  # Reported by _columns.
         here = f'{where} column "{column}"'
         if column in options:
@@ -186,7 +202,7 @@ def _column_options(entries, catalogue, where, errors):
             continue
         kind = catalogue.column_kind(column)
         # total false on a column that can't have one is no mistake: there is none to take off.
-        wrong = [key for key in [*given, *(off - {'total'})] if kind not in COLUMN_OPTION_KINDS[key]]
+        wrong = [key for key in [*given, *(off - {'total', 'hidden'})] if kind not in COLUMN_OPTION_KINDS[key]]
         if wrong:
             needs = ' or '.join(sorted({k for key in wrong for k in COLUMN_OPTION_KINDS[key]}))
             errors.append(f'{here}: {", ".join(wrong)} need a {needs} column; this one is {kind}.')
@@ -274,6 +290,8 @@ def _column_options(entries, catalogue, where, errors):
             attributes.append(f'currency_prefix_type-{kind_of_prefix}')
             if kind_of_prefix == 2:
                 attributes.append(f'currency_prefix-{encode_attribute(prefix)}')
+        if not _maths_options(given, off, kind, catalogue, here, errors, attributes):
+            continue
         if 'filters' in given:
             if 'sum_by' not in given:
                 errors.append(f'{here}: filters count or add up only some rows, so they need sum_by too.')
@@ -285,6 +303,125 @@ def _column_options(entries, catalogue, where, errors):
     return options
 
 
+def _maths_options(given, off, kind, catalogue, here, errors, attributes):
+    """A column's id, split and maths settings added to ``attributes``; False, with the problem added, if any is
+    wrong. Whether a maths column's operands are columns of the table is checked with all its columns
+    (``_check_maths``)."""
+    if 'id' in given:
+        name = str(given['id'])
+        if not MATHS_ID.match(name) or not catalogue.is_free_id(name):
+            errors.append(
+                f'{here}: id is letters, digits and _, starting with a letter, and not a field of the report type.'
+            )
+            return False
+        attributes.append(f'annotation_column_id-{encode_attribute(name)}')
+    if 'split_by' in given:
+        split = given['split_by']
+        if split == '':
+            attributes += [f'multiple_columns-{REMOVE}', f'multiple_column_field-{REMOVE}']
+        elif split not in catalogue.column_split_fields:
+            errors.append(
+                f'{here}: split_by "{split}" is not one of its column_split_fields: '
+                f'{", ".join(catalogue.column_split_fields) or "none"}.'
+            )
+            return False
+        else:
+            attributes += ['multiple_columns-1', f'multiple_column_field-{split}']
+    if kind != 'maths':
+        return True
+    if 'maths' in given:
+        if given['maths'] not in MATHS:
+            errors.append(f'{here}: maths must be one of {", ".join(MATHS)}.')
+            return False
+        field, first, second = MATHS[given['maths']]
+        # The operands under the names this sum stores them by; any under another sum's names go.
+        others = {name for _, *names in MATHS.values() for name in names} - {first, second}
+        attributes += [f'rb_field-{field}', *(f'{name}-{REMOVE}' for name in sorted(others))]
+        of = given.get('of')
+        if not isinstance(of, list) or len(of) != 2 or not all(isinstance(o, str) and o for o in of):
+            errors.append(f'{here}: a maths column gives of: its two columns, in order.')
+            return False
+        attributes += [f'{first}-{encode_attribute(of[0])}', f'{second}-{encode_attribute(of[1])}']
+    elif 'of' in given:
+        errors.append(f'{here}: give maths with of, as the sum says which is which.')
+        return False
+    if given.get('hidden'):
+        attributes.append('hidden-1')
+    elif 'hidden' in off:
+        attributes.append(f'hidden-{REMOVE}')
+    return True
+
+
+def keyed(columns):
+    """Stored columns with each maths column under its plan name (``maths:<id>``) and its sum in ``rb_field``:
+    two maths columns of the same sum are both stored as that sum."""
+    result = []
+    for index, column in enumerate(columns or []):
+        if column.get('field') in MATHS_FIELDS:
+            pairs = _pairs(column.get('data_attr', ''))
+            name = decode_attribute(pairs['column_id']) if pairs.get('column_id') else f'{column["field"]}_{index}'
+            column = {
+                **column,
+                'field': f'{MATHS_PREFIX}{name}',
+                'data_attr': merge_attributes(column.get('data_attr', ''), f'rb_field-{column["field"]}'),
+            }
+        result.append(column)
+    return result
+
+
+def unkeyed(columns):
+    """Columns as the table editor stores them: each maths column as its sum, named by its column id."""
+    result = []
+    for column in columns:
+        if column['field'].startswith(MATHS_PREFIX):
+            pairs = _pairs(column.get('data_attr', ''))
+            field = pairs.pop('rb_field')
+            pairs['column_id'] = encode_attribute(column['field'][len(MATHS_PREFIX) :])
+            # The editor stores a maths column's alignment and decimal places always: right, and 2 for a percentage.
+            pairs.setdefault('alignment', '2')
+            pairs.setdefault('decimal_places', '2' if field == 'rb_percentage' else '0')
+            column = {**column, 'field': field, 'data_attr': '-'.join(f'{k}-{v}' for k, v in pairs.items())}
+        result.append(column)
+    return result
+
+
+MATHS_FIELDS = {field for field, _, _ in MATHS.values()}
+MATHS_NAMES = {field: name for name, (field, _, _) in MATHS.items()}
+
+
+def _check_maths(columns, options, catalogue, where, errors):
+    """Each maths column of a table, with ``options`` its attributes as they will be, says its sum, and works on
+    two of the table's other columns: a summed column's id, another maths column, or a number column."""
+    ids = {}
+    for column in columns:
+        pairs = _pairs(options.get(column, ''))
+        if column.startswith(MATHS_PREFIX):
+            ids[column[len(MATHS_PREFIX) :]] = column
+        elif pairs.get('annotation_column_id'):
+            name = decode_attribute(pairs['annotation_column_id'])
+            if name in ids:
+                errors.append(f'{where}: two columns are named "{name}"; give each its own id.')
+            ids[name] = column
+    for column in columns:
+        if not column.startswith(MATHS_PREFIX):
+            continue
+        pairs = _pairs(options.get(column, ''))
+        if pairs.get('rb_field') not in MATHS_FIELDS:
+            errors.append(f'{where}: maths column "{column}" needs maths (the sum) and of (its two columns).')
+            continue
+        _, first, second = MATHS[MATHS_NAMES[pairs['rb_field']]]
+        for name in (pairs.get(first), pairs.get(second)):
+            operand = decode_attribute(name) if name else ''
+            if operand == column[len(MATHS_PREFIX) :]:
+                errors.append(f'{where}: maths column "{column}" cannot work on itself.')
+            elif operand not in ids and operand not in catalogue.maths_operands.values():
+                named = ', '.join(sorted(ids)) or 'none yet: give a summed column an id'
+                errors.append(
+                    f'{where}: maths column "{column}" works on "{operand}", which is not a column of the table '
+                    f"by id ({named}) or a number_column of the report type's own."
+                )
+
+
 def with_currency_totals(column_options, entries, catalogue, existing=None):
     """``column_options`` with a total line under each currency column in ``entries`` that is new (not one of
     ``existing``, {column: its stored attributes}, which keep what they have) and isn't given ``total: false``: an
@@ -293,7 +430,7 @@ def with_currency_totals(column_options, entries, catalogue, existing=None):
     existing = existing or {}
     for entry in entries or ():
         column = entry if isinstance(entry, str) else entry.get('column', '') if isinstance(entry, dict) else ''
-        if column in existing or column not in catalogue.columns or catalogue.column_kind(column) != 'currency':
+        if column in existing or not catalogue.is_column(column) or catalogue.column_kind(column) != 'currency':
             continue
         if isinstance(entry, dict) and entry.get('total') is False:
             continue
@@ -331,6 +468,8 @@ def store_column(field, title, given, had, catalogue, *, named=False):
     if given is None and not named:
         return column
     attributes = merge_attributes(column.pop('data_attr', ''), given or '')
+    if had and 'rb_field' not in _pairs(attributes) and field.startswith(MATHS_PREFIX):
+        attributes = merge_attributes(attributes, f'rb_field-{_pairs(had.get("data_attr", "")).get("rb_field", "")}')
     if catalogue.column_kind(field) == 'currency' and attributes and 'currency_prefix_type' not in _pairs(attributes):
         attributes += '-currency_prefix_type-0'
     if attributes:
@@ -341,10 +480,12 @@ def store_column(field, title, given, had, catalogue, *, named=False):
 def new_columns(spec):
     """A new report's columns as it stores them, each with the options the plan gave it."""
     options = spec.get('column_options') or {}
-    return [
-        store_column(field, title, options.get(field), None, spec['catalogue'])
-        for field, title in spec['columns'] or []
-    ]
+    return unkeyed(
+        [
+            store_column(field, title, options.get(field), None, spec['catalogue'])
+            for field, title in spec['columns'] or []
+        ]
+    )
 
 
 def changed_columns(spec, stored):
@@ -352,14 +493,15 @@ def changed_columns(spec, stored):
     given merged in -- else the ones there are, less those taken out, with those added: a new one after its
     after_column (or first, or last), one already there changed where it is, or moved."""
     options = spec.get('column_options') or {}
-    had = {column['field']: column for column in stored or []}
+    stored = keyed(stored)
+    had = {column['field']: column for column in stored}
 
     def kept(field, title, named=False):
         return store_column(field, title, options.get(field), had.get(field), spec['catalogue'], named=named)
 
     if spec['columns'] is not None:
-        return [kept(field, title) for field, title in spec['columns']]
-    columns = [column for column in stored or [] if column['field'] not in spec.get('remove_columns', ())]
+        return unkeyed([kept(field, title) for field, title in spec['columns']])
+    columns = [column for column in stored if column['field'] not in spec.get('remove_columns', ())]
     for added in spec.get('add_columns', ()):
         column = kept(added['column'], added['title'], named=True)
         if added['changed']:
@@ -373,7 +515,7 @@ def changed_columns(spec, stored):
         else:
             at = next((i + 1 for i, c in enumerate(columns) if c['field'] == added['after']), len(columns))
         columns.insert(at, column)
-    return columns
+    return unkeyed(columns)
 
 
 def has_column_changes(spec):
@@ -406,7 +548,7 @@ def _grouped(columns, catalogue):
         return columns
     grouped = []
     for column, attribute in zip(columns, attributes, strict=True):
-        kind = catalogue.column_kind(column['field'])
+        kind = 'maths' if column['field'] in MATHS_FIELDS else catalogue.column_kind(column['field'])
         plain = ('annotations_' not in attribute or kind.startswith('many_')) and 'annotation_label-1' not in attribute
         if plain and (kind == 'other' or kind.startswith('many_')):
             column = {**column, 'data_attr': '-'.join(filter(None, (attribute, 'annotation_label-1')))}
@@ -425,6 +567,7 @@ DELIMITER_NAMES = {value: name for name, value in DELIMITERS.items()}
 def read_column(field):
     """A table column in the plan's shape: its id, title and the options the plan can give it. Options the table
     editor sets that a plan cannot give are kept when the column is given again without options of its own."""
+    field = keyed([field])[0]
     attributes = split_attr(field)
     column = {'column': field['field'], 'title': field.get('title', '')}
 
@@ -465,6 +608,16 @@ def read_column(field):
         column['icon'] = True
     if number('delimiter_type') in DELIMITER_NAMES:
         column['delimiter'] = DELIMITER_NAMES[number('delimiter_type')]
+    if attributes.get('annotation_column_id') and not field['field'].startswith(MATHS_PREFIX):
+        column['id'] = decode_attribute(attributes['annotation_column_id'])
+    if attributes.get('multiple_columns') == '1' and attributes.get('multiple_column_field'):
+        column['split_by'] = attributes['multiple_column_field']
+    if attributes.get('rb_field') in MATHS_NAMES:
+        _, first, second = MATHS[MATHS_NAMES[attributes['rb_field']]]
+        column['maths'] = MATHS_NAMES[attributes['rb_field']]
+        column['of'] = [decode_attribute(attributes[name]) if attributes.get(name) else '' for name in (first, second)]
+        if attributes.get('hidden') == '1':
+            column['hidden'] = True
     return column
 
 
@@ -518,6 +671,7 @@ class TableKind(ReportKind):
 
     kind = 'table'
     instance_type = 'tablereport'
+    maths_columns = True
     flags = ('record_nav', 'allow_new_version', 'row_link')
     label = 'a table'
     plural = 'tables'
@@ -577,6 +731,7 @@ class TableKind(ReportKind):
                 column = resolved['link']
                 resolved['columns'].insert(0, (column, default_title(catalogue.link_fields[column])))
         _check_grouping(resolved['columns'], resolved['column_options'], catalogue, where, errors)
+        _check_maths([c for c, _ in resolved['columns']], resolved['column_options'], catalogue, where, errors)
         resolved['pivots'] = _checked(report.get('pivots') or [], catalogue.pivots, 'pivot', where, errors)
         for pivot in resolved['pivots']:
             _check_pivot_size(catalogue, pivot, resolved['query'], where, errors)

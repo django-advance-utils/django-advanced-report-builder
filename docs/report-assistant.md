@@ -37,6 +37,18 @@ lists which columns are `number_columns`, `currency_columns`, `date_columns` and
 | `link_text`, `link_css`, `icon` | link | The link's text (plain text, or an icon's classes with `icon: true`) and its CSS classes; `""` for the default |
 | `delimiter` | many text, many dates | `comma`, `semicolon`, `pipe`, `dash` or `space` between the values |
 | `combine` | many yes/no, many dates | Yes/no: `any`, `all` or `list`. Dates: `list`, `earliest` or `latest` |
+| `id` | number, currency, with `sum_by` | A name for the column that maths columns use in `of` |
+| `split_by` | number, currency, with `sum_by` | One column per value of a `column_split_field`, e.g. payments per account manager; `""` takes the split off |
+| `maths`, `of` | maths | The sum (`add`, `subtract`, `times`, `divide` or `percent`) and the two columns it works on, in order |
+| `hidden` | maths | Worked out but not shown, for another maths column to use |
+
+A maths column is given as `"column": "maths:<a name for it>"`, and its `of` names two columns of the table. Each is
+the `id` of a summed column, the name of another maths column, or a number column whose id is its own database path
+(`quantity`, but not a worked-out one such as `currency_amount`). For example, average payment per person is
+`{"column": "maths:average", "maths": "divide", "of": ["taken", "how_many"]}`, beside
+`{"column": "currency_amount", "sum_by": "sum", "id": "taken"}` and `{"column": "quantity", "sum_by": "count",
+"id": "how_many"}`. Maths columns also take `total`, `decimal_places` and `align`. `read_report` gives them back the
+same way, and they're changed and removed by that name.
 
 In a table that adds up its rows, each text column is one the rows are grouped by. This is the editor's
 "Annotation label", and the builder turns it on. A number or date column there needs its own `sum_by` or `group_by`,
