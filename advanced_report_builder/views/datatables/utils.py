@@ -943,14 +943,18 @@ class TableUtilsMixin(ReportUtilsMixin):
 class DescriptionColumn(ColumnBase):
     def row_result(self, data, _page_data, columns):
         html = self.options['html']
-
-        for column in columns:
-            if not isinstance(column, DescriptionColumn):
-                data[column.column_name] = column.row_result(data, _page_data)
+        # Beside the row and not in it: a column can be named as the field it reads, and is drawn again after this.
+        shown = {
+            column.column_name: column.row_result(data, _page_data)
+            for column in columns
+            if not isinstance(column, DescriptionColumn)
+        }
+        # A sum or list of nothing is left out, not shown as "None".
+        shown.update({c.column_name: '' for c in columns if c.annotations and shown.get(c.column_name) is None})
 
         try:
             template = Template(html)
-            context = Context(data)
+            context = Context({**data, **shown})
             return template.render(context)
         except TemplateSyntaxError as e:
             return f'Error in description ({e})'

@@ -12,7 +12,7 @@ import re
 from urllib.parse import urlencode
 
 from django.db import transaction
-from django.test import TestCase, override_settings
+from django.test import RequestFactory, TestCase, override_settings
 
 from advanced_report_builder.ai import builder, common, dashboards, existing, kinds, plan, verify
 from advanced_report_builder.ai.catalogue import CatalogueError, ReportTypeCatalogue, report_types, targets
@@ -23,10 +23,12 @@ from advanced_report_builder.models import (
     BarChartReport,
     CalendarReport,
     CalendarReportDataSet,
+    CalendarReportDescription,
     CustomReport,
     Dashboard,
     DashboardReport,
     FunnelChartReport,
+    KanbanReportDescription,
     KanbanReportLane,
     LineChartReport,
     MultiValueReport,
@@ -36,14 +38,17 @@ from advanced_report_builder.models import (
     ReportOption,
     ReportQuery,
     ReportTag,
+    ReportType,
     SingleValueReport,
     TableReport,
     Target,
     TargetColour,
 )
 from advanced_report_builder.utils import decode_attribute, split_attr
+from advanced_report_builder.views.calendar import CalendarView
+from advanced_report_builder.views.kanban import KanbanView
 from report_builder_examples.import_data import import_report_types
-from report_builder_examples.models import Company, Payment, UserProfile
+from report_builder_examples.models import Company, Contract, Payment, Person, UserProfile
 
 BROKEN_QUERY = {
     'condition': 'AND',
@@ -2492,6 +2497,66 @@ class BoardSettingsTests(AssistantTestBase):
         # Nothing a successor built from it would lose.
         self.assertEqual(kinds.get('kanban').losses(made['reports'][0]), [])
         self.assertEqual(self.draw(made['reports']), [])
+
+    def card_texts(self, description, model=Company, report_type='company', view=KanbanView):
+        """What each row's card says, by the row's order in the database."""
+        report_type = ReportType.objects.get(name=report_type.title())
+        drawer = view()
+        drawer.request = RequestFactory().get('/')
+        drawer.request.user = self.user
+        drawer.kwargs = {}
+        lanes = []
+        if view is KanbanView:
+            lane = KanbanReportLane(report_type=report_type, order_by_field='id')
+            lane.kanban_report_description = KanbanReportDescription(description=description)
+            drawer.get_lane(model, lane, lanes)
+        else:
+            entries = CalendarReportDataSet(
+                report_type=report_type,
+                start_date_field='date_created',
+                end_date_type=3,
+                end_duration=60,
+                display_type=1,
+                heading_field='name',
+            )
+            entries.calendar_report_description = CalendarReportDescription(description=description)
+            drawer.get_calendar_events(model, entries, lanes)
+        drawn = lanes[0]['datatable']
+        rows = drawn.get_table_array(drawer.request, drawn.get_query())
+        return [row[drawn.table_options['indexes'].index('description')] for row in rows]
+
+    def test_a_card_shows_worked_out_columns(self):
+        acme = Company.objects.get(name='Acme')
+        Company.objects.exclude(pk=acme.pk).delete()
+        for first_name in ('Ann', 'Bob', 'Cat'):
+            Person.objects.create(company=acme, first_name=first_name, surname='Payer', date_entered='2026-01-05')
+        for notes, amount in (('Support', 10000), ('Training', 2550)):
+            Contract.objects.create(company=acme, notes=notes, amount=amount, valid=True, temperature=1,
+                                    start_date='2026-01-05', end_date='2026-02-05')  # fmt: skip
+        text = '{{ people }}|{{ total_contract_amount }}|{{ contract_notes }}|{{ contract_temperature }}|{{ payments }}'
+        # The people do not multiply the amount, and a sum of nothing says nothing.
+        expected = ['3|125.50|Support, Training|Warm|']
+        self.assertEqual(self.card_texts(text), expected)
+        self.assertEqual(self.card_texts(text, view=CalendarView), expected)
+        related = '{{ company__people }}|{{ company__total_contract_amount }}|{{ company__contract_notes }}'
+        self.assertEqual(self.card_texts(related, Contract, 'contract'), ['3|125.50|Support, Training'] * 2)
+
+    def test_a_card_shows_a_related_column_with_a_name_of_its_own(self):
+        acme = Company.objects.get(name='Acme')
+        Company.objects.filter(pk=acme.pk).update(importance=1, number='N123')
+        Payment.objects.create(company=acme, date=datetime.date(2026, 1, 5), amount=100, quantity=1)
+        text = '{{ company__importance_choice }} {{ company__company_number }}'
+        # Twice: the column belongs to every report type that reaches it, so drawing a card must not change it.
+        for _ in range(2):
+            self.assertEqual(self.card_texts(text, Payment, 'payment'), ['High N123'])
+
+    def test_a_condition_in_a_card_can_join_two(self):
+        text = '{% if people and name %}both{% endif %}{% if people or not name %}one{% endif %}'
+        Company.objects.exclude(name='Acme').delete()
+        Person.objects.create(
+            company=Company.objects.get(), first_name='Ann', surname='Payer', date_entered='2026-01-05'
+        )
+        self.assertEqual(self.card_texts(text), ['bothone'])
 
     def test_a_calendar_takes_its_height_display_and_durations(self):
         made = self.build(

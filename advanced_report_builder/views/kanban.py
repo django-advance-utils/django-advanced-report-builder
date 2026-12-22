@@ -6,10 +6,9 @@ from django.db.models import Q
 from django.forms import CharField, ChoiceField
 from django.http import JsonResponse
 from django.shortcuts import get_object_or_404
-from django.template import Context, Template, TemplateSyntaxError
 from django.utils.html import conditional_escape
 from django.views.generic import TemplateView
-from django_datatables.columns import ColumnBase, MenuColumn
+from django_datatables.columns import MenuColumn
 from django_datatables.datatables import DatatableExcludedRow
 from django_datatables.helpers import DUMMY_ID
 from django_datatables.widgets import DataTableReorderWidget
@@ -46,6 +45,7 @@ from advanced_report_builder.utils import (
 )
 from advanced_report_builder.variable_date import VariableDate
 from advanced_report_builder.views.charts_base import ChartJSTable
+from advanced_report_builder.views.datatables.utils import DescriptionColumn
 from advanced_report_builder.views.draft import DraftFlowMixin
 from advanced_report_builder.views.helpers import QueryBuilderModelForm
 from advanced_report_builder.views.modals_base import (
@@ -54,22 +54,6 @@ from advanced_report_builder.views.modals_base import (
     ReportPreviewMixin,
 )
 from advanced_report_builder.views.report import ReportBase
-
-
-class DescriptionColumn(ColumnBase):
-    def row_result(self, data, _page_data, columns):
-        html = self.options['html']
-
-        for column in columns:
-            if not isinstance(column, DescriptionColumn):
-                data[column.column_name] = column.row_result(data, _page_data)
-
-        try:
-            template = Template(html)
-            context = Context(data)
-            return template.render(context)
-        except TemplateSyntaxError as e:
-            return f'Error in description ({e})'
 
 
 class KanbanTable(ChartJSTable):
