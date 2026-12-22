@@ -23,4 +23,16 @@
             api.columns.adjust();
         };
     })(plugin.refresh);
+    (function (to_fixed) {
+        plugin.formatting_functions.to_fixed = function (sum, column_setup) {
+            var value = to_fixed.call(this, sum, column_setup);
+            if (!column_setup.thousands) {
+                return value;
+            }
+            var prefix = column_setup.prefix || '';
+            var parts = value.slice(prefix.length).split('.');
+            parts[0] = parts[0].replace(/\B(?=(\d{3})+$)/g, ',');
+            return prefix + parts.join('.');
+        };
+    })(plugin.formatting_functions.to_fixed);
 </script>

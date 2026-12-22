@@ -2808,15 +2808,20 @@ class MathsColumnTests(AssistantTestBase):
         self.assertEqual([row[-1] for row in self.drawn(listed)], [1, 2, 3, 4, 5])
         self.assertEqual(self.drawn(grouped), before)
 
-    def test_the_total_of_a_summed_currency_column_has_its_sign(self):
+    def test_the_total_of_a_money_column_is_written_as_its_rows(self):
         report = self.payments([
             {'column': 'company__name', 'title': 'Company'},
             {'column': 'currency_amount', 'title': 'Taken', 'sum_by': 'sum', 'id': 'taken', 'total': True},
+            {'column': 'quantity', 'title': 'Payments', 'sum_by': 'count', 'id': 'how_many', 'total': True},
+            {'column': 'maths:average', 'title': 'Average', 'maths': 'divide', 'of': ['taken', 'how_many'],
+             'total': True},
         ])  # fmt: skip
         self.client.force_login(self.user)
         page = self.client.get(get_host().report_url(report)).content.decode()
         setup = json.loads(re.search(r'setup: (\{.*?\}),\n', page)[1])
-        self.assertEqual([column.get('prefix') for column in setup.values()], ['£', None])
+        # Thousands commas too, on what is money and not on a count, as in the rows.
+        written = {name: (column.get('prefix'), column.get('thousands')) for name, column in setup.items()}
+        self.assertEqual(written, {'0': (None, None), '1': ('£', True), '2': (None, None), '3': ('£', True)})
 
     def test_a_total_line_comes_with_one_for_all_pages(self):
         report = self.payments([{'column': 'date', 'title': 'Date'}, {'column': 'currency_amount', 'title': 'Taken'}])

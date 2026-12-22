@@ -63,7 +63,7 @@ kept.
 `read_report` (`existing.read`) gives each column's options. `page_length` sets the rows per page.
 
 A total line adds up the page showing. A list of more than one page has a second line below it, "All pages", for the
-whole list. A currency column gets a total line at the foot of the table unless it's given `total: false`, which also takes a
+whole list. The total of a money column has its sign and thousands commas, as its rows do. A currency column gets a total line at the foot of the table unless it's given `total: false`, which also takes a
 total off a column that has one. On a change, only currency columns new to the table get one: columns already there
 keep what they have. A currency column with any options always records its prefix, the site's own sign unless it
 says otherwise, as the table editor does: the table draws one with options and no prefix setting with no sign.

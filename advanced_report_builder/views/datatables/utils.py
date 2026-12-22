@@ -326,15 +326,13 @@ class TableUtilsMixin(ReportUtilsMixin):
                     convert_currency_fields=True,
                 )
                 currency_prefix = self.column_currency_prefix(data_attr)
-                if currency_prefix:
-                    # A count of the column is a number column, with no sign.
-                    for f in fields[fields_before:]:
-                        if hasattr(f, 'currency_prefix'):
+                # A count of the column is a number column, with no sign.
+                for f in fields[fields_before:]:
+                    if hasattr(f, 'currency_prefix'):
+                        if currency_prefix:
                             f.currency_prefix = currency_prefix
-                            # A summed column's total goes by the name of its sum, which is its field.
-                            total_name = f.field if f.annotations else f.column_name
-                            if total_name in totals:
-                                totals[total_name]['prefix'] = currency_prefix
+                        # A summed column's total goes by the name of its sum, which is its field.
+                        self.set_money_total(totals, f.field if f.annotations else f.column_name, currency_prefix)
 
             elif isinstance(django_field, NUMBER_FIELDS) and (django_field is None or django_field.choices is None):
                 decimal_places = data_attr.get('decimal_places')
@@ -731,8 +729,7 @@ class TableUtilsMixin(ReportUtilsMixin):
         result = self.maths_money(field, operands)
         if result and result[1]:
             fields[-1].prefix = result[1]
-            if fields[-1].column_name in totals:
-                totals[fields[-1].column_name]['prefix'] = result[1]
+            self.set_money_total(totals, fields[-1].column_name, result[1])
 
     @staticmethod
     def decode_mathematical_columns(
