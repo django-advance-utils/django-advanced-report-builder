@@ -9,8 +9,10 @@ SETUP = """
 from django.utils import timezone
 from advanced_report_builder.models import *
 from report_builder_examples.models import Company
-Company.objects.filter(name__startswith='Entry &').delete()
-company = Company.objects.create(name='Entry & <i>Co</i>')
+company = Company.objects.order_by('pk').first()
+print('WAS', company.pk, company.name, company.created.isoformat(), sep='|')
+# Today, for the week, day and list views; update(), as saving would leave created as it is.
+Company.objects.filter(pk=company.pk).update(name='Entry & <i>Co</i>', created=timezone.now())
 own = '{"condition": "AND", "valid": true, "rules": [{"id": "name", "field": "name", "type": "string", ' + \\
     '"input": "text", "operator": "begins_with", "value": "Entry &"}]}'
 import json
@@ -29,18 +31,31 @@ for name, display, text in (
         end_duration=3600, display_type=display, heading_field='name', link_field='collink_1',
         calendar_report_description=lines, query_data=json.loads(own))
     print('SLUG', name, report.slug)
-print('PK', company.pk)
+"""
+
+# Everything as it was: other tests count the companies and reports.
+TEARDOWN = """
+from advanced_report_builder.models import CalendarReport
+from report_builder_examples.models import Company
+CalendarReport.objects.filter(name__in=['Entry both', 'Entry text only', 'Entry lines']).delete()
+Company.objects.filter(pk={pk!r}).update(name={name!r}, created={created!r})
 """
 
 VIEWS = ('dayGridMonth', 'timeGridWeek', 'timeGridDay', 'listWeek')
 
 
+def in_app(code):
+    """Run ``code`` in the app's shell: the lines it prints."""
+    command = [*_get_compose_cmd(), 'exec', '-T', 'django_report_builder', 'python', 'manage.py', 'shell', '-c', code]
+    return subprocess.run(command, check=True, capture_output=True, text=True).stdout.splitlines()
+
+
 @pytest.fixture(scope='module')
 def calendars():
-    command = [*_get_compose_cmd(), 'exec', '-T', 'django_report_builder', 'python', 'manage.py', 'shell', '-c', SETUP]
-    out = subprocess.run(command, check=True, capture_output=True, text=True).stdout.splitlines()
-    slugs = {line.rpartition(' ')[0][5:]: line.rpartition(' ')[2] for line in out if line.startswith('SLUG ')}
-    return slugs, next(line.split()[1] for line in out if line.startswith('PK '))
+    out = in_app(SETUP)
+    _, pk, name, created = next(line for line in out if line.startswith('WAS|')).split('|')
+    yield {line.rpartition(' ')[0][5:]: line.rpartition(' ')[2] for line in out if line.startswith('SLUG ')}
+    in_app(TEARDOWN.format(pk=int(pk), name=name, created=created))
 
 
 def entry(page, slug, view='dayGridMonth'):
@@ -56,8 +71,7 @@ def entry(page, slug, view='dayGridMonth'):
 def test_an_entrys_text_is_html_in_every_view(authenticated_page, calendars, view):
     errors = []
     authenticated_page.on('pageerror', lambda error: errors.append(str(error)))
-    slugs, pk = calendars
-    found = entry(authenticated_page, slugs['Entry both'], view)
+    found = entry(authenticated_page, calendars['Entry both'], view)
     # The markup of the text is markup; that of a value in it is text.
     assert found.locator('b').inner_text() == 'Entry & <i>Co</i>'
     assert found.locator('i.fa-building').count() == 1
@@ -66,8 +80,7 @@ def test_an_entrys_text_is_html_in_every_view(authenticated_page, calendars, vie
 
 
 def test_a_link_in_the_text_goes_where_it_says(authenticated_page, calendars):
-    slugs, pk = calendars
-    link = entry(authenticated_page, slugs['Entry both']).locator('b ~ a')
+    link = entry(authenticated_page, calendars['Entry both']).locator('b ~ a')
     # Away from where the entry itself goes.
     link.evaluate("link => { link.href = '/dashboards/#from-the-text'; }")
     link.click()
@@ -75,13 +88,11 @@ def test_a_link_in_the_text_goes_where_it_says(authenticated_page, calendars):
 
 
 def test_text_shown_without_a_heading_is_html_too(authenticated_page, calendars):
-    slugs, _ = calendars
-    found = entry(authenticated_page, slugs['Entry text only'])
+    found = entry(authenticated_page, calendars['Entry text only'])
     assert found.locator('b').inner_text() == 'Entry & <i>Co</i>'
     assert '<b>' not in found.inner_text()
 
 
 def test_text_saved_as_plain_lines_keeps_them(authenticated_page, calendars):
-    slugs, _ = calendars
-    lines = entry(authenticated_page, slugs['Entry lines']).inner_text().splitlines()
+    lines = entry(authenticated_page, calendars['Entry lines']).inner_text().splitlines()
     assert 'Two' in [line.strip() for line in lines]
