@@ -29,7 +29,6 @@ from advanced_report_builder.models import (
     FunnelChartReport,
     KanbanReportLane,
     LineChartReport,
-    MultiValueHeldQuery,
     MultiValueReport,
     MultiValueReportCell,
     PieChartReport,
@@ -1518,11 +1517,9 @@ class OptionsMultiValueAndCustomTests(AssistantTestBase):
             self.assertIn(expected, errors)
 
     def test_rebuilding_a_grid_names_what_a_plan_cannot_give(self):
-        made = self.build(a_grid())
-        typed = MultiValueReport.objects.get(pk=made['reports'][0].pk)
-        held = MultiValueHeldQuery.objects.create(multi_value_report=typed, name='Held')
-        typed.multivaluereportcell_set.filter(row=1, column=1).update(multi_value_held_query=held)
-        self.assertIn('cell A1 uses a held query', kinds.get('multi').losses(typed))
+        typed = MultiValueReport.objects.get(pk=self.build(a_grid())['reports'][0].pk)
+        typed.multivaluereportcell_set.filter(row=1, column=1).update(show_breakdown=True)
+        self.assertIn('cell A1 lists its rows when clicked, with no columns chosen', kinds.get('multi').losses(typed))
 
     @override_settings(
         ADVANCED_REPORT_BUILDER_AI_CUSTOM_VIEWS={
@@ -2802,5 +2799,98 @@ class MathsColumnTests(AssistantTestBase):
             'maths column "maths:y" needs maths',
             'a maths column gives of: its two columns',
             'hidden need a maths column',
+        ):
+            self.assertIn(expected, text)
+
+
+class RepeatingRowTests(AssistantTestBase):
+    """A multi value report's repeating rows and held queries: built, read back, and drawn with a row per period or
+    value, each counting only its own."""
+
+    @classmethod
+    def setUpTestData(cls):
+        super().setUpTestData()
+        for name, month, received in (('Acme', 1, True), ('Acme', 3, False), ('Apex', 3, True)):
+            Payment.objects.create(company=Company.objects.get(name=name), date=datetime.date(2026, month, 5),
+                                   amount=100, quantity=1, received=received)  # fmt: skip
+
+    def drawn_rows(self, report):
+        """Each row's cells as drawn: its text, or the value its script is given."""
+        self.client.force_login(self.user)
+        page = self.client.get(f'/report/{report.slug}/').content.decode()
+        drawn = re.search(r'<table class="table table-bordered kanban_summary">.*?</table>', page, re.S)[0]
+
+        def shown(cell):
+            data = re.search(r'"data": \[\["([^"]*)"\]\]', cell)
+            return data[1] if data else cell
+
+        rows = re.findall(r'<tr>(.*?)</tr>', drawn, re.S)
+        return [[shown(cell) for cell in re.findall(r'<td[^>]*>(.*?)</td>', row, re.S)] for row in rows]
+
+    def grid(self, repeat, cells, **extra):
+        return {'kind': 'multi', 'name': 'By row', 'report_type': 'payment', 'repeat_rows': [repeat],
+                'cells': [[{'text': 'When'}, {'text': 'Payments'}], cells], **extra}  # fmt: skip
+
+    def test_a_row_repeats_per_period(self):
+        report = self.build(self.grid(
+            {'row': 2, 'field': 'date', 'period': 'month', 'label_format': '%b %Y', 'descending': True,
+             'show_blanks': True, 'limit': 12},
+            [{'text': '{{ value }}'}, {'value': 'count', 'label': 'Paid', 'record_nav': False,
+                                       'breakdown_columns': [{'column': 'date', 'title': 'Paid on'}]}],
+        ))['reports'][0]  # fmt: skip
+        self.assertEqual(self.draw([report]), [])
+        self.assertEqual(self.drawn_rows(report)[1:], [['Mar 2026', '2'], ['Feb 2026', '0'], ['Jan 2026', '1']])
+        read = existing.read(self.user, report.pk)
+        repeat = read['repeat_rows'][0]
+        self.assertEqual([repeat[key] for key in ('row', 'field', 'period', 'label_format', 'show_blanks', 'limit')],
+                         [2, 'date', 'month', '%b %Y', True, 12])  # fmt: skip
+        cell = read['cells'][1][1]
+        self.assertEqual((cell['label'], cell['record_nav']), ('Paid', False))
+        self.assertEqual(cell['breakdown_columns'], [{'column': 'date', 'title': 'Paid on'}])
+        self.assertEqual(kinds.get('multi').losses(MultiValueReport.objects.get(pk=report.pk)), [])
+
+    def test_a_row_repeats_per_value_across_report_types(self):
+        report = self.build(self.grid(
+            {'row': 2, 'field': 'company__name'},
+            [{'text': '{{ value }}'}, {'value': 'count', 'held_query': 'Paid'},
+             {'value': 'count', 'report_type': 'company', 'repeat_field': 'name'}],
+            held_queries=[{'name': 'Paid', 'filters': [RECEIVED]}],
+        ))['reports'][0]  # fmt: skip
+        self.assertEqual(self.draw([report]), [])
+        self.assertEqual(self.drawn_rows(report)[1:], [['Acme', '1', '1'], ['Apex', '1', '1']])
+        read = existing.read(self.user, report.pk)
+        self.assertEqual(read['held_queries'][0]['name'], 'Paid')
+        self.assertNotIn('period', read['repeat_rows'][0])
+        self.assertEqual((read['cells'][1][1]['held_query'], read['cells'][1][2]['repeat_field']), ('Paid', 'name'))
+
+    def test_every_repeat_field_offered_draws(self):
+        for field in ReportTypeCatalogue('payment').repeat_fields:
+            with self.subTest(field=field):
+                made = self.build(self.grid({'row': 2, 'field': field}, [{'text': '{{ value }}'}, {'value': 'count'}]))
+                self.assertEqual(self.draw(made['reports']), [])
+
+    def test_a_repeating_row_that_fails_is_a_problem(self):
+        made = self.build(self.grid({'row': 2, 'field': 'date'}, [{'text': 'x'}, {'value': 'count'}]))
+        MultiValueReport.objects.get(pk=made['reports'][0].pk).multivaluereportrow_set.update(group_field='gone')
+        self.assertIn('By row: Row 2:', '\n'.join(self.draw(made['reports'])))
+
+    def test_mistakes_are_explained(self):
+        text = '\n'.join(self.errors(
+            self.grid({'row': 2, 'field': 'company__name', 'period': 'month', 'limit': 0},
+                      [{'equation': 'A1 + 1'}, {'value': 'count', 'report_type': 'company', 'held_query': 'Nope'}]),
+            self.grid({'row': 9, 'field': 'date'}, [{'text': 'x'}, {'value': 'count', 'repeat_field': 'date'}]),
+            self.grid({'row': 2, 'field': 'currency_amount'}, [{'text': 'x'}]),
+            self.grid({'row': 2, 'field': 'date', 'label_format': '<b>'}, [{'text': 'x'}]),
+        ))  # fmt: skip
+        for expected in (
+            'period is for a date field',
+            'limit must be a whole number',
+            'a grid with a repeating row cannot have equations',
+            'held_query "Nope" is not one of its held_queries',
+            'so it needs repeat_field',
+            'row must be one of its 2 rows',
+            'repeat_field is for a cell in a repeating row',
+            'field "currency_amount" is not one of the repeat_fields',
+            'label_format is strftime codes',
         ):
             self.assertIn(expected, text)

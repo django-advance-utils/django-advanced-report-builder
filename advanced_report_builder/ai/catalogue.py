@@ -242,6 +242,27 @@ class ReportTypeCatalogue:
         return split
 
     @cached_property
+    def repeat_fields(self):
+        """What a multi value report's row can repeat per value or period of: columns that are a field of the model
+        under their own path, which the report reads the values of, and which its filters can be narrowed to."""
+        from advanced_report_builder.field_access import _model_filter_paths, _model_key
+
+        offered = _model_filter_paths(_model_key(self.model))[0]
+        fields = {}
+        for column, label in self.columns.items():
+            if column not in offered:
+                continue
+            try:
+                django_field, _, _, path = self._mixin.get_field_details(
+                    base_model=self.model, field=column, report_builder_class=self.builder_class
+                )
+            except (ReportError, LookupError, AttributeError, FieldDoesNotExist):
+                continue
+            if django_field is not None and path == column:
+                fields[column] = label
+        return fields
+
+    @cached_property
     def maths_operands(self):
         """The number columns a maths column can work on row by row, as {column id: its database path}: those
         that are a field of the model, not worked out, under their own path (the report checks the path is one it
@@ -361,6 +382,8 @@ class ReportTypeCatalogue:
             # What a table's summed column, or a bar or line chart's series, can be split by: one column or series
             # per value (their split_by).
             'split_by_fields': _first({k: v for k, v in self.split_by_fields.items() if matches(k, v)}, limit),
+            # What a multi value report's row can repeat per value of, or per period of a date (repeat_rows).
+            'repeat_fields': _first({k: v for k, v in self.repeat_fields.items() if matches(k, v)}, limit),
             # What a report's options can narrow it to one of (each option's field).
             'option_fields': _first(
                 {k: v['label'] for k, v in self.option_fields.items() if matches(k, v['label'])}, limit
