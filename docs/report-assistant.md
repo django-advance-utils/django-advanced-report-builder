@@ -154,6 +154,9 @@ report already there:
 | `link_text`, `link_url` | A link at the foot of the card, to a page on the site (`/...`) or a web address (`https://...`); `""` for both takes it off |
 | `fill`, `colour`, `text_colour` | Tiles only: how the tile's colour fills it on this dashboard (`theme`, `pale` or `solid`; the modern theme is pale unless told otherwise), and its colour and text colour there, as `#RRGGBB` (`""` takes one off). As the tile's Fill, Colour and Text colour on the dashboard |
 | `show_versions`, `show_options` | Whether its versions and report options dropdowns show |
+| `version` | The version it shows on this dashboard, by name (`""` for its first). Not for tiles, each of which is a version |
+| `option_values` | The value each of its report options has here, `{option name: a record's id or name}`, as the card's Options; `null` for N/A. Only those given change. A record is found by its name as the option's dropdown shows it |
+| `calendar_view` | A calendar's view here: `month`, `week`, `list_week`, `day` or `year` (`""` for its own) |
 | `grid` | On a grid dashboard: its box as `x`, `y`, `w` and `h` in grid cells, 12 columns across. A tiles report's tiles share the box, side by side |
 
 On a grid dashboard, a report with a box is drawn where its box is, and one without comes after all of those, so
@@ -200,6 +203,9 @@ reports don't.
 
 On a new report they're made with it. On an existing report the list given replaces its options, and `[]` takes them
 all off. Left out, they stay as they are. Undo puts them back. `read_report` gives a report's options.
+
+An option given again, of the same name and field, is kept with its id. A card's `option_values` are stored by that
+id, so they stay set.
 
 ## Multi value reports
 

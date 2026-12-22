@@ -2269,3 +2269,73 @@ class ReportSettingsTests(AssistantTestBase):
         self.assertIn('collapsed_pivots names tags, not pivots of this table', text)
         self.assertIn('allow_new_version must be true or false', text)
         self.assertIn('a tile report has no allow_new_version', text)
+
+
+class CardSettingsTests(AssistantTestBase):
+    """A dashboard card's settings that depend on its report: the version it shows, the value of each of its report
+    options there, and the view a calendar opens in."""
+
+    def test_a_card_shows_a_version_and_an_option_value(self):
+        made = self.build(
+            payments(
+                columns=['date'],
+                versions=[
+                    {'name': 'Paid', 'filters': [RECEIVED]},
+                    {'name': 'Unpaid', 'filters': [{**RECEIVED, 'value': False}]},
+                ],
+                options=[{'name': 'Company', 'field': 'company'}],
+                card={'version': 'Unpaid', 'option_values': {'company': 'Acme'}},
+            ),
+            dashboard_name='Board',
+        )
+        report, board = made['reports'][0], made['dashboard']
+        slot = DashboardReport.objects.get(dashboard=board, report=report)
+        option = ReportOption.objects.get(report=report)
+        acme = Company.objects.get(name='Acme')
+        self.assertEqual(slot.report_query.name, 'Unpaid')
+        self.assertEqual(slot.options[f'option{option.pk}'], acme.pk)
+        card = existing.layout(board)[0]['card']
+        self.assertEqual((card['version'], card['option_values']), ('Unpaid', {'Company': acme.pk}))
+        # Changed with arrange. An option a change gives again keeps its id, and so its value here.
+        change = self.build(
+            {'report_id': report.pk, 'options': [{'name': 'Company', 'field': 'company'}]},
+            dashboard_id=board.pk,
+            arrange=[{'report_id': report.pk, 'card': {'version': '', 'option_values': {'Company': None}}}],
+        )
+        self.assertEqual(ReportOption.objects.get(report=report).pk, option.pk)
+        slot.refresh_from_db()
+        self.assertIsNone(slot.report_query)
+        self.assertFalse((slot.options or {}).get(f'option{option.pk}'))
+        builder.undo([], change['snapshots'], layout_changes=change['layout_changes'])
+        slot.refresh_from_db()
+        self.assertEqual((slot.report_query.name, slot.options[f'option{option.pk}']), ('Unpaid', acme.pk))
+
+    def test_a_calendar_card_opens_in_a_view(self):
+        made = self.build(
+            {'kind': 'calendar', 'name': 'Created', 'report_type': 'company', 'heading': 'name',
+             'date_field': 'date_created', 'card': {'calendar_view': 'week'}},
+            dashboard_name='Calendars',
+        )  # fmt: skip
+        slot = DashboardReport.objects.get(report=made['reports'][0])
+        self.assertEqual(slot.options['calendar_view_type'], '2')
+
+    def test_mistakes_are_explained(self):
+        made = self.build(payments(columns=['date']), dashboard_name='Board')
+        report = made['reports'][0]
+        text = '\n'.join(
+            self.errors(
+                dashboard_id=made['dashboard'].pk,
+                arrange=[
+                    {
+                        'report_id': report.pk,
+                        'card': {'version': 'Nope', 'option_values': {'Who': 1}, 'calendar_view': 'week'},
+                    }
+                ],
+            )
+        )
+        self.assertIn('it has no version "Nope"', text)
+        self.assertIn('it has no option "Who"', text)
+        self.assertIn('calendar_view is for a calendar', text)
+        # Given inside a report, the plan's own settings are pointed out, not dropped.
+        text = '\n'.join(self.errors({'report_id': report.pk, 'name': 'X', 'arrange': [], 'dashboard_id': 1}))
+        self.assertIn('dashboard_id, arrange go at the top level of the plan', text)
