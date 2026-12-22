@@ -329,6 +329,14 @@ class ReportUtilsMixin(ReportBuilderFieldUtils, FilterQueryMixin):
             'css_class': css_class,
         }
 
+    @staticmethod
+    def set_money_total(totals, field_name, prefix):
+        """Write a money column's total, when it has one, as its rows are: with the sign and thousands commas."""
+        if field_name in totals:
+            totals[field_name]['thousands'] = True
+            if prefix:
+                totals[field_name]['prefix'] = prefix
+
     def set_annotation_total(self, totals, field_name, col_type_override, decimal_places, css_class=''):
         return self.set_number_total(totals, field_name, col_type_override, decimal_places, css_class)
 
