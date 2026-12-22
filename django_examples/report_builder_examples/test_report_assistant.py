@@ -15,7 +15,7 @@ from urllib.parse import urlencode
 from django.db import transaction
 from django.db.models import Count
 from django.test import RequestFactory, TestCase, override_settings
-from django.urls import resolve
+from django.urls import resolve, reverse
 from django_datatables.columns import ColumnBase
 
 from advanced_report_builder.ai import builder, common, dashboards, existing, kinds, plan, verify
@@ -54,7 +54,16 @@ from advanced_report_builder.views.calendar import CalendarView
 from advanced_report_builder.views.datatables.datatables import TableView
 from advanced_report_builder.views.kanban import KanbanView
 from report_builder_examples.import_data import import_report_types
-from report_builder_examples.models import Company, CompanyInformation, Contract, Payment, Person, UserProfile
+from report_builder_examples.models import (
+    Company,
+    CompanyInformation,
+    Contract,
+    Payment,
+    Person,
+    Sector,
+    Tags,
+    UserProfile,
+)
 
 BROKEN_QUERY = {
     'condition': 'AND',
@@ -2611,13 +2620,13 @@ class BoardSettingsTests(AssistantTestBase):
         self.assertEqual(kinds.get('kanban').losses(made['reports'][0]), [])
         self.assertEqual(self.draw(made['reports']), [])
 
-    def card_texts(self, description, model=Company, report_type='company', view=KanbanView):
+    def card_texts(self, description, model=Company, report_type='company', view=KanbanView, **kwargs):
         """What each row's card says, by the row's order in the database."""
         report_type = ReportType.objects.get(name=report_type.title())
         drawer = view()
         drawer.request = RequestFactory().get('/')
         drawer.request.user = self.user
-        drawer.kwargs = {}
+        drawer.kwargs = kwargs
         lanes = []
         if view is KanbanView:
             lane = KanbanReportLane(report_type=report_type, order_by_field='id')
@@ -2662,6 +2671,29 @@ class BoardSettingsTests(AssistantTestBase):
         # Twice: the column belongs to every report type that reaches it, so drawing a card must not change it.
         for _ in range(2):
             self.assertEqual(self.card_texts(text, Payment, 'payment'), ['High N123'])
+
+    def test_a_card_shows_tags_sectors_and_a_button_as_a_table_does(self):
+        acme = Company.objects.get(name='Acme')
+        Company.objects.exclude(pk=acme.pk).delete()
+        text = '{{ Tags }}|{{ Tags|length }}|{{ sector_names }}|{% if Tags %}tagged{% endif %}'
+        self.assertEqual(self.card_texts(text), ['|0||'])
+        for tag in ('VIP', '<b>New</b>'):
+            Tags.objects.create(tag=tag).company.add(acme)
+        for name in ('Retail', 'Trade'):
+            acme.sectors.add(Sector.objects.create(name=name, type=1))
+        expected = ['VIP, &lt;b&gt;New&lt;/b&gt;|2|Retail, Trade|tagged']
+        self.assertEqual(self.card_texts(text), expected)
+        self.assertEqual(self.card_texts(text, view=CalendarView), expected)
+        button = '<button class="btn btn-sm btn-outline-dark"><i class="fas fa-building"></i></button>'
+        # No link where links are switched off, as on a wall board, or a page that has not asked for them.
+        self.assertEqual(self.card_texts('{{ collink_2 }}'), [button])
+        linked = [f'<a href="{reverse("report_builder_examples:example_link", args=[acme.pk])}">{button}</a>']
+        self.assertEqual(self.card_texts('{{ collink_2 }}', enable_links=True), linked)
+        Payment.objects.create(company=acme, date=datetime.date(2026, 1, 5), amount=100, quantity=1)
+        related = '{{ company__collink_2 }}'
+        self.assertEqual(self.card_texts(related, Payment, 'payment', enable_links=True), linked)
+        related = '{{ company__Tags }}|{{ company__sector_names }}'
+        self.assertEqual(self.card_texts(related, Payment, 'payment'), ['VIP, &lt;b&gt;New&lt;/b&gt;|Retail, Trade'])
 
     def test_a_yes_or_no_field_in_a_condition_is_what_it_says(self):
         Company.objects.exclude(name__in=('Acme', 'Apex')).delete()  # Acme is active, Apex is not.

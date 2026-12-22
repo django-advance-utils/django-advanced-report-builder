@@ -7,7 +7,7 @@ from django.db.models import ExpressionWrapper, F, FloatField, Q, Value
 from django.db.models.functions import NullIf
 from django.template import Context, Template, TemplateSyntaxError
 from django.utils.html import conditional_escape
-from django.utils.safestring import SafeString
+from django.utils.safestring import SafeString, mark_safe
 from django_datatables.columns import BooleanColumn, ColumnBase, CurrencyPenceColumn, DateColumn, DateTimeColumn
 from django_datatables.helpers import render_replace
 from django_datatables.plugins.column_totals import ColumnTotals
@@ -961,12 +961,53 @@ class No(SafeString):
         return False
 
 
+class DrawnList(list):
+    """A column's list of values, which in a card's text shows as ``text``, the HTML the column is drawn as."""
+
+    def __init__(self, values, text):
+        super().__init__(values)
+        self.text = mark_safe(text)
+
+    def __str__(self):
+        return self.text
+
+
 class DescriptionColumn(ColumnBase):
+    def drawn(self, column, value):
+        """``value`` as a table shows it, when it is a list the page is left to draw: a table does that in the
+        browser, by the column's ``render``. The names of a list of keys, or a link given the key it goes to."""
+        renders = column.options.get('render')
+        if not isinstance(value, list | tuple) or not isinstance(renders, list | tuple) or not renders:
+            return value
+        if any(not isinstance(render.get('var'), str) for render in renders):
+            return value
+        functions = {render.get('function') for render in renders}
+        if functions == {'ReplaceLookup'} and len(renders) == 1:
+            # Read once for all the rows: this column is made for one drawing of the card.
+            lookups = self.__dict__.setdefault('lookups', {})
+            if id(column) not in lookups:
+                lookups[id(column)] = dict(column.options.get('lookup') or ())
+            names = [lookups[id(column)][key] for key in value if key in lookups[id(column)]]
+            var, html = renders[0]['var'], renders[0].get('html', renders[0]['var']).strip()
+            separator = ', ' if html == var else ' '
+            return DrawnList(names, separator.join(html.replace(var, conditional_escape(name)) for name in names))
+        if functions == {'Replace'}:
+            text = ''
+            for render in renders:
+                index = str(render.get('column')).rpartition(':')[2]
+                if not index.isdecimal() or int(index) >= len(value):
+                    return value
+                if value[int(index)] is None:  # no related record to link to
+                    return DrawnList(value, '')
+                text = render.get('html', text).replace(render['var'], conditional_escape(value[int(index)]))
+            return DrawnList(value, text)
+        return value
+
     def row_result(self, data, _page_data, columns):
         html = self.options['html']
         # Beside the row and not in it: a column can be named as the field it reads, and is drawn again after this.
         shown = {
-            column.column_name: column.row_result(data, _page_data)
+            column.column_name: self.drawn(column, column.row_result(data, _page_data))
             for column in columns
             if not isinstance(column, DescriptionColumn)
         }
