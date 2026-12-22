@@ -1853,10 +1853,12 @@ class ColumnMergeTests(AssistantTestBase):
         # One left with a total and no prefix type (drawn with no sign) gets the site's sign once it is touched.
         next(c for c in table.table_fields if c['field'] == 'currency_amount')['data_attr'] = 'show_totals-1'
         table.save()
+        # Moved, given nothing else: as much a touch as an option.
         self.build(
-            {'report_id': report.pk, 'add_columns': [{'column': 'currency_amount', 'title': 'A', 'total': True}]}
+            {'report_id': report.pk, 'add_columns': [{'column': 'currency_amount', 'title': 'A', 'first': True}]}
         )
         table.refresh_from_db()
+        self.assertEqual(table.table_fields[0]['field'], 'currency_amount')
         self.assertEqual(self.attrs(table.table_fields, 'currency_amount')['currency_prefix_type'], '0')
         # Decimal places are for numbers: money is always shown to 2.
         errors = '\n'.join(self.errors(payments(columns=[{'column': 'currency_amount', 'decimal_places': 0}])))
