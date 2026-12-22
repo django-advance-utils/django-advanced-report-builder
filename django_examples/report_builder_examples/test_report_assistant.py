@@ -1913,3 +1913,92 @@ class ColumnMergeTests(AssistantTestBase):
         typed = BarChartReport.objects.get(pk=chart.pk)
         self.assertEqual([c['field'] for c in typed.breakdown_fields], ['company__name', 'date'])
         self.assertEqual(self.draw([report, chart]), [])
+
+
+class ColumnSettingsTests(AssistantTestBase):
+    """Every column setting the table editor has for the kinds of column the assistant can use: a heading, a width, a
+    date format, a link's text, a list's delimiter and how it combines several records -- set, read back, taken off,
+    on a table and a breakdown alike."""
+
+    @staticmethod
+    def attrs(columns, field):
+        return next(split_attr(column) for column in columns if column['field'] == field)
+
+    def column(self, report_id, field):
+        return next(c for c in existing.read(self.user, report_id)['columns'] if c['column'] == field)
+
+    def test_each_setting_is_set_and_read_back(self):
+        columns = [
+            {'column': 'collink_1', 'title': 'Open', 'link_text': 'fas fa-eye', 'icon': True, 'link_css': 'btn btn-sm'},
+            {'column': 'name', 'title': 'Name', 'max_width': 150, 'heading': False},
+            {'column': 'contract_notes', 'title': 'Notes', 'delimiter': 'pipe'},
+            {'column': 'contract_valid', 'title': 'Valid', 'combine': 'all'},
+            {'column': 'contract_created', 'title': 'Contracts', 'combine': 'latest', 'date_format': 'dd/mm/yyyy'},
+            {'column': 'date_created', 'title': 'Created', 'date_format': 'mm yyyy'},
+        ]
+        report = self.build(table(columns=columns))['reports'][0]
+        stored = TableReport.objects.get(pk=report.pk).table_fields
+        self.assertEqual(self.attrs(stored, 'name'), {'max_width': '150', 'display_heading': '0'})
+        self.assertEqual(self.attrs(stored, 'contract_notes'), {'delimiter_type': '3'})
+        self.assertEqual(self.attrs(stored, 'contract_valid'), {'annotations_type': '2'})
+        self.assertEqual(self.attrs(stored, 'contract_created'), {'annotations_type': '3', 'date_format': '2'})
+        self.assertEqual(
+            {k: v for k, v in self.column(report.pk, 'collink_1').items() if k != 'title'},
+            {'column': 'collink_1', 'link_text': 'fas fa-eye', 'link_css': 'btn btn-sm', 'icon': True},
+        )
+        self.assertEqual(self.column(report.pk, 'name')['max_width'], 150)
+        self.assertIs(self.column(report.pk, 'name')['heading'], False)
+        self.assertEqual(self.column(report.pk, 'date_created')['date_format'], 'mm yyyy')
+        self.assertEqual(self.column(report.pk, 'contract_notes')['delimiter'], 'pipe')
+        # Combining several records' values doesn't make the table add up its rows.
+        self.assertNotIn('annotation_label', self.attrs(stored, 'name'))
+        self.assertEqual(self.draw([report]), [])
+        # Taken off again: the heading shown, no width limit, the automatic date format, the plain link.
+        self.build({'report_id': report.pk, 'add_columns': [
+            {'column': 'name', 'title': 'Name', 'heading': True, 'max_width': 0},
+            {'column': 'date_created', 'title': 'Created', 'date_format': 'auto'},
+            {'column': 'collink_1', 'title': 'Open', 'link_text': '', 'icon': False, 'link_css': ''},
+        ]})  # fmt: skip
+        stored = TableReport.objects.get(pk=report.pk).table_fields
+        for field in ('name', 'date_created', 'collink_1'):
+            self.assertEqual(self.attrs(stored, field), {}, field)
+
+    def test_mistakes_are_explained(self):
+        text = '\n'.join(
+            self.errors(
+                table(
+                    columns=[
+                        {'column': 'name', 'title': 'N', 'date_format': 'dd/mm/yy', 'delimiter': 'comma'},
+                        {'column': 'date_created', 'title': 'D', 'date_format': 'yyyy/dd'},
+                        {'column': 'collink_1', 'title': 'L', 'link_text': '<b>x</b>'},
+                        {'column': 'contract_valid', 'title': 'V', 'combine': 'earliest'},
+                        {'column': 'company_number', 'title': 'C', 'max_width': 5000},
+                    ]
+                )
+            )
+        )
+        for expected in (
+            'column "name": date_format, delimiter need a',
+            'column "date_created": date_format must be one of auto',
+            'link_text is plain text',
+            'combine must be one of any, all, list for this column',
+            'max_width must be a whole number of pixels',
+        ):
+            self.assertIn(expected, text)
+
+    def test_a_breakdown_takes_them_too(self):
+        tiles = {
+            'kind': 'tiles',
+            'name': 'Counts',
+            'report_type': 'company',
+            'items': [{'label': 'All'}],
+            'columns': [
+                {'column': 'name', 'title': 'Name', 'max_width': 200},
+                {'column': 'contract_notes', 'title': 'N', 'delimiter': 'semicolon'},
+            ],
+        }
+        report = self.build(tiles)['reports'][0]
+        typed = SingleValueReport.objects.get(pk=report.pk)
+        self.assertEqual(self.attrs(typed.breakdown_fields, 'name'), {'max_width': '200'})
+        self.assertEqual(self.attrs(typed.breakdown_fields, 'contract_notes'), {'delimiter_type': '2'})
+        self.assertEqual(self.column(report.pk, 'name')['max_width'], 200)

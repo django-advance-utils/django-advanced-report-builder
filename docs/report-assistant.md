@@ -19,7 +19,8 @@ costs, and running requests in the background belong to your project. They sit o
 ## Table columns
 
 A table's columns can carry the same options as in the table editor. `search_report_type` (`catalogue.search`)
-lists which columns are `number_columns` and which are `date_columns`.
+lists which columns are `number_columns`, `currency_columns`, `date_columns` and `link_columns`, and which are
+`many_columns` (a column listing several records' values: text, yes/no or dates).
 
 | Option | Column | What it does |
 |---|---|---|
@@ -30,6 +31,12 @@ lists which columns are `number_columns` and which are `date_columns`.
 | `align` | number, currency | `left`, `centre` or `right` |
 | `prefix` | currency | `"auto"` for the site's own sign, `""` for none, or the text, e.g. `"$"` |
 | `filters` | number, currency, with `sum_by` | Count or add up only the rows these filters match |
+| `heading` | any | `false` hides its heading, `true` shows it again |
+| `max_width` | any | Its widest, in pixels (longer text is cut short); `0` for no limit |
+| `date_format` | date, many dates | A format as the editor names it, e.g. `dd/mm/yyyy` or `mm yyyy` (the `hh:mm` ones for a date and time); `auto` for the default |
+| `link_text`, `link_css`, `icon` | link | The link's text (plain text, or an icon's classes with `icon: true`) and its CSS classes; `""` for the default |
+| `delimiter` | many text, many dates | `comma`, `semicolon`, `pipe`, `dash` or `space` between the values |
+| `combine` | many yes/no, many dates | Yes/no: `any`, `all` or `list`. Dates: `list`, `earliest` or `latest` |
 
 In a table that adds up its rows, each text column is one the rows are grouped by. This is the editor's
 "Annotation label", and the builder turns it on. A number or date column there needs its own `sum_by` or `group_by`,

@@ -5,6 +5,7 @@ import re
 
 from advanced_report_builder.ai.catalogue import CatalogueError, ReportTypeCatalogue
 from advanced_report_builder.ai.rules import _rules
+from advanced_report_builder.globals import DATE_FORMAT_TYPES, DATE_TIME_FORMAT_TYPES
 from advanced_report_builder.variable_date import VariableDate
 
 PERIODS = {'day': 5, 'week': 4, 'month': 3, 'quarter': 2, 'year': 1}  # ANNOTATION_VALUE_*
@@ -17,6 +18,16 @@ SUM_BY = {'sum': 1, 'max': 2, 'min': 3, 'count': 4, 'average': 5}  # ANNOTATION_
 
 
 ALIGNS = {'left': 0, 'centre': 1, 'right': 2}  # ALIGNMENT_CHOICE_*
+
+#: A date column's format, as the table editor names them (DATE_FORMAT_TYPES); the second lot for a date and time.
+DATE_FORMATS = {label: value for value, label in DATE_FORMAT_TYPES}
+DATE_TIME_FORMATS = {label: value for value, label in DATE_TIME_FORMAT_TYPES}
+#: What goes between the values of a column listing several records' (REVERSE_FOREIGN_KEY_DELIMITER_*).
+DELIMITERS = {'comma': 1, 'semicolon': 2, 'pipe': 3, 'dash': 4, 'space': 5}
+#: How a column over several records shows them: yes/no ones (REVERSE_FOREIGN_KEY_ANNOTATION_BOOLEAN_*), dates
+#: (REVERSE_FOREIGN_KEY_ANNOTATION_DATE_*).
+COMBINE_YES_NO = {'any': 1, 'all': 2, 'list': 3}
+COMBINE_DATES = {'list': 1, 'earliest': 2, 'latest': 3}
 
 
 PAGE_LENGTHS = (10, 25, 50, 100, 150, 200)
@@ -64,7 +75,10 @@ MAX_VERSION_NAME = 100
 
 #: A part of a report an edit does not mention, as opposed to one it sets to nothing.
 #: What a table column can give besides its id and title.
-COLUMN_OPTIONS = ('sum_by', 'group_by', 'total', 'decimal_places', 'prefix', 'align', 'filters')
+COLUMN_OPTIONS = (
+    'sum_by', 'group_by', 'total', 'decimal_places', 'prefix', 'align', 'filters',
+    'heading', 'max_width', 'date_format', 'link_text', 'link_css', 'icon', 'delimiter', 'combine',
+)  # fmt: skip
 
 UNCHANGED = object()
 
@@ -130,6 +144,41 @@ _COLUMN = {
             'type': 'array',
             'items': _FILTER,
             'description': 'table, a number_column with sum_by: count or add up only the rows these match.',
+        },
+        'heading': {'type': 'boolean', 'description': 'any column: false hides its heading; true shows it again.'},
+        'max_width': {
+            'type': ['integer', 'null'],
+            'description': 'any column: its widest, in pixels (longer text is cut short with ...); 0 for no limit.',
+        },
+        'date_format': {
+            'type': ['string', 'null'],
+            'enum': [*DATE_FORMATS, *DATE_TIME_FORMATS, 'auto', None],
+            'description': 'a date column (or many_columns dates): how dates show; hh:mm ones for a date and time.',
+        },
+        'link_text': {
+            'type': ['string', 'null'],
+            'description': 'a link column: the text of its link (plain text); "" for the default.',
+        },
+        'link_css': {
+            'type': ['string', 'null'],
+            'description': 'a link column: CSS classes for its link, e.g. "btn btn-sm".',
+        },
+        'icon': {
+            'type': 'boolean',
+            'description': 'a link column: link_text is an icon\'s classes, e.g. "fas fa-eye".',
+        },
+        'delimiter': {
+            'type': ['string', 'null'],
+            'enum': [*DELIMITERS, None],
+            'description': 'a column of many_columns text or dates: what goes between its values.',
+        },
+        'combine': {
+            'type': ['string', 'null'],
+            'enum': sorted({*COMBINE_YES_NO, *COMBINE_DATES}) + [None],
+            'description': (
+                'a column of many_columns: yes/no ones -- any (yes if any is), all, or list; dates -- list, earliest '
+                'or latest.'
+            ),
         },
         'after_column': {
             'type': ['string', 'null'],
