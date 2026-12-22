@@ -199,6 +199,15 @@ dashboard's report editor offers. A new report made for a dashboard (the plan gi
 was. One made with no dashboard is always shared. On an existing report, `shared` changes it, and Undo puts it back.
 A report that would be on no dashboard can't be unshared, since nothing would show it.
 
+## Targets
+
+A plan's `target_changes` makes targets, or changes them (`target`: its slug), as the targets editor does: its `name`,
+`type` (`count`, `money` or `percentage`), `period` (`none`, `day`, `week`, `month`, `quarter` or `year`), `value`,
+`colour`, and `colours` by how far towards it a value is (each `up_to`, a percentage, and its `colour`; they replace
+the ones it has). A new target's slug comes from its name, and the run's result gives it, so a tile in the next plan
+can be measured against it. Undo deletes a target the run made, unless a tile uses it by then, and puts back one it
+changed, while each is still as the run left it.
+
 ## Report options
 
 A report's `options` are dropdowns on it, and on its dashboard card, that narrow it to one record of something it

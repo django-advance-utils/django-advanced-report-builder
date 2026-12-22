@@ -37,6 +37,7 @@ from advanced_report_builder.models import (
     SingleValueReport,
     TableReport,
     Target,
+    TargetColour,
 )
 from advanced_report_builder.utils import split_attr
 from report_builder_examples.import_data import import_report_types
@@ -2391,3 +2392,63 @@ class PlaceExistingTests(AssistantTestBase):
         self.assertIn('is on dashboard', text)
         text = '\n'.join(self.errors(place=[{'report_id': first.pk}]))
         self.assertIn('place needs the dashboard', text)
+
+
+class TargetTests(AssistantTestBase):
+    """Targets made and changed as the targets editor does -- name, type, period, value, colour and colours by how
+    far towards it a value is -- and Undo deleting what it made and putting back what it changed."""
+
+    def test_a_target_is_made_used_and_undone(self):
+        made = self.build(
+            target_changes=[
+                {
+                    'name': 'Monthly takings',
+                    'type': 'money',
+                    'period': 'month',
+                    'value': 5000,
+                    'colour': '#00aa00',
+                    'colours': [{'up_to': 50, 'colour': '#ff0000'}, {'up_to': 90, 'colour': '#ffaa00'}],
+                }
+            ]
+        )
+        target = Target.objects.get(slug='monthly-takings')
+        self.assertEqual(
+            (target.target_type, target.period_type, target.default_value, target.default_colour),
+            (Target.TargetType.MONEY, 3, 5000, '00AA00'),
+        )
+        self.assertEqual(list(target.targetcolour_set.order_by('percentage').values_list('percentage', 'colour')),
+                         [(50.0, 'FF0000'), (90.0, 'FFAA00')])  # fmt: skip
+        # A tile can then be measured against it.
+        self.build(tiles(value='sum', field='currency_amount', items=[{'label': 'All', 'target': 'monthly-takings'}]))
+        builder.undo([], made['snapshots'], layout_changes=made['layout_changes'])
+        # In use by a tile now, so kept.
+        self.assertTrue(Target.objects.filter(slug='monthly-takings').exists())
+        ReportQuery.objects.filter(target=target).update(target=None)
+        builder.undo([], made['snapshots'], layout_changes=made['layout_changes'])
+        self.assertFalse(Target.objects.filter(slug='monthly-takings').exists())
+
+    def test_a_change_is_put_back_by_undo(self):
+        target = Target.objects.create(slug='calls', name='Calls', target_type=1, default_value=10)
+        TargetColour.objects.create(target=target, percentage=50, colour='FF0000')
+        made = self.build(target_changes=[{'target': 'calls', 'value': 20, 'colours': []}])
+        target.refresh_from_db()
+        self.assertEqual((target.default_value, target.targetcolour_set.count()), (20, 0))
+        builder.undo([], made['snapshots'], layout_changes=made['layout_changes'])
+        target.refresh_from_db()
+        self.assertEqual((target.default_value, list(target.targetcolour_set.values_list('colour', flat=True))),
+                         (10, ['FF0000']))  # fmt: skip
+
+    def test_mistakes_are_explained(self):
+        text = '\n'.join(
+            self.errors(
+                target_changes=[
+                    {'name': 'X'},
+                    {'target': 'nope', 'value': 1},
+                    {'name': 'Y', 'type': 'count', 'value': 2.5, 'colours': [{'up_to': 10, 'colour': 'red'}]},
+                ]
+            )
+        )
+        self.assertIn('target 1: a new target needs a name and a type', text)
+        self.assertIn('there is no target "nope"', text)
+        self.assertIn('a count target is a whole number', text)
+        self.assertIn('each colour is #RRGGBB', text)
