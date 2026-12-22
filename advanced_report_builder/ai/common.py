@@ -113,11 +113,17 @@ _COLUMN = {
             'enum': [*PERIODS, None],
             'description': 'table, a date_column: show it as its period, so rows group by it -- e.g. sales by month.',
         },
-        'total': {'type': 'boolean', 'description': 'table, a number_column: a total of it under the table.'},
-        'decimal_places': {'type': ['integer', 'null'], 'description': 'table, a number_column.'},
+        'total': {
+            'type': 'boolean',
+            'description': (
+                'a number_column: a total of it at the foot of the list. A currency column gets one unless given '
+                'false; false also takes one off.'
+            ),
+        },
+        'decimal_places': {'type': ['integer', 'null'], 'description': 'a number_column (not currency: always 2).'},
         'prefix': {
             'type': ['string', 'null'],
-            'description': 'table, a currency column: put before each amount, e.g. "$"; "" for none.',
+            'description': 'a currency column: "auto" for the site\'s own sign, "" for none, or the text, e.g. "$".',
         },
         'align': {'type': ['string', 'null'], 'enum': [*ALIGNS, None], 'description': 'table, a number_column.'},
         'filters': {
@@ -125,7 +131,11 @@ _COLUMN = {
             'items': _FILTER,
             'description': 'table, a number_column with sum_by: count or add up only the rows these match.',
         },
-        'after_column': {'type': ['string', 'null'], 'description': 'add_columns only: the column to go after.'},
+        'after_column': {
+            'type': ['string', 'null'],
+            'description': 'add_columns only: the column to go after -- for one already there, a move.',
+        },
+        'first': {'type': 'boolean', 'description': 'add_columns only: put it first -- for one already there, a move.'},
     },
     'required': ['column', 'title'],
 }

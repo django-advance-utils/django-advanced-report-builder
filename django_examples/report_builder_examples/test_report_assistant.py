@@ -460,7 +460,6 @@ class TableColumnTests(AssistantTestBase):
                         'sum_by': 'sum',
                         'total': True,
                         'prefix': '$',
-                        'decimal_places': 2,
                         'align': 'right',
                     },
                 ],
@@ -473,7 +472,6 @@ class TableColumnTests(AssistantTestBase):
                 'annotations_type': '1',
                 'alignment': '2',
                 'show_totals': '1',
-                'decimal_places': '2',
                 'currency_prefix_type': '2',
                 'currency_prefix': 'JA==',
             },
@@ -574,7 +572,10 @@ class TableColumnTests(AssistantTestBase):
             [field['field'] for field in table.table_fields],
             ['company__name', 'currency_amount', 'quantity', 'received'],
         )
-        self.assertEqual(self.attributes(report, 'currency_amount'), {'annotations_type': '1', 'show_totals': '1'})
+        self.assertEqual(
+            self.attributes(report, 'currency_amount'),
+            {'annotations_type': '1', 'show_totals': '1', 'currency_prefix_type': '0'},
+        )
         self.assertEqual(self.draw([report]), [])
 
     def test_a_column_given_again_keeps_the_options_it_had(self):
@@ -600,7 +601,7 @@ class TableColumnTests(AssistantTestBase):
             )
         )
         self.assertIn('the table has no column "date"', text)
-        self.assertIn('after_column "nothing" is not a column of the table', text)
+        self.assertIn('after_column "nothing" is not another column of the table', text)
         self.assertIn('would take them all out', text)
 
 
@@ -1691,7 +1692,9 @@ class CurrencyTotalTests(AssistantTestBase):
             payments(name='No total', columns=[{'column': 'currency_amount', 'total': False}]),
         )
         first, second = (TableReport.objects.get(pk=report.pk) for report in made['reports'])
-        self.assertEqual(self.attrs(first.table_fields, 'currency_amount'), {'show_totals': '1'})
+        self.assertEqual(
+            self.attrs(first.table_fields, 'currency_amount'), {'show_totals': '1', 'currency_prefix_type': '0'}
+        )
         self.assertEqual(self.attrs(first.table_fields, 'quantity'), {})
         self.assertEqual(self.attrs(second.table_fields, 'currency_amount'), {})
         self.assertEqual(self.draw(made['reports']), [])
@@ -1702,10 +1705,12 @@ class CurrencyTotalTests(AssistantTestBase):
         table = TableReport.objects.get(pk=report.pk)
         self.assertEqual(self.attrs(table.table_fields, 'currency_amount'), {})
         # A total is taken off a table's column with total false, its other options kept.
-        report = self.build(payments(columns=[{'column': 'currency_amount', 'decimal_places': 1}]))['reports'][0]
+        report = self.build(payments(columns=[{'column': 'currency_amount', 'align': 'left'}]))['reports'][0]
         self.build({'report_id': report.pk, 'columns': [{'column': 'currency_amount', 'total': False}]})
         table = TableReport.objects.get(pk=report.pk)
-        self.assertEqual(self.attrs(table.table_fields, 'currency_amount'), {'decimal_places': '1'})
+        self.assertEqual(
+            self.attrs(table.table_fields, 'currency_amount'), {'alignment': '0', 'currency_prefix_type': '0'}
+        )
 
     def test_a_breakdown_totals_money_and_takes_column_options(self):
         tiles = {
@@ -1713,13 +1718,13 @@ class CurrencyTotalTests(AssistantTestBase):
             'name': 'Takings',
             'report_type': 'payment',
             'items': [{'label': 'All'}],
-            'columns': ['date', {'column': 'currency_amount', 'decimal_places': 0, 'align': 'right'}],
+            'columns': ['date', {'column': 'currency_amount', 'align': 'right'}],
         }
         report = self.build(tiles)['reports'][0]
         typed = SingleValueReport.objects.get(pk=report.pk)
         self.assertEqual(
             self.attrs(typed.breakdown_fields, 'currency_amount'),
-            {'alignment': '2', 'show_totals': '1', 'decimal_places': '0'},
+            {'alignment': '2', 'show_totals': '1', 'currency_prefix_type': '0'},
         )
         read = existing.read(self.user, report.pk)['columns']
         self.assertEqual(
@@ -1729,7 +1734,7 @@ class CurrencyTotalTests(AssistantTestBase):
                 'title': read[1]['title'],
                 'align': 'right',
                 'total': True,
-                'decimal_places': 0,
+                'prefix': 'auto',
             },
         )
         # The breakdown draws, Totals line and all.
@@ -1753,7 +1758,10 @@ class CurrencyTotalTests(AssistantTestBase):
         }
         report = self.build(bar)['reports'][0]
         typed = BarChartReport.objects.get(pk=report.pk)
-        self.assertEqual(self.attrs(typed.breakdown_fields, 'currency_amount'), {'alignment': '2', 'show_totals': '1'})
+        self.assertEqual(
+            self.attrs(typed.breakdown_fields, 'currency_amount'),
+            {'alignment': '2', 'show_totals': '1', 'currency_prefix_type': '0'},
+        )
         self.assertEqual(self.attrs(typed.breakdown_fields, 'date'), {})
         read = existing.read(self.user, report.pk)['columns']
         self.assertTrue(read[2]['total'])
@@ -1761,10 +1769,15 @@ class CurrencyTotalTests(AssistantTestBase):
         # A column already there keeps what it has; total false takes it off.
         self.build({'report_id': report.pk, 'columns': ['currency_amount', 'date']})
         typed.refresh_from_db()
-        self.assertEqual(self.attrs(typed.breakdown_fields, 'currency_amount'), {'alignment': '2', 'show_totals': '1'})
+        self.assertEqual(
+            self.attrs(typed.breakdown_fields, 'currency_amount'),
+            {'alignment': '2', 'show_totals': '1', 'currency_prefix_type': '0'},
+        )
         self.build({'report_id': report.pk, 'columns': [{'column': 'currency_amount', 'total': False}]})
         typed.refresh_from_db()
-        self.assertEqual(self.attrs(typed.breakdown_fields, 'currency_amount'), {'alignment': '2'})
+        self.assertEqual(
+            self.attrs(typed.breakdown_fields, 'currency_amount'), {'alignment': '2', 'currency_prefix_type': '0'}
+        )
 
 
 class NewDashboardLayoutTests(AssistantTestBase):
@@ -1780,3 +1793,123 @@ class NewDashboardLayoutTests(AssistantTestBase):
         slot = DashboardReport.objects.get(dashboard=made['dashboard'])
         self.assertEqual((slot.grid_x, slot.grid_y, slot.grid_w, slot.grid_h), (0, 0, 6, 4))
         self.assertEqual(self.draw(made['reports']), [])
+
+
+class ColumnMergeTests(AssistantTestBase):
+    """Options given to a column are merged with what it has, not put in its place; a currency column says which
+    prefix it shows; and a breakdown's columns are added, moved and taken out as a table's are."""
+
+    @staticmethod
+    def attrs(columns, field):
+        return next(split_attr(column) for column in columns if column['field'] == field)
+
+    def test_options_given_keep_what_the_editor_set(self):
+        report = self.build(
+            payments(
+                columns=[
+                    'company__name',
+                    {'column': 'date', 'group_by': 'month'},
+                    {'column': 'quantity', 'sum_by': 'sum'},
+                ]
+            )
+        )
+        report = report['reports'][0]
+        table = TableReport.objects.get(pk=report.pk)
+        # As the editor leaves a date: a format and a width the assistant has no option for.
+        for column in table.table_fields:
+            if column['field'] == 'date':
+                column['data_attr'] = 'annotations_value-3-date_format-1-max_width-120'
+        table.save()
+        self.build({'report_id': report.pk, 'add_columns': [{'column': 'date', 'title': 'Year', 'group_by': 'year'}]})
+        self.build({'report_id': report.pk, 'add_columns': [{'column': 'quantity', 'title': 'Q', 'total': True}]})
+        table.refresh_from_db()
+        self.assertEqual(
+            self.attrs(table.table_fields, 'date'),
+            {'annotations_value': '1', 'date_format': '1', 'max_width': '120'},
+        )
+        self.assertEqual(self.attrs(table.table_fields, 'quantity'), {'annotations_type': '1', 'show_totals': '1'})
+
+    def test_a_currency_column_says_its_prefix(self):
+        report = self.build(payments(columns=['company__name', 'currency_amount']))['reports'][0]
+        table = TableReport.objects.get(pk=report.pk)
+        self.assertEqual(
+            self.attrs(table.table_fields, 'currency_amount'), {'show_totals': '1', 'currency_prefix_type': '0'}
+        )
+        # A custom one, then none, then the site's own sign again: the custom text goes with it.
+        self.build(
+            {'report_id': report.pk, 'add_columns': [{'column': 'currency_amount', 'title': 'A', 'prefix': '$'}]}
+        )
+        table.refresh_from_db()
+        self.assertEqual(self.attrs(table.table_fields, 'currency_amount')['currency_prefix'], 'JA==')
+        self.build(
+            {'report_id': report.pk, 'add_columns': [{'column': 'currency_amount', 'title': 'A', 'prefix': 'auto'}]}
+        )
+        table.refresh_from_db()
+        self.assertEqual(
+            self.attrs(table.table_fields, 'currency_amount'), {'show_totals': '1', 'currency_prefix_type': '0'}
+        )
+        read = existing.read(self.user, report.pk)['columns']
+        self.assertEqual(next(c for c in read if c['column'] == 'currency_amount')['prefix'], 'auto')
+        # One left with a total and no prefix type (drawn with no sign) gets the site's sign once it is touched.
+        next(c for c in table.table_fields if c['field'] == 'currency_amount')['data_attr'] = 'show_totals-1'
+        table.save()
+        # Moved, given nothing else: as much a touch as an option.
+        self.build(
+            {'report_id': report.pk, 'add_columns': [{'column': 'currency_amount', 'title': 'A', 'first': True}]}
+        )
+        table.refresh_from_db()
+        self.assertEqual(table.table_fields[0]['field'], 'currency_amount')
+        self.assertEqual(self.attrs(table.table_fields, 'currency_amount')['currency_prefix_type'], '0')
+        # Decimal places are for numbers: money is always shown to 2.
+        errors = '\n'.join(self.errors(payments(columns=[{'column': 'currency_amount', 'decimal_places': 0}])))
+        self.assertIn('decimal_places need a number column; this one is currency', errors)
+
+    def test_a_table_column_is_moved(self):
+        report = self.build(payments(columns=['company__name', 'date', 'quantity']))['reports'][0]
+        self.build({'report_id': report.pk, 'add_columns': [{'column': 'quantity', 'title': 'Q', 'first': True}]})
+        self.build(
+            {
+                'report_id': report.pk,
+                'add_columns': [{'column': 'company__name', 'title': 'Who', 'after_column': 'date'}],
+            }
+        )
+        table = TableReport.objects.get(pk=report.pk)
+        self.assertEqual(
+            [(c['field'], c['title']) for c in table.table_fields if 'collink' not in c['field']],
+            [('quantity', 'Q'), ('date', 'Date'), ('company__name', 'Who')],
+        )
+
+    def test_a_breakdown_takes_add_move_and_remove(self):
+        tiles = {
+            'kind': 'tiles',
+            'name': 'Takings',
+            'report_type': 'payment',
+            'items': [{'label': 'All'}],
+            'columns': ['date', 'company__name'],
+        }
+        report = self.build(tiles)['reports'][0]
+        typed = SingleValueReport.objects.get(pk=report.pk)
+        self.build(
+            {'report_id': report.pk, 'add_columns': [{'column': 'currency_amount', 'title': 'Paid', 'first': True}]}
+        )
+        typed.refresh_from_db()
+        self.assertEqual([c['field'] for c in typed.breakdown_fields], ['currency_amount', 'date', 'company__name'])
+        self.assertEqual(
+            self.attrs(typed.breakdown_fields, 'currency_amount'), {'show_totals': '1', 'currency_prefix_type': '0'}
+        )
+        moved = {'column': 'date', 'title': 'Date', 'after_column': 'company__name'}
+        self.build({'report_id': report.pk, 'add_columns': [moved], 'remove_columns': ['currency_amount']})
+        typed.refresh_from_db()
+        self.assertEqual([c['field'] for c in typed.breakdown_fields], ['company__name', 'date'])
+        # All of them out: nothing to click through to.
+        self.build({'report_id': report.pk, 'remove_columns': ['company__name', 'date']})
+        typed.refresh_from_db()
+        self.assertEqual((typed.breakdown_fields, typed.show_breakdown), (None, False))
+        # A bar chart's the same way.
+        bar = {'kind': 'bar', 'name': 'By month', 'report_type': 'payment', 'date_field': 'date', 'period': 'month',
+               'items': [{'label': 'All'}], 'columns': ['date']}  # fmt: skip
+        chart = self.build(bar)['reports'][0]
+        self.build({'report_id': chart.pk, 'add_columns': [{'column': 'company__name', 'title': 'Who', 'first': True}]})
+        typed = BarChartReport.objects.get(pk=chart.pk)
+        self.assertEqual([c['field'] for c in typed.breakdown_fields], ['company__name', 'date'])
+        self.assertEqual(self.draw([report, chart]), [])

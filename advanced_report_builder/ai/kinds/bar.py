@@ -5,7 +5,15 @@ yes and no). Each series counts its rows or adds up a number field; clicking a b
 from advanced_report_builder.ai.common import PERIODS
 from advanced_report_builder.ai.kinds.base import PERIOD_NAMES, _save_queries, _series
 from advanced_report_builder.ai.kinds.chart import LABELS_SCHEMA, VALUE_SCHEMA, ChartKind, _flag, _text
-from advanced_report_builder.ai.kinds.table import BreakdownColumns, breakdown_columns, read_column
+from advanced_report_builder.ai.kinds.table import (
+    COLUMN_CHANGES_SCHEMA,
+    BreakdownColumns,
+    changed_columns,
+    has_column_changes,
+    new_columns,
+    read_column,
+    with_currency_totals,
+)
 from advanced_report_builder.models import BarChartReport
 
 ORIENTATIONS = {
@@ -29,6 +37,7 @@ class BarKind(BreakdownColumns, ChartKind):
     columns_use = 'what clicking through lists (bars for dates only).'
     items_use = 'one per series.'
     schema = {
+        **COLUMN_CHANGES_SCHEMA,
         **VALUE_SCHEMA,
         'date_field': {'type': ['string', 'null'], 'description': 'a date field the bars are counted by.'},
         'period': {'type': ['string', 'null'], 'enum': [*PERIODS, None], 'description': 'one bar per what.'},
@@ -59,9 +68,7 @@ class BarKind(BreakdownColumns, ChartKind):
     # --- Checking -------------------------------------------------------------------------------------
     def resolve(self, report, resolved, catalogue, where, errors, catalogues=None):
         super().resolve(report, resolved, catalogue, where, errors, catalogues)
-        resolved['column_options'] = self.breakdown_options(
-            resolved['column_options'], report.get('columns'), catalogue
-        )
+        resolved['column_options'] = with_currency_totals(resolved['column_options'], report.get('columns'), catalogue)
         category = self._category(report, catalogue, where, errors)
         if report.get('category_field'):
             self._no_dates(report, resolved['columns'], where, errors)
@@ -89,9 +96,7 @@ class BarKind(BreakdownColumns, ChartKind):
     def resolve_own_change(self, report, existing, resolved, catalogue, where, errors):
         super().resolve_own_change(report, existing, resolved, catalogue, where, errors)
         typed = existing.barchartreport
-        resolved['column_options'] = self.breakdown_options(
-            resolved['column_options'], report.get('columns'), catalogue, typed.breakdown_fields
-        )
+        self.breakdown_change(report, typed.breakdown_fields, catalogue, resolved, where, errors)
         category = self._category(report, catalogue, where, errors)
         date_field = self.field(
             report.get('date_field'), catalogue.date_fields, 'date_field', 'a date field', catalogue, where, errors
@@ -101,7 +106,7 @@ class BarKind(BreakdownColumns, ChartKind):
             self._no_dates(report, resolved['columns'], where, errors)
         elif typed.is_by_field() and not report.get('date_field'):
             given = [key for key in DATE_SETTINGS if report.get(key) not in (None, '')]
-            if given or resolved['columns']:
+            if given or resolved['columns'] or resolved['add_columns']:
                 errors.append(
                     f"{where}: this chart's bars are for a field; give date_field to make them dates "
                     f'({", ".join(given or ["columns"])} need dates).'
@@ -146,7 +151,7 @@ class BarKind(BreakdownColumns, ChartKind):
 
     # --- Building and changing ------------------------------------------------------------------------
     def build(self, spec, name, note, number=0):
-        columns = breakdown_columns(spec['columns'], spec.get('column_options'))
+        columns = new_columns(spec)
         by_field = bool(spec['category_field'])
         ranged = bool(spec['end_date_field'])
         report = BarChartReport(
@@ -191,11 +196,9 @@ class BarKind(BreakdownColumns, ChartKind):
             typed.axis_type = BarChartReport.AxisType.DATE
             typed.category_field = None
             typed.date_field = spec['date_field']
-        if spec['columns'] is not None and not typed.is_by_field():
-            typed.breakdown_fields = (
-                breakdown_columns(spec['columns'], spec.get('column_options'), typed.breakdown_fields) or None
-            )
-            typed.show_breakdown = bool(spec['columns'])
+        if has_column_changes(spec) and not typed.is_by_field():
+            typed.breakdown_fields = changed_columns(spec, typed.breakdown_fields) or None
+            typed.show_breakdown = bool(typed.breakdown_fields)
         if spec['period'] is not None:
             typed.axis_scale = spec['period']
         if spec['end_date_field'] is not None:

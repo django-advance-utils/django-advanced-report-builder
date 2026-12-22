@@ -20,8 +20,11 @@ from advanced_report_builder.ai.common import (
 )
 from advanced_report_builder.ai.kinds.base import TILE_COLOURS, ReportKind, _range_name, _save_query
 from advanced_report_builder.ai.kinds.table import (
+    COLUMN_CHANGES_SCHEMA,
     BreakdownColumns,
-    breakdown_columns,
+    changed_columns,
+    has_column_changes,
+    new_columns,
     read_column,
     with_currency_totals,
 )
@@ -177,6 +180,7 @@ ITEM_SCHEMA = {
 #: whether it is shared).
 TILE_EDIT_KEYS = {
     'report_id', 'kind', 'name', 'keep_filters', 'report_type', 'columns', 'items', 'options', 'shared', *SCHEMA,
+    *COLUMN_CHANGES_SCHEMA,
 }  # fmt: skip
 
 
@@ -496,7 +500,7 @@ class TilesKind(BreakdownColumns, ReportKind):
     default_width = 'sixth'
     columns_use = 'what clicking through a tile lists.'
     items_use = 'one per tile.'
-    schema = SCHEMA
+    schema = {**SCHEMA, **COLUMN_CHANGES_SCHEMA}
     item_schema = ITEM_SCHEMA
 
     def resolve(self, report, resolved, catalogue, where, errors, catalogues=None):
@@ -530,28 +534,31 @@ class TilesKind(BreakdownColumns, ReportKind):
         typed = existing.singlevaluereport
         given_columns = report.get('columns')
         columns = _columns(given_columns, catalogue, where, errors) if given_columns is not None else None
-        has_breakdown = bool(columns) if columns is not None else bool(typed.show_breakdown and typed.breakdown_fields)
+        breakdown = {
+            'columns': columns,
+            'column_options': self.column_options(
+                [*(given_columns or []), *(report.get('add_columns') or [])], catalogue, where, errors
+            ),
+        }
+        self.breakdown_change(report, typed.breakdown_fields, catalogue, breakdown, where, errors)
+        if has_column_changes(breakdown):
+            removed = set(breakdown['remove_columns'])
+            left = [f['field'] for f in typed.breakdown_fields or [] if f['field'] not in removed]
+            has_breakdown = bool(columns if columns is not None else left or breakdown['add_columns'])
+        else:
+            has_breakdown = bool(typed.show_breakdown and typed.breakdown_fields)
         settings = _resolve_settings(report, settings_of(typed), catalogue, has_breakdown, where, errors)
         part_query, denominator_query = _resolve_parts(report, settings, catalogue, where, errors, new=False)
         tiles = _resolve_tile_changes(report.get('items'), existing, settings, where, errors)
-        changes = [key for key in SCHEMA if key in report] + (['columns'] if columns is not None else [])
+        changes = [key for key in SCHEMA if key in report] + (['columns'] if has_column_changes(breakdown) else [])
         if not (name or changes or tiles or report.get('options') is not None or report.get('shared') is not None):
             errors.append(f'{where}: give what to change: a name, a setting such as value or colour, or its tiles.')
-        column_options = {}
-        if given_columns is not None:
-            column_options = with_currency_totals(
-                self.column_options(given_columns, catalogue, where, errors),
-                given_columns,
-                catalogue,
-                existing={field['field']: field.get('data_attr', '') for field in typed.breakdown_fields or []},
-            )
         return {
             'kind': 'tiles',
             'edit': existing,
             'catalogue': catalogue,
             'name': name or None,
-            'columns': columns,
-            'column_options': column_options,
+            **breakdown,
             'settings': settings,
             'part_query': part_query,
             'denominator_query': denominator_query,
@@ -561,7 +568,7 @@ class TilesKind(BreakdownColumns, ReportKind):
     def build(self, spec, name, note, number=0):
         """One single value report; each item is a saved query, which a dashboard shows as its own tile. ``number``: how
         many tile reports this plan has built before it, for its default colour."""
-        columns = breakdown_columns(spec['columns'], spec.get('column_options'))
+        columns = new_columns(spec)
         settings = {**spec['settings']}
         settings['tile_colour'] = settings['tile_colour'] or TILE_COLOURS[number % len(TILE_COLOURS)]
         report = SingleValueReport(
@@ -587,10 +594,9 @@ class TilesKind(BreakdownColumns, ReportKind):
         """Its own settings, its breakdown, and each tile's target and colour, as the plan changes them."""
         for field, value in spec['settings'].items():
             setattr(typed, field, value)
-        if spec['columns'] is not None:
-            columns = breakdown_columns(spec['columns'], spec.get('column_options'), typed.breakdown_fields)
-            typed.breakdown_fields = columns or None
-            typed.show_breakdown = bool(columns)
+        if has_column_changes(spec):
+            typed.breakdown_fields = changed_columns(spec, typed.breakdown_fields) or None
+            typed.show_breakdown = bool(typed.breakdown_fields)
         typed.save()
         report = Report.objects.get(pk=typed.pk)
         for query in report.reportquery_set.order_by('order', 'pk'):
