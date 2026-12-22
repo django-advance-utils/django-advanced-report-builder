@@ -13,7 +13,7 @@ from collections import defaultdict
 
 from django.db.models import Q
 
-from advanced_report_builder.ai import dashboards, existing, kinds, options, report_settings
+from advanced_report_builder.ai import dashboards, existing, kinds, options, report_settings, targets
 from advanced_report_builder.ai.host import get_host
 from advanced_report_builder.models import Dashboard, DashboardReport, Report, ReportQuery
 
@@ -199,6 +199,8 @@ def build(resolved, *, request_id, prefix=''):
         layout_changes += _changes(before, after)
         # Put there by this request: Undo takes each off again, while it is still as the request left it.
         layout_changes += [{'slot_id': pk, 'before': None, 'after': after[pk]} for pk in placed if pk in after]
+    # Targets last: Undo puts them back with the rest of what isn't a report.
+    layout_changes += targets.apply(resolved.get('targets'))
     return {
         'reports': [report for _, report in made],
         'changed': changed,
@@ -436,7 +438,7 @@ def _check_handed_over_slots(layout_changes):
     the replacement, and the slot would go with it -- that edit with it, or the dashboard's place for it."""
     moved = []
     for change in layout_changes or ():
-        if dashboards.is_dashboard_change(change) or change['before'] is None:
+        if dashboards.is_dashboard_change(change) or targets.is_target_change(change) or change['before'] is None:
             continue
         if change['after'] is None or change['before']['report_id'] == change['after']['report_id']:
             continue
@@ -473,6 +475,9 @@ def _restore_layout(layout_changes):
         if dashboards.is_dashboard_change(change):
             # Its own settings: put back only while they are still as the request left them.
             dashboards.restore_dashboard(change)
+            continue
+        if targets.is_target_change(change):
+            targets.restore(change)
             continue
         if change['before'] is None:
             # Put on the dashboard by the request: taken off, unless someone has moved or changed it since.

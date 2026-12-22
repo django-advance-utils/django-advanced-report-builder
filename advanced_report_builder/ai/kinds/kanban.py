@@ -69,6 +69,10 @@ def split_windows(split):
 ORDER = {
     'order_by': {'type': ['string', 'null'], 'description': 'a column each lane is sorted by.'},
     'descending': {'type': 'boolean', 'description': 'order_by highest first.'},
+    'heading_colour_field': {
+        'type': ['string', 'null'],
+        'description': "a colour_field each card's heading is coloured by (its background by colour_field).",
+    },
 }
 SPLIT = {
     'type': ['object', 'null'],
@@ -105,7 +109,7 @@ class KanbanKind(BoardKind):
     row_noun = 'cards'
     needs_items = True
     items_use = 'one per lane, left to right.'
-    lane_settings = (*BoardKind.lane_settings, 'order_by', 'descending')
+    lane_settings = (*BoardKind.lane_settings, 'order_by', 'descending', 'heading_colour_field')
     schema = {**BoardKind.schema, **ORDER}
     item_schema = {**BoardKind.item_schema, **ORDER, 'split': SPLIT}
 
@@ -117,7 +121,15 @@ class KanbanKind(BoardKind):
                 f'{at["order_by"]}: a lane cannot be sorted by "{order_by}". Choose a plain column, such as a date.'
             )
             order_by = None
+        heading_colour = settings.get('heading_colour_field')
+        if heading_colour and heading_colour not in own.colour_fields:
+            errors.append(
+                f'{at["heading_colour_field"]}: heading_colour_field "{heading_colour}" is not a colour field of '
+                f'{own.report_type.name}. Search for one.'
+            )
+            heading_colour = None
         lane.update(
+            heading_colour_field=heading_colour,
             order_by=order_by,
             descending=bool(settings.get('descending')),
             split=_split(item.get('split'), own, here, errors),
@@ -138,6 +150,7 @@ class KanbanKind(BoardKind):
                 kanban_report_description=description(lane),
                 link_field=lane['link'],
                 background_colour_field=lane['colour_field'],
+                heading_colour_field=lane['heading_colour_field'],
                 order_by_field=lane['order_by'],
                 order_by_ascending=not lane['descending'],
                 multiple_type=split.get('multiple_type', KanbanReportLane.MULTIPLE_TYPE_NA),
@@ -161,6 +174,7 @@ class KanbanKind(BoardKind):
                 **_card_columns(lane.kanban_report_description),
                 'link': lane.link_field,
                 'colour_field': lane.background_colour_field,
+                'heading_colour_field': lane.heading_colour_field,
                 'order_by': lane.order_by_field,
                 'descending': not lane.order_by_ascending,
                 'stored_filter': lane.query_data,
@@ -181,10 +195,8 @@ class KanbanKind(BoardKind):
         """What building its successor from ``read`` would lose: settings made in the report editor."""
         losses = []
         for lane in report.kanbanreport.kanbanreportlane_set.select_related('kanban_report_description'):
-            if 'card_text' in _card_columns(lane.kanban_report_description):
-                losses.append(f'lane "{lane.name}" has card text written in the report editor')
-            if lane.heading_colour_field:
-                losses.append(f'lane "{lane.name}" colours its headings')
+            if 'card_template' in _card_columns(lane.kanban_report_description):
+                losses.append(f'lane "{lane.name}" has card text with template tags written in the report editor')
             if not plan_expressible(lane.query_data):
                 losses.append(f'lane "{lane.name}" has filters a plan cannot give (alternatives across fields)')
         return losses
