@@ -168,6 +168,11 @@ down just enough to make room. Undo puts them all back.
 the defaults. Undo puts a dashboard's settings back only while they're still as the run left them. A setting someone
 has changed since is theirs, and stays.
 
+A plan's `place` puts reports that already exist on its dashboard as they are, not copies: each by `report_id`, with
+`after` (a report on the dashboard), `top`, `width` and `card`, as a new report takes them. A tile report gets a
+place per tile. A new dashboard (`dashboard_name`) can be made to hold only placed reports. Undo takes each one off
+again, unless someone has moved or changed it since.
+
 ## Tags, notes and the editor's switches
 
 Any report can give `tags`, by name, the tags it's filed under in the list of reports. They replace the ones it has,
