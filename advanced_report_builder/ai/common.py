@@ -76,7 +76,7 @@ MAX_VERSION_NAME = 100
 #: A part of a report an edit does not mention, as opposed to one it sets to nothing.
 #: What a table column can give besides its id and title.
 COLUMN_OPTIONS = (
-    'sum_by', 'group_by', 'total', 'decimal_places', 'prefix', 'align', 'filters',
+    'sum_by', 'group_by', 'total', 'extra_total', 'decimal_places', 'prefix', 'align', 'filters',
     'heading', 'max_width', 'date_format', 'link_text', 'link_css', 'icon', 'delimiter', 'combine',
     'id', 'maths', 'of', 'hidden', 'split_by',
 )  # fmt: skip
@@ -128,7 +128,8 @@ _COLUMN = {
             'enum': [*SUM_BY, None],
             'description': (
                 'table, a number_column: add it up across the rows that share every other column, so the table has '
-                'one row per group -- e.g. companies and the sum of their payments. average is the mean.'
+                'one row per group -- e.g. companies and the sum of their payments. average is the mean. Not a '
+                'worked_out_column, which adds up its own way already.'
             ),
         },
         'group_by': {
@@ -139,9 +140,13 @@ _COLUMN = {
         'total': {
             'type': 'boolean',
             'description': (
-                'a number_column: a total of it at the foot of the list. A currency column gets one unless given '
+                'a number_column or worked_out_column: a total of it at the foot of the list. A currency column gets one unless given '
                 'false; false also takes one off.'
             ),
+        },
+        'extra_total': {
+            'type': 'boolean',
+            'description': "an extra_total_column: the project's own extra rows under its total; false takes them off.",
         },
         'decimal_places': {'type': ['integer', 'null'], 'description': 'a number_column (not currency: always 2).'},
         'prefix': {
@@ -152,7 +157,11 @@ _COLUMN = {
         'filters': {
             'type': 'array',
             'items': _FILTER,
-            'description': 'table, a number_column with sum_by: count or add up only the rows these match.',
+            'description': (
+                'table, a number_column with sum_by, or a worked_out_column that is a currency or number: count or add '
+                'up only the rows these match. A column of many_columns: list only the records these match, by the '
+                'filters many_filters gives for it. [] takes them off.'
+            ),
         },
         'heading': {'type': 'boolean', 'description': 'any column: false hides its heading; true shows it again.'},
         'max_width': {
@@ -218,7 +227,7 @@ _COLUMN = {
         'split_by': {
             'type': ['string', 'null'],
             'description': (
-                'table, a number_column with sum_by: one column per value of this split_by_field -- e.g. '
+                'table, a number_column with sum_by, or that is a worked_out_column: one column per value of this split_by_field -- e.g. '
                 'payments per account manager. "" takes the split off.'
             ),
         },

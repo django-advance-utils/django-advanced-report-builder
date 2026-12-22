@@ -13,10 +13,10 @@ from unittest import mock
 from urllib.parse import urlencode
 
 from django.db import transaction
-from django.db.models import Count
+from django.db.models import Avg, Count, Min, Sum
 from django.test import RequestFactory, TestCase, override_settings
 from django.urls import resolve, reverse
-from django_datatables.columns import ColumnBase
+from django_datatables.columns import ColumnBase, CurrencyPenceColumn
 
 from advanced_report_builder.ai import builder, common, dashboards, existing, kinds, plan, verify
 from advanced_report_builder.ai.catalogue import CatalogueError, ReportTypeCatalogue, report_types, targets
@@ -49,7 +49,7 @@ from advanced_report_builder.models import (
     Target,
     TargetColour,
 )
-from advanced_report_builder.utils import decode_attribute, split_attr
+from advanced_report_builder.utils import decode_attribute, encode_attribute, split_attr
 from advanced_report_builder.views.calendar import CalendarView
 from advanced_report_builder.views.datatables.datatables import TableView
 from advanced_report_builder.views.kanban import KanbanView
@@ -2176,6 +2176,123 @@ class ColumnSettingsTests(AssistantTestBase):
             'max_width must be a whole number of pixels',
         ):
             self.assertIn(expected, text)
+
+    def rows(self, report):
+        self.client.force_login(self.user)
+        response = self.client.post(
+            get_host().report_url(report),
+            urlencode({'datatable_data': 'true', 'table_id': f'table_{report.pk}'}),
+            content_type='application/x-www-form-urlencoded',
+            HTTP_X_REQUESTED_WITH='XMLHttpRequest',
+        )
+        rows = {}
+        for row in json.loads(response.content)['data']:
+            # By its first text; a row's link goes before that, and shows it too.
+            key = next(cell for cell in row if isinstance(cell, str))
+            rows[key] = row[len(row) - row[::-1].index(key) :]
+        return rows
+
+    def contracts(self):
+        for notes, amount in (('Support', 5000), ('Support', 7000), ('Training', 20000)):
+            Contract.objects.create(company=Company.objects.get(name='Acme'), notes=notes, amount=amount, valid=True,
+                                    temperature=1, start_date='2026-01-05', end_date='2026-02-05')  # fmt: skip
+
+    def test_a_column_with_a_sum_of_its_own(self):
+        """A company's contracts added up, its people counted: a total and a filter as the editor gives them."""
+        self.contracts()
+        found = ReportTypeCatalogue('company').search('')
+        self.assertLessEqual({'people', 'total_contract_amount'}, set(found['worked_out_columns']))
+        only_acme = [{'filter_id': 'name', 'operator': 'equal', 'value': 'Acme'}]
+        report = self.build(table(columns=[
+            {'column': 'name', 'title': 'Name'},
+            {'column': 'people', 'title': 'People', 'total': True},
+            {'column': 'total_contract_amount', 'title': 'Contracts', 'filters': only_acme},
+        ]))['reports'][0]  # fmt: skip
+        stored = TableReport.objects.get(pk=report.pk).table_fields
+        self.assertEqual(self.attrs(stored, 'people'), {'show_totals': '1'})
+        self.assertEqual(self.attrs(stored, 'total_contract_amount')['append_annotation_query'], '1')
+        self.assertIs(self.column(report.pk, 'people')['total'], True)
+        rows = self.rows(report)
+        self.assertEqual((rows['Acme'][1], rows['Apex'][1]), ('£320.00', '£0.00'))
+        # Taken off again, and beside a column that adds rows up it is neither grouped by nor summed anew.
+        self.build({'report_id': report.pk, 'remove_columns': ['collink_1'], 'add_columns': [
+            {'column': 'total_contract_amount', 'title': 'Contracts', 'filters': []},
+            {'column': 'importance', 'title': 'Importance', 'sum_by': 'sum'},
+        ]})  # fmt: skip
+        stored = TableReport.objects.get(pk=report.pk).table_fields
+        self.assertNotIn('filter', self.attrs(stored, 'total_contract_amount'))
+        self.assertNotIn('annotation_label', self.attrs(stored, 'people'))
+        self.assertEqual(self.rows(report)['Acme'][1], '£320.00')
+        self.assertIn('it takes no sum_by', '\n'.join(self.errors(table(columns=[
+            {'column': 'name', 'title': 'N'}, {'column': 'payments', 'title': 'P', 'sum_by': 'average'},
+        ]))))  # fmt: skip
+
+    def test_rows_a_filter_leaves_out_are_not_noughts(self):
+        """In an average or a minimum, a row left out is not there, rather than there as 0; and a filter turned on
+        with nothing in it leaves none out."""
+        self.contracts()
+        Company.objects.update(active=True)
+        Contract.objects.create(company=Company.objects.get(name='Apex'), notes='Support', amount=4000, valid=True,
+                                temperature=1, start_date='2026-01-05', end_date='2026-02-05')  # fmt: skip
+        only_acme = {'condition': 'AND', 'valid': True, 'rules': [
+            {'id': 'name', 'field': 'name', 'type': 'string', 'operator': 'equal', 'value': 'Acme'}]}  # fmt: skip
+        acme = f'-has_filter-1-filter-{encode_attribute(json.dumps(only_acme))}'
+        cases = ((Avg, acme, '106.67'), (Min, acme, '50.00'), (Sum, acme, '320.00'), (Avg, '', '90.00'))
+        for aggregate, own_filter, expected in cases:
+            report = TableReport.objects.create(
+                name='Filtered', report_type=ReportType.objects.get(name='Company'),
+                table_fields=[{'field': 'active', 'title': 'A', 'data_attr': 'annotation_label-1'},
+                              {'field': 'total_contract_amount', 'title': 'C',
+                               'data_attr': f'append_annotation_query-1{own_filter}'}],
+            )  # fmt: skip
+            annotations = {'total_contract_amount': aggregate('contract__amount')}
+            declared = CurrencyPenceColumn(annotations=annotations)
+            with mock.patch.object(Company.Datatable, 'total_contract_amount', declared):
+                ((shown,),) = self.rows(report).values()
+            self.assertEqual(shown.strip('£'), expected, (aggregate, own_filter))
+
+    def test_a_lists_own_filter(self):
+        self.contracts()
+        found = ReportTypeCatalogue('company').search('contract notes')['many_filters']
+        self.assertEqual(found['contract_notes'], {'filters_of_report_type': 'contract'})
+        support = [{'filter_id': 'notes', 'operator': 'equal', 'value': 'Support'}]
+        notes = {'column': 'contract_notes', 'title': 'Notes', 'filters': support}
+        report = self.build(table(columns=[{'column': 'name', 'title': 'Name'}, notes]))['reports'][0]
+        self.assertEqual(self.rows(report)['Acme'], ['Support'])
+        self.assertEqual(self.column(report.pk, 'contract_notes')['stored_filter']['rules'][0]['value'], 'Support')
+        self.build({'report_id': report.pk, 'add_columns': [{**notes, 'filters': []}]})
+        self.assertEqual(self.rows(report)['Acme'], ['Support, Training'])
+        # Its records' filters, not the company's; and a breakdown takes one too.
+        wrong = {**notes, 'filters': [{'filter_id': 'company_number', 'operator': 'equal', 'value': 'x'}]}
+        self.assertIn('is not a filter of Contract', '\n'.join(self.errors(table(columns=[wrong]))))
+        tiles = {'kind': 'tiles', 'name': 'Counts', 'report_type': 'company', 'items': [{'label': 'All'}],
+                 'columns': [{'column': 'name', 'title': 'Name'}, notes]}  # fmt: skip
+        typed = SingleValueReport.objects.get(pk=self.build(tiles)['reports'][0].pk)
+        self.assertEqual(self.attrs(typed.breakdown_fields, 'contract_notes')['has_filter'], '1')
+        # Where the records have no report type to search, the filters themselves are listed.
+        ReportType.objects.filter(slug='contract').update(hidden=True)
+        listed = ReportTypeCatalogue('company').search('contract notes')['many_filters']['contract_notes']['filters']
+        self.assertIn('notes', [definition['filter_id'] for definition in listed])
+
+    def test_extra_totals_only_where_the_project_has_them(self):
+        columns = [{'column': 'name', 'title': 'Name'},
+                   {'column': 'payments', 'title': 'Paid', 'total': True, 'extra_total': True}]  # fmt: skip
+        self.assertIn('needs one of the extra_total_columns', '\n'.join(self.errors(table(columns=columns))))
+
+        class PaymentsColumn(CurrencyPenceColumn):
+            extra_totals = True
+
+        with mock.patch.object(
+            Company.Datatable, 'payments', PaymentsColumn(annotations={'payments': Sum('payment__amount')})
+        ):
+            self.assertEqual(ReportTypeCatalogue('company').search('payments')['extra_total_columns'], ['payments'])
+            report = self.build(table(columns=columns))['reports'][0]
+            stored = TableReport.objects.get(pk=report.pk).table_fields
+            self.assertEqual(self.attrs(stored, 'payments')['extra_totals'], '1')
+            self.assertIs(self.column(report.pk, 'payments')['extra_total'], True)
+            self.build({'report_id': report.pk, 'add_columns': [{**columns[1], 'extra_total': False}]})
+        stored = TableReport.objects.get(pk=report.pk).table_fields
+        self.assertNotIn('extra_totals', self.attrs(stored, 'payments'))
 
     def test_a_breakdown_takes_them_too(self):
         tiles = {

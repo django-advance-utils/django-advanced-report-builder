@@ -89,8 +89,13 @@ class ReportTypeCatalogue:
         self.model = self.report_type.content_type.model_class()
         self.builder_class = get_report_builder_class(model=self.model, report_type=self.report_type)
         self._mixin = QueryBuilderModalBaseMixin()
+        self.name = self.report_type.name
         self._kinds = {}
         self._date_times = set()
+        #: Those of its columns that come with a sum or count of their own, and with extra rows under a total.
+        self._worked_out = set()
+        self._extra_totals = set()
+        self._lists = {}
 
     @cached_property
     def _fields_and_pivots(self):
@@ -281,7 +286,8 @@ class ReportTypeCatalogue:
 
     def column_kind(self, field_id):
         """What a column holds, which decides the options it can have in a table: ``date`` (grouped by a
-        period), ``currency`` and ``number`` (summed, averaged, totalled...), ``link``; ``many_text``, ``many_yes_no``
+        period), ``currency`` and ``number`` (summed, averaged, totalled...), ``link``; ``worked_out`` for any other
+        that comes with a sum or count of its own; ``many_text``, ``many_yes_no``
         or ``many_date`` for one listing several records' values; or ``other``. In the table editor's order."""
         if self.is_maths(field_id):
             return 'maths'
@@ -311,8 +317,33 @@ class ReportTypeCatalogue:
                 kind = 'many_date'
             else:
                 kind = 'other'
+            if getattr(column, 'annotations', None) and not kind.startswith('many_'):
+                self._worked_out.add(field_id)
+                # Neither text to group rows by nor a number to add up: the editor gives it a total.
+                kind = 'worked_out' if kind == 'other' else kind
+            if getattr(column, 'extra_totals', None) and kind in ('number', 'currency', 'worked_out'):
+                self._extra_totals.add(field_id)
             self._kinds[field_id] = kind
         return self._kinds[field_id]
+
+    def is_worked_out(self, field_id):
+        """Whether a column comes with a sum or count of its own: a company's payments, its people."""
+        self.column_kind(field_id)
+        return field_id in self._worked_out
+
+    def has_extra_totals(self, field_id):
+        """Whether the project gives a column extra rows under its total."""
+        self.column_kind(field_id)
+        return field_id in self._extra_totals
+
+    def list_catalogue(self, field_id):
+        """The filters of the records a column of many lists, as its editor offers them."""
+        if field_id not in self._lists:
+            column = self._mixin.get_field_details(
+                base_model=self.model, field=field_id, report_builder_class=self.builder_class
+            )[1]
+            self._lists[field_id] = ListCatalogue(column.report_builder_class_name)
+        return self._lists[field_id]
 
     def is_date_time(self, field_id):
         """Whether a date column holds a time too."""
@@ -344,7 +375,7 @@ class ReportTypeCatalogue:
     def filters(self):
         return {
             definition['id']: definition
-            for definition in self._mixin.get_query_builder_report_type_field(self.report_type.pk)
+            for definition in self._mixin.get_query_builder_fields(self.model, self.builder_class)
             # Comparing one field with another is an editor nicety the assistant has no use for.
             if not definition['id'].endswith('__field_vs_field')
         }
@@ -370,6 +401,15 @@ class ReportTypeCatalogue:
             'link_columns': [key for key, kind in kinds.items() if kind == 'link'],
             # Columns listing several records' values: text, yes/no or dates (delimiter, combine).
             'many_columns': {key: kind[5:] for key, kind in kinds.items() if kind.startswith('many_')},
+            # Columns with a sum or count of their own, and those with extra rows to show under a total.
+            'worked_out_columns': [key for key in kinds if self.is_worked_out(key)],
+            'extra_total_columns': [key for key in kinds if self.has_extra_totals(key)],
+            # Where the filters of a many column's records are: those of a report type, or listed here.
+            'many_filters': {
+                key: self.list_catalogue(key).described(limit)
+                for key, kind in kinds.items()
+                if kind.startswith('many_')
+            },
             'pivots': _first({k: v for k, v in self.pivots.items() if matches(k, v)}, limit),
             'date_fields': _first({k: v for k, v in self.date_fields.items() if matches(k, v)}, limit),
             'link_fields': _first({k: v for k, v in self.link_fields.items() if matches(k, v)}, limit),
@@ -429,7 +469,7 @@ class ReportTypeCatalogue:
     def filter_definition(self, filter_id):
         definition = self.filters.get(filter_id)
         if definition is None:
-            raise CatalogueError(f'"{filter_id}" is not a filter of {self.report_type.name}. Search for one.')
+            raise CatalogueError(f'"{filter_id}" is not a filter of {self.name}. Search for one.')
         return definition
 
     def queryset(self, query=None):
@@ -443,6 +483,31 @@ class ReportTypeCatalogue:
     def pivot_database_field(self, pivot_id):
         """The field a pivot groups on, walking the includes the pivot id was prefixed with."""
         return _pivot_field(self.builder_class, pivot_id, prefix='', seen=set())
+
+
+class ListCatalogue(ReportTypeCatalogue):
+    """The filters of the records a column of many lists, which may have no report type to search."""
+
+    def __init__(self, class_path):
+        app_label, model, class_name = class_path.split('.')
+        self.model = apps.get_model(app_label, model)
+        self.builder_class = get_report_builder_class(model=self.model, class_name=class_name)
+        self._mixin = QueryBuilderModalBaseMixin()
+        self.report_type = next(
+            (
+                report_type
+                for report_type in ReportType.objects.filter(hidden=False, report_builder_class_name=class_name)
+                if report_type.content_type.model_class() is self.model
+            ),
+            None,
+        )
+        self.name = self.report_type.name if self.report_type else str(self.model._meta.verbose_name)
+
+    def described(self, limit):
+        """Where the model finds them: a report type's are searched, so only its slug is given."""
+        if self.report_type:
+            return {'filters_of_report_type': self.report_type.slug}
+        return {'filters': [_describe_filter(definition) for definition in list(self.filters.values())[:limit]]}
 
 
 def _pivot_field(builder_class, pivot_id, prefix, seen):
