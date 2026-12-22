@@ -33,7 +33,6 @@ from advanced_report_builder.globals import (
 )
 from advanced_report_builder.models import ReportQuery, ReportType, SingleValueReport, Target
 from advanced_report_builder.record_nav import RecordNavPlugin
-from advanced_report_builder.restrict import restricted
 from advanced_report_builder.utils import (
     get_forced_theme,
     get_report_builder_class,
@@ -1076,7 +1075,7 @@ class SingleValueShowBreakdownModal(BreakdownModalSizeMixin, TableUtilsMixin, Mo
         self.report = single_value_report
         base_model = single_value_report.get_base_model()
         table = self.add_table(base_model=base_model)
-        table.extra_filters = restricted(self, self.extra_filters)
+        self.set_table_filters(table)
         table_fields = single_value_report.breakdown_fields
         report_builder_class = get_report_builder_class(model=base_model, report_type=self.table_report.report_type)
         fields_used = set()

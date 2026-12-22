@@ -38,7 +38,7 @@ from advanced_report_builder.globals import (
     REVERSE_FOREIGN_KEY_ANNOTATION_BOOLEAN_XOR,
     REVERSE_FOREIGN_KEY_DELIMITER_COMMA,
 )
-from advanced_report_builder.restrict import restrict_queryset
+from advanced_report_builder.restrict import restrict_queryset, restricted
 from advanced_report_builder.utils import decode_attribute, split_attr
 from advanced_report_builder.views.report_utils_mixin import ReportUtilsMixin
 
@@ -50,6 +50,21 @@ MATHS_COLUMNS = {
     'rb_division': ('numerator_column', 'denominator_column', operator.truediv),
     'rb_percentage': ('numerator_column', 'denominator_column', None),
 }
+
+
+def stable_order(query):
+    """``query`` with the rows its own ordering leaves level always in the same order.
+
+    The page sorts the rows it is given and keeps level ones (payments on the same day) as they came, and the
+    database gives rows with no order in any: a row could change page, and the page's Totals, between loads."""
+    built = query.query
+    if built.is_sliced or built.distinct_fields:
+        return query
+    if built.group_by is None and not built.distinct:
+        ordering = built.order_by or (built.get_meta().ordering if built.default_ordering else ())
+        return query.order_by(*ordering, 'pk')
+    # Ordering by a key that is not shown would split the groups. By all that is shown, only identical rows are level.
+    return query.order_by(*built.order_by, *built.values_select, *built.annotation_select)
 
 
 class ReportColumnTotals(ColumnTotals):
@@ -200,6 +215,15 @@ class TableUtilsMixin(ReportUtilsMixin):
                 if column_defs is not None:
                     self._merge_max_width_defs(column_defs, width_value)
 
+    def set_table_filters(self, table):
+        """Give the table this view's filters, restricted to the rows the user may see, in an order of their own."""
+        filters = restricted(self, self.extra_filters)
+
+        def ordered_filters(query):
+            return stable_order(filters(query))
+
+        table.extra_filters = ordered_filters
+
     @staticmethod
     def apply_order_by(table, order_by_field, ascending, fields_used, fields_map, base_model, report_builder_class):
         """Sort the table on order_by_field, adding it as a column when no selected column shows it."""
@@ -303,11 +327,14 @@ class TableUtilsMixin(ReportUtilsMixin):
                 )
                 currency_prefix = self.column_currency_prefix(data_attr)
                 if currency_prefix:
+                    # A count of the column is a number column, with no sign.
                     for f in fields[fields_before:]:
                         if hasattr(f, 'currency_prefix'):
                             f.currency_prefix = currency_prefix
-                    if field_name and field_name in totals:
-                        totals[field_name]['prefix'] = currency_prefix
+                            # A summed column's total goes by the name of its sum, which is its field.
+                            total_name = f.field if f.annotations else f.column_name
+                            if total_name in totals:
+                                totals[total_name]['prefix'] = currency_prefix
 
             elif isinstance(django_field, NUMBER_FIELDS) and (django_field is None or django_field.choices is None):
                 decimal_places = data_attr.get('decimal_places')
