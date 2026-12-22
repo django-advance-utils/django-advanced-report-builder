@@ -6,7 +6,9 @@ from django.core.exceptions import FieldDoesNotExist
 from django.db.models import ExpressionWrapper, F, FloatField, Q, Value
 from django.db.models.functions import NullIf
 from django.template import Context, Template, TemplateSyntaxError
-from django_datatables.columns import ColumnBase, CurrencyPenceColumn, DateColumn, DateTimeColumn
+from django.utils.html import conditional_escape
+from django.utils.safestring import SafeString
+from django_datatables.columns import BooleanColumn, ColumnBase, CurrencyPenceColumn, DateColumn, DateTimeColumn
 from django_datatables.helpers import render_replace
 from django_datatables.plugins.column_totals import ColumnTotals
 
@@ -942,6 +944,13 @@ class TableUtilsMixin(ReportUtilsMixin):
         return field
 
 
+class No(SafeString):
+    """What a yes/no column shows for no ("false"), and false in a condition, as text with anything in it is not."""
+
+    def __bool__(self):
+        return False
+
+
 class DescriptionColumn(ColumnBase):
     def row_result(self, data, _page_data, columns):
         html = self.options['html']
@@ -953,6 +962,10 @@ class DescriptionColumn(ColumnBase):
         }
         # A sum or list of nothing is left out, not shown as "None".
         shown.update({c.column_name: '' for c in columns if c.annotations and shown.get(c.column_name) is None})
+        for column in columns:
+            value = shown.get(column.column_name)
+            if isinstance(column, BooleanColumn) and isinstance(value, str) and value != column.choices[0]:
+                shown[column.column_name] = No(conditional_escape(value))
 
         try:
             template = Template(html)
