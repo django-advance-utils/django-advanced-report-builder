@@ -1603,6 +1603,25 @@ class GridTopTests(AssistantTestBase):
         self.assertEqual(self.boxes(made['reports'][0]), [(0, 0, 12, None)])
         self.assertEqual(self.boxes(companies), [(0, 2, 12, 6)])
 
+    def test_a_width_given_with_top_is_kept(self):
+        board, companies, counts = self.grid_board()
+        self.build(
+            dashboard_id=board.pk,
+            arrange=[{'report_id': companies.pk, 'top': True, 'width': 'half'}, {'report_id': counts.pk, 'top': True}],
+        )
+        boxes = self.boxes(companies) + self.boxes(counts)
+        # The tiles share a row as they would alone, one of them beside the table or above it.
+        self.assertEqual([box[2] for box in boxes], [6, 6, 6])
+        self.assertEqual(len({box[:2] for box in boxes}), 3)
+        # And with no boxes yet, where the page places them.
+        DashboardReport.objects.filter(dashboard=board).update(grid_x=None, grid_y=None, grid_w=None, grid_h=None)
+        content = self.client_logged_in().get(f'/dashboards/{board.slug}/').content.decode()
+        self.assertEqual(re.findall(r'gs-w="(\d+)"', content), ['6', '6', '6'])
+        DashboardReport.objects.filter(report=companies).update(display_option=0)
+        DashboardReport.objects.filter(report=counts).update(top=False)
+        content = self.client_logged_in().get(f'/dashboards/{board.slug}/').content.decode()
+        self.assertEqual(re.findall(r'gs-w="(\d+)"', content)[0], '12')
+
     def test_a_box_given_with_top_is_kept(self):
         board, companies, counts = self.grid_board()
         self.build(

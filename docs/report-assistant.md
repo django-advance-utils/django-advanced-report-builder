@@ -180,7 +180,7 @@ report already there:
 
 On a grid dashboard, a report with a box is drawn where its box is, and one without comes after all of those, so
 `top` alone can't lift a report above the others. Putting reports at the top of a grid dashboard (`top` on a new
-report, or in `arrange`) gives them boxes in a band along the top, side by side, and moves the boxes already there
+report, or in `arrange`) gives them boxes in a band along the top, side by side (tiles share it evenly, anything else takes its `width`), and moves the boxes already there
 down just enough to make room. Undo puts them all back.
 
 `find_existing` (`existing.find`) gives each dashboard's settings, and each card's settings where they differ from

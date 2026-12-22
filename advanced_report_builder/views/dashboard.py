@@ -209,13 +209,14 @@ class ViewDashboardBase(AjaxHelpers, MenuMixin, TemplateView):
                 DisplayOption.FOUR_PER_ROW,
             )
         }
-        top_width = top_class_width.get(self.get_top_report_class(top_reports), 4)
         # A report this user may not see is shown by the host's report_no_permission, which may not have given its
         # entry the DashboardReport: found by its id if it has one; else it takes the default box.
         by_id = {dashboard_report.id: dashboard_report for dashboard_report in self.dashboard.dashboardreport_set.all()}
         for report in top_reports + reports:
             if report.get('dashboard_report') is None:
                 report['dashboard_report'] = by_id.get(report.get('id'))
+        sharing = [r for r in top_reports if not (r['dashboard_report'] and r['dashboard_report'].own_top_width())]
+        top_width = top_class_width.get(self.get_top_report_class(sharing), 4)
         placed = [r for r in top_reports + reports if r['dashboard_report'] and r['dashboard_report'].grid_w]
         bottom = max(
             (
@@ -248,7 +249,7 @@ class ViewDashboardBase(AjaxHelpers, MenuMixin, TemplateView):
                 }
                 continue
             if dashboard_report.top:
-                width = top_width
+                width = dashboard_report.own_top_width() or top_width
             else:
                 per_row = dashboard_report.display_option or self.dashboard.display_option
                 width = GRID_COLUMNS // per_row if per_row else GRID_COLUMNS // 2

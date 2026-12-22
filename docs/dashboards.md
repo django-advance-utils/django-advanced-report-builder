@@ -39,7 +39,8 @@ A dashboard's **Layout** is **Rows** (the default, as dashboards have always bee
   place on the dashboard (`DashboardReport.grid_x`, `grid_y`, `grid_w`, `grid_h`).
 - **Fixed in view mode:** outside edit mode the grid can't be changed.
 - **First switch to Grid:** a report that hasn't been moved yet is placed as it is in Rows. That is its share of a
-  row, Large is double, and top reports sit in a row along the top.
+  row, Large is double, and top reports sit in a row along the top. Single values there share the row evenly;
+  anything else there keeps its own width, if it has one.
 - **Charts** fill their box and redraw when it's resized. Anything taller than its box scrolls inside it.
 - **Single values** that haven't been resized grow to fit what they show, such as a Progress or Segments bar and its
   caption, a description or a bigger font, so they never need a scroll. Once resized, a box keeps the size it was
