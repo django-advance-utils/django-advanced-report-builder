@@ -12,10 +12,19 @@ from functools import cached_property
 
 from django.apps import apps
 from django.core.exceptions import FieldDoesNotExist, FieldError
-from django.db.models import Count
+from django.db.models import Count, DateTimeField
 
 from advanced_report_builder.ai.host import get_host
-from advanced_report_builder.column_types import CURRENCY_COLUMNS, DATE_FIELDS, LINK_COLUMNS, NUMBER_FIELDS
+from advanced_report_builder.column_types import (
+    CURRENCY_COLUMNS,
+    DATE_FIELDS,
+    LINK_COLUMNS,
+    NUMBER_FIELDS,
+    REVERSE_FOREIGN_KEY_BOOL_COLUMNS,
+    REVERSE_FOREIGN_KEY_CHOICE_COLUMNS,
+    REVERSE_FOREIGN_KEY_DATE_COLUMNS,
+    REVERSE_FOREIGN_KEY_STR_COLUMNS,
+)
 from advanced_report_builder.exceptions import ReportError
 from advanced_report_builder.models import ReportType, Target
 from advanced_report_builder.utils import get_report_builder_class
@@ -75,6 +84,7 @@ class ReportTypeCatalogue:
         self.builder_class = get_report_builder_class(model=self.model, report_type=self.report_type)
         self._mixin = QueryBuilderModalBaseMixin()
         self._kinds = {}
+        self._date_times = set()
 
     @cached_property
     def _fields_and_pivots(self):
@@ -185,7 +195,8 @@ class ReportTypeCatalogue:
 
     def column_kind(self, field_id):
         """What a column holds, which decides the options it can have in a table: ``date`` (grouped by a
-        period), ``currency`` and ``number`` (summed, averaged, totalled...), ``link`` or ``other``."""
+        period), ``currency`` and ``number`` (summed, averaged, totalled...), ``link``; ``many_text``, ``many_yes_no``
+        or ``many_date`` for one listing several records' values; or ``other``. In the table editor's order."""
         if field_id not in self._kinds:
             try:
                 django_field, column, _, _ = self._mixin.get_field_details(
@@ -196,16 +207,29 @@ class ReportTypeCatalogue:
                 django_field, column = None, None
             if django_field is not None and isinstance(django_field, DATE_FIELDS):
                 kind = 'date'
+                if isinstance(django_field, DateTimeField):
+                    self._date_times.add(field_id)
             elif isinstance(column, CURRENCY_COLUMNS):
                 kind = 'currency'
             elif django_field is not None and isinstance(django_field, NUMBER_FIELDS):
                 kind = 'number'
             elif isinstance(column, LINK_COLUMNS):
                 kind = 'link'
+            elif isinstance(column, REVERSE_FOREIGN_KEY_STR_COLUMNS | REVERSE_FOREIGN_KEY_CHOICE_COLUMNS):
+                kind = 'many_text'
+            elif isinstance(column, REVERSE_FOREIGN_KEY_BOOL_COLUMNS):
+                kind = 'many_yes_no'
+            elif isinstance(column, REVERSE_FOREIGN_KEY_DATE_COLUMNS):
+                kind = 'many_date'
             else:
                 kind = 'other'
             self._kinds[field_id] = kind
         return self._kinds[field_id]
+
+    def is_date_time(self, field_id):
+        """Whether a date column holds a time too."""
+        self.column_kind(field_id)
+        return field_id in self._date_times
 
     def database_field(self, field_id):
         """The database path behind a column or date field, e.g. for filtering on it directly."""
@@ -254,6 +278,10 @@ class ReportTypeCatalogue:
             # What a table can do with them: sum, average or total a number or currency, group a date by a period.
             'number_columns': [key for key, kind in kinds.items() if kind in ('number', 'currency')],
             'date_columns': [key for key, kind in kinds.items() if kind == 'date'],
+            'currency_columns': [key for key, kind in kinds.items() if kind == 'currency'],
+            'link_columns': [key for key, kind in kinds.items() if kind == 'link'],
+            # Columns listing several records' values: text, yes/no or dates (delimiter, combine).
+            'many_columns': {key: kind[5:] for key, kind in kinds.items() if kind.startswith('many_')},
             'pivots': _first({k: v for k, v in self.pivots.items() if matches(k, v)}, limit),
             'date_fields': _first({k: v for k, v in self.date_fields.items() if matches(k, v)}, limit),
             'link_fields': _first({k: v for k, v in self.link_fields.items() if matches(k, v)}, limit),

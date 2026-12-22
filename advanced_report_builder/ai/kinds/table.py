@@ -3,6 +3,7 @@
 columns added, taken out and changed, its pivots, ordering and rows per page."""
 
 import json
+import re
 
 from django.db import transaction
 
@@ -10,6 +11,11 @@ from advanced_report_builder.ai.common import (
     _COLUMN,
     ALIGNS,
     COLUMN_OPTIONS,
+    COMBINE_DATES,
+    COMBINE_YES_NO,
+    DATE_FORMATS,
+    DATE_TIME_FORMATS,
+    DELIMITERS,
     MAX_PIVOT_VALUES,
     PAGE_LENGTHS,
     PERIODS,
@@ -27,6 +33,8 @@ from advanced_report_builder.ai.rules import _rules
 from advanced_report_builder.models import TableReport
 from advanced_report_builder.utils import decode_attribute, encode_attribute, split_attr
 
+ALL_KINDS = ('date', 'currency', 'number', 'link', 'many_text', 'many_yes_no', 'many_date', 'other')
+
 #: What each option of a table column needs the column to be.
 COLUMN_OPTION_KINDS = {
     'sum_by': ('number', 'currency'),
@@ -37,19 +45,31 @@ COLUMN_OPTION_KINDS = {
     'filters': ('number', 'currency'),
     'prefix': ('currency',),
     'group_by': ('date',),
+    'heading': ALL_KINDS,
+    'max_width': ALL_KINDS,
+    'date_format': ('date', 'many_date'),
+    'link_text': ('link',),
+    'link_css': ('link',),
+    'icon': ('link',),
+    'delimiter': ('many_text', 'many_date'),
+    'combine': ('many_yes_no', 'many_date'),
 }
 
 
-def _groups(column_options):
-    """Whether any column adds up its rows or groups them by a period."""
-    return any('annotations_' in attributes for attributes in column_options.values())
+def _groups(column_options, catalogue):
+    """Whether any column adds up its rows or groups them by a period -- not one combining several records' values,
+    which stores how it does so the same way."""
+    return any(
+        'annotations_' in attributes and not catalogue.column_kind(column).startswith('many_')
+        for column, attributes in column_options.items()
+    )
 
 
 def _check_grouping(columns, column_options, catalogue, where, errors):
     """In a table that adds up its rows, every column either adds up, shows a date as its period, or is text the rows
     are grouped by. A number, a date or a link shown as it is would be one per record, splitting every group back
     into its records."""
-    if not _groups(column_options):
+    if not _groups(column_options, catalogue):
         return
     for column, _ in columns:
         if 'annotations_' in column_options.get(column, ''):
@@ -147,7 +167,14 @@ def _column_options(entries, catalogue, where, errors):
         given = {key: entry[key] for key in COLUMN_OPTIONS if option_given(entry.get(key))}
         if 'prefix' in entry and entry['prefix'] == '':
             given['prefix'] = ''
-        off = entry.get('total') is False
+        # False is an answer for these: take a total off, hide a heading, a link's text no icon.
+        off = {key for key in ('total', 'heading', 'icon') if entry.get(key) is False}
+        given.pop('heading', None)
+        if entry.get('heading') is True:
+            given['heading'] = True
+        for key in ('link_text', 'date_format'):
+            if entry.get(key) == '':
+                given[key] = ''
         if not given and not off:
             continue
         column = entry.get('column', '')
@@ -158,7 +185,8 @@ def _column_options(entries, catalogue, where, errors):
             errors.append(f'{here}: give each column with options once.')
             continue
         kind = catalogue.column_kind(column)
-        wrong = [key for key in given if kind not in COLUMN_OPTION_KINDS[key]]
+        # total false on a column that can't have one is no mistake: there is none to take off.
+        wrong = [key for key in [*given, *(off - {'total'})] if kind not in COLUMN_OPTION_KINDS[key]]
         if wrong:
             needs = ' or '.join(sorted({k for key in wrong for k in COLUMN_OPTION_KINDS[key]}))
             errors.append(f'{here}: {", ".join(wrong)} need a {needs} column; this one is {kind}.')
@@ -181,8 +209,55 @@ def _column_options(entries, catalogue, where, errors):
             attributes.append(f'alignment-{ALIGNS[given["align"]]}')
         if given.get('total'):
             attributes.append('show_totals-1')
-        elif off:
+        elif 'total' in off:
             attributes.append(f'show_totals-{REMOVE}')
+        if 'heading' in off:
+            attributes.append('display_heading-0')
+        elif given.get('heading'):
+            attributes.append(f'display_heading-{REMOVE}')
+        if 'max_width' in given:
+            width = given['max_width']
+            if not _is_id(width) and width != 0 or not 0 <= width <= 2000:
+                errors.append(f'{here}: max_width must be a whole number of pixels up to 2000, or 0 for no limit.')
+                continue
+            attributes.append(f'max_width-{width or REMOVE}')
+        if 'date_format' in given:
+            formats = {**DATE_FORMATS, **(DATE_TIME_FORMATS if catalogue.is_date_time(column) else {})}
+            name = given['date_format']
+            if name in ('', 'auto'):
+                attributes.append(f'date_format-{REMOVE}')
+            elif name not in formats:
+                errors.append(f'{here}: date_format must be one of auto, {", ".join(formats)}.')
+                continue
+            else:
+                attributes.append(f'date_format-{formats[name]}')
+        if 'link_text' in given:
+            text = str(given['link_text'])
+            if '<' in text or len(text) > 100:
+                errors.append(f'{here}: link_text is plain text (no <), at most 100 characters.')
+                continue
+            attributes.append(f'link_html-{encode_attribute(text) if text else REMOVE}')
+        if 'link_css' in given:
+            classes = str(given['link_css'])
+            if not re.fullmatch(r'[\w\- ]{0,100}', classes):
+                errors.append(f'{here}: link_css is CSS class names, separated by spaces.')
+                continue
+            attributes.append(f'link_css-{encode_attribute(classes) if classes else REMOVE}')
+        if given.get('icon'):
+            attributes.append('is_icon-1')
+        elif 'icon' in off:
+            attributes.append(f'is_icon-{REMOVE}')
+        if 'delimiter' in given:
+            if given['delimiter'] not in DELIMITERS:
+                errors.append(f'{here}: delimiter must be one of {", ".join(DELIMITERS)}.')
+                continue
+            attributes.append(f'delimiter_type-{DELIMITERS[given["delimiter"]]}')
+        if 'combine' in given:
+            choices = COMBINE_YES_NO if kind == 'many_yes_no' else COMBINE_DATES
+            if given['combine'] not in choices:
+                errors.append(f'{here}: combine must be one of {", ".join(choices)} for this column.')
+                continue
+            attributes.append(f'annotations_type-{choices[given["combine"]]}')
         if 'decimal_places' in given:
             places = given['decimal_places']
             if not _is_id(places) or not 0 <= places <= 6:
@@ -333,12 +408,13 @@ def _grouped(columns, catalogue):
     is then one the rows are grouped by (the editor's "annotation label"), or every record would be a row of its
     own."""
     attributes = [column.get('data_attr', '') for column in columns]
-    if not any('annotations_' in attribute for attribute in attributes):
+    if not _groups({c['field']: a for c, a in zip(columns, attributes, strict=True)}, catalogue):
         return columns
     grouped = []
     for column, attribute in zip(columns, attributes, strict=True):
-        plain = 'annotations_' not in attribute and 'annotation_label-1' not in attribute
-        if plain and catalogue.column_kind(column['field']) == 'other':
+        kind = catalogue.column_kind(column['field'])
+        plain = ('annotations_' not in attribute or kind.startswith('many_')) and 'annotation_label-1' not in attribute
+        if plain and (kind == 'other' or kind.startswith('many_')):
             column = {**column, 'data_attr': '-'.join(filter(None, (attribute, 'annotation_label-1')))}
         grouped.append(column)
     return grouped
@@ -348,6 +424,8 @@ SUM_BY_NAMES = {1: 'sum', 2: 'max', 3: 'min', 4: 'count', 5: 'average'}  # ANNOT
 
 
 ALIGN_NAMES = {0: 'left', 1: 'centre', 2: 'right'}  # ALIGNMENT_CHOICE_*
+DATE_FORMAT_NAMES = {value: name for name, value in {**DATE_FORMATS, **DATE_TIME_FORMATS}.items()}
+DELIMITER_NAMES = {value: name for name, value in DELIMITERS.items()}
 
 
 def read_column(field):
@@ -380,6 +458,19 @@ def read_column(field):
         column['prefix'] = decode_attribute(attributes['currency_prefix'])
     if attributes.get('has_filter') == '1':
         column['stored_filter'] = _series_filter(field)
+    if attributes.get('display_heading') == '0':
+        column['heading'] = False
+    if number('max_width'):
+        column['max_width'] = number('max_width')
+    if number('date_format') in DATE_FORMAT_NAMES:
+        column['date_format'] = DATE_FORMAT_NAMES[number('date_format')]
+    for key, name in (('link_html', 'link_text'), ('link_css', 'link_css')):
+        if attributes.get(key):
+            column[name] = decode_attribute(attributes[key])
+    if attributes.get('is_icon') == '1':
+        column['icon'] = True
+    if number('delimiter_type') in DELIMITER_NAMES:
+        column['delimiter'] = DELIMITER_NAMES[number('delimiter_type')]
     return column
 
 
@@ -449,7 +540,7 @@ class TableKind(ReportKind):
         resolved['page_length'] = _page_length(report.get('page_length'), where, errors)
         if not resolved['columns']:
             errors.append(f'{where}: a table needs columns.')
-        elif resolved['link'] and (report.get('link') or not _groups(resolved['column_options'])):
+        elif resolved['link'] and (report.get('link') or not _groups(resolved['column_options'], catalogue)):
             # Every table links to what its rows are about, so a reader can open one from it: the link asked for
             # unless the columns already have it, or -- when none was asked for -- any link the columns have. Not
             # unasked on a table that adds up or groups its rows: a row is then a group, and a link column on each
