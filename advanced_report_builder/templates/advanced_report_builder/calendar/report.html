@@ -42,6 +42,7 @@
                             }
                         }
                         var calendarEl = document.getElementById('calendar_{{ field_id }}');
+                        var events = get_events_data();
                         var calendar = new FullCalendar.Calendar(calendarEl, {
                             plugins: ['interaction', 'dayGrid', 'timeGrid', 'list', 'yearView'],
                             height: 'parent',
@@ -55,8 +56,11 @@
                             navLinks: true, // can click day/week names to navigate views
                             editable: true,
                             disableResizing: true,
-                            eventLimit: true, // allow "more" link when too many events
-                            events: get_events_data(),
+                            // A "more" link when a day has too many. As many as fit, for headings; but an entry with
+                            // text can be taller than its day, where none fits and the rest could not be reached: then
+                            // a set number, which makes the days as tall as what they show and lets the month scroll.
+                            eventLimit: events.some(function (e) { return e.description !== undefined; }) ? 4 : true,
+                            events: events,
                             eventRender: function(info) {
                                 var description = info.event.extendedProps.description;
                                 // The list views have a title of their own.

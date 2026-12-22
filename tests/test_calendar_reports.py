@@ -19,6 +19,7 @@ import json
 for name, display, text in (
     ('Entry both', 1, 'Name: <b>{{ name }}</b><br>Open: {{ collink_2 }}'),
     ('Entry text only', 2, 'Only <b>{{ name }}</b>'),
+    ('Entry many', 1, 'One<br>Two<br>Three<br>Four<br>Five<br>Six'),
     ('Entry lines', 1, 'One: {{ name }}\\nTwo'),
 ):
     CalendarReport.objects.filter(name=name).delete()
@@ -30,6 +31,10 @@ for name, display, text in (
         calendar_report=report, name='S', report_type=kind, start_date_field='date_created', end_date_type=3,
         end_duration=3600, display_type=display, heading_field='name', link_field='collink_1',
         calendar_report_description=lines, query_data=json.loads(own))
+    if name == 'Entry many':  # five of them, on the one day
+        for entries in list(report.calendarreportdataset_set.all()) * 4:
+            entries.pk = None
+            entries.save()
     print('SLUG', name, report.slug)
 """
 
@@ -37,7 +42,7 @@ for name, display, text in (
 TEARDOWN = """
 from advanced_report_builder.models import CalendarReport
 from report_builder_examples.models import Company
-CalendarReport.objects.filter(name__in=['Entry both', 'Entry text only', 'Entry lines']).delete()
+CalendarReport.objects.filter(name__in=['Entry both', 'Entry text only', 'Entry many', 'Entry lines']).delete()
 Company.objects.filter(pk={pk!r}).update(name={name!r}, created={created!r})
 """
 
@@ -96,3 +101,14 @@ def test_text_shown_without_a_heading_is_html_too(authenticated_page, calendars)
 def test_text_saved_as_plain_lines_keeps_them(authenticated_page, calendars):
     lines = entry(authenticated_page, calendars['Entry lines']).inner_text().splitlines()
     assert 'Two' in [line.strip() for line in lines]
+
+
+def test_a_day_with_many_tall_entries_leads_to_them_all(authenticated_page, calendars):
+    entry(authenticated_page, calendars['Entry many'])
+    shown = authenticated_page.locator('.fc-event:visible')
+    # Whole, though each is as tall as a day of the month would be.
+    assert 'Six' in shown.first.inner_text()
+    more = authenticated_page.locator('.fc-more')
+    more.scroll_into_view_if_needed()
+    more.click()
+    assert authenticated_page.locator('.fc-more-popover .fc-event').count() == 5
