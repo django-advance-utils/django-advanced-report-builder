@@ -1719,7 +1719,7 @@ class MultiValueShowBreakdownModal(BreakdownModalSizeMixin, TableUtilsMixin, Mod
         self.table_report = multi_value_report_cell
         base_model = multi_value_report_cell.get_base_model()
         table = self.add_table(base_model=base_model)
-        table.extra_filters = restricted(self, self.extra_filters)
+        self.set_table_filters(table)
         table_fields = multi_value_report_cell.breakdown_fields
         report_builder_class = get_report_builder_class(model=base_model, report_type=self.table_report.report_type)
         fields_used = set()

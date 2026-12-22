@@ -7,7 +7,6 @@ from django_menus.menu import MenuItem
 from advanced_report_builder.columns import ArrowColumn
 from advanced_report_builder.exceptions import ReportError
 from advanced_report_builder.record_nav import RecordNavPlugin
-from advanced_report_builder.restrict import restricted
 from advanced_report_builder.utils import get_report_builder_class, split_slug
 from advanced_report_builder.views.datatables.utils import TableUtilsMixin
 from advanced_report_builder.views.report import ReportBase
@@ -54,7 +53,7 @@ class TableView(ReportBase, TableUtilsMixin, DatatableView):
         raise PermissionDenied('Report rows cannot be edited from a report.')
 
     def setup_table(self, table):
-        table.extra_filters = restricted(self, self.extra_filters)
+        self.set_table_filters(table)
         if self.kwargs.get('preview'):
             # In the editor's preview (ReportPreviewMixin) the report is the form's, unsaved: a request for its
             # rows would reach the saved one, so they come with the page.

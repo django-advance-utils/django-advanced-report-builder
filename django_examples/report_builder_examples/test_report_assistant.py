@@ -2778,6 +2778,46 @@ class MathsColumnTests(AssistantTestBase):
         self.assertEqual(rows['Ann Payer'], ['£10,020.50', '2', '£5,010.25', '£10,020.50', '100', '1.00'])
         self.assertEqual(rows['Bob Payer'], ['£5.55', '1', '£5.55', '£11.10', '100', '1.00'])
 
+    def drawn(self, report):
+        response = self.client.post(
+            get_host().report_url(report),
+            urlencode({'datatable_data': 'true', 'table_id': f'table_{report.pk}'}),
+            content_type='application/x-www-form-urlencoded',
+            HTTP_X_REQUESTED_WITH='XMLHttpRequest',
+        )
+        return json.loads(response.content)['data']
+
+    def test_rows_on_the_same_day_keep_their_order(self):
+        """The page sorts by date and keeps level rows as they came, so they must always come the same way."""
+        company = Company.objects.get(name='Acme')
+        payments = [
+            Payment.objects.create(company=company, date=datetime.date(2026, 1, 5), amount=100, quantity=number)
+            for number in range(1, 6)
+        ]
+        listed = self.payments([{'column': 'date', 'title': 'Date'}, {'column': 'quantity', 'title': 'Quantity'}])
+        grouped = self.payments([
+            {'column': 'date', 'title': 'Month', 'group_by': 'month'},
+            {'column': 'company__name', 'title': 'Company'},
+            {'column': 'currency_amount', 'title': 'Taken', 'sum_by': 'sum'},
+        ])  # fmt: skip
+        self.client.force_login(self.user)
+        before = self.drawn(grouped)
+        self.assertEqual(before, [['01/01/2026', 'Acme', '£5.00']])
+        # The database gives a row it has rewritten last, when it is not told an order.
+        Payment.objects.filter(pk=payments[1].pk).update(received=True)
+        self.assertEqual([row[-1] for row in self.drawn(listed)], [1, 2, 3, 4, 5])
+        self.assertEqual(self.drawn(grouped), before)
+
+    def test_the_total_of_a_summed_currency_column_has_its_sign(self):
+        report = self.payments([
+            {'column': 'company__name', 'title': 'Company'},
+            {'column': 'currency_amount', 'title': 'Taken', 'sum_by': 'sum', 'id': 'taken', 'total': True},
+        ])  # fmt: skip
+        self.client.force_login(self.user)
+        page = self.client.get(get_host().report_url(report)).content.decode()
+        setup = json.loads(re.search(r'setup: (\{.*?\}),\n', page)[1])
+        self.assertEqual([column.get('prefix') for column in setup.values()], ['£', None])
+
     def test_a_total_line_comes_with_one_for_all_pages(self):
         report = self.payments([{'column': 'date', 'title': 'Date'}, {'column': 'currency_amount', 'title': 'Taken'}])
         self.client.force_login(self.user)
