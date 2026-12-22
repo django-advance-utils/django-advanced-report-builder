@@ -1364,6 +1364,9 @@ class MultiValueView(ValueBaseView):
                     # Could not evaluate yet — keep it for later
                     next_unresolved.append((cell_name, equation))
                     value = e.value
+                except ZeroDivisionError:
+                    # Divided by a cell that is 0 (nothing counted yet): blank, not the whole report failing.
+                    value = ''
 
                 table_data[row][column]['value'] = value
 

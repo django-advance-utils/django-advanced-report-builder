@@ -101,16 +101,73 @@ def _description_text(columns, as_html=True):
     return ('<br>' if as_html else '\n').join(line(field, title) for field, title in columns)
 
 
+#: A column put into a card's own text: {company__name}.
+PLACEHOLDER = re.compile(r'\{(\w+)\}')
+#: The most a card's own text can be.
+MAX_CARD_TEXT = 1000
+
+
+def card_template(text, catalogue, where, errors, as_html=True):
+    """A card's or entry's own text as the template the report builder renders: each {column} a value, the rest
+    text -- escaped on a kanban card (HTML, its newlines as <br>), as it is on a calendar entry. The model writes the
+    text, so no template syntax of its own gets through: a brace that is not round a column is refused."""
+    if not isinstance(text, str) or not text.strip():
+        errors.append(f'{where}: card_text must be text.')
+        return None
+    if len(text) > MAX_CARD_TEXT:
+        errors.append(f'{where}: card_text can be at most {MAX_CARD_TEXT} characters.')
+        return None
+    parts, at = [], 0
+    for match in PLACEHOLDER.finditer(text):
+        parts.append(('text', text[at : match.start()]))
+        parts.append(('column', match[1]))
+        at = match.end()
+    parts.append(('text', text[at:]))
+    if any(kind == 'text' and ('{' in part or '}' in part) for kind, part in parts):
+        errors.append(f'{where}: in card_text, braces go only round a column, as in {{company__name}}.')
+        return None
+    unknown = [part for kind, part in parts if kind == 'column' and part not in catalogue.columns]
+    if unknown:
+        errors.append(f'{where}: card_text shows {", ".join(unknown)}, not columns of {catalogue.report_type.name}.')
+        return None
+
+    def written(kind, part):
+        if kind == 'column':
+            return f'{{{{ {part} }}}}'
+        return escape(part).replace('\n', '<br>') if as_html else part
+
+    return ''.join(written(kind, part) for kind, part in parts).strip()
+
+
+#: A template tag or variable the builder does not write: text it can't be given again as.
+_TEMPLATE_SYNTAX = re.compile(r'\{%|\{#|\{\{(?!\s*\w+\s*\}\})')
+
+
+def card_text(template, as_html=True):
+    """A card's or entry's own text, from its template, as a plan gives it -- or None where it uses template
+    syntax a plan can't give (tags, filters)."""
+    if not template or _TEMPLATE_SYNTAX.search(template):
+        return None
+    text = re.sub(r'\{\{\s*(\w+)\s*\}\}', r'{\1}', template)
+    if as_html:
+        text = re.sub(r'<br\s*/?>', '\n', text)
+        if '<' in text:
+            # Markup of its own (bold, a link): a plan's text is escaped, so it could not be given again.
+            return None
+        text = html.unescape(text)
+    return text
+
+
 def _descriptions(model, owner, name, as_html=True):
-    """The description a lane or set of entries uses: one per report type and set of lines, shared by every lane
-    that shows the same."""
+    """The description a lane or set of entries uses: one per report type and set of lines (or text of its own),
+    shared by every lane that shows the same."""
     made = {}
 
     def description(lane):
-        if not lane['columns']:
+        if not lane['columns'] and not lane.get('card_text'):
             return None
         report_type = lane['catalogue'].report_type
-        text = _description_text(lane['columns'], as_html)
+        text = lane.get('card_text') or _description_text(lane['columns'], as_html)
         if (report_type.pk, text) not in made:
             made[report_type.pk, text] = model.objects.create(
                 **owner, name=f'{name} {len(made) + 1}' if made else name, report_type=report_type, description=text
@@ -155,7 +212,11 @@ def _card_columns(description, as_html=True):
                 {'column': m['field'], 'title': html.unescape(m['title']) if as_html else m['title']} for m in matched
             ]
         }
-    return {'columns': [], 'card_text': description.description}
+    text = card_text(description.description, as_html)
+    if text is None:
+        # Written in the editor with more than a plan can give: shown as it is, and a rebuild would lose it.
+        return {'columns': [], 'card_template': description.description}
+    return {'columns': [], 'card_text': text}
 
 
 def _range_name(range_type):

@@ -216,6 +216,15 @@ dashboard's report editor offers. A new report made for a dashboard (the plan gi
 was. One made with no dashboard is always shared. On an existing report, `shared` changes it, and Undo puts it back.
 A report that would be on no dashboard can't be unshared, since nothing would show it.
 
+## Targets
+
+A plan's `target_changes` makes targets, or changes them (`target`: its slug), as the targets editor does: its `name`,
+`type` (`count`, `money` or `percentage`), `period` (`none`, `day`, `week`, `month`, `quarter` or `year`), `value`,
+`colour`, and `colours` by how far towards it a value is (each `up_to`, a percentage, and its `colour`; they replace
+the ones it has). A new target's slug comes from its name, and the run's result gives it, so a tile in the next plan
+can be measured against it. Undo deletes a target the run made, unless a tile uses it by then, and puts back one it
+changed, while each is still as the run left it.
+
 ## Report options
 
 A report's `options` are dropdowns on it, and on its dashboard card, that narrow it to one record of something it
@@ -229,6 +238,21 @@ all off. Left out, they stay as they are. Undo puts them back. `read_report` giv
 An option given again, of the same name and field, is kept with its id. A card's `option_values` are stored by that
 id, so they stay set.
 
+## Kanbans and calendars
+
+A kanban or calendar isn't changed in place. A change builds a new one with `replaces`, which takes the old one's
+place on its dashboards. `read_report` gives everything a successor needs, so nothing set in the editor is lost:
+
+| Setting | Where | What it does |
+|---|---|---|
+| `card_text` | the report, or one lane or set | Instead of `columns`: the text under each heading, written out, with each `{column}` put in as its value, as in `"Due {end_date}, for {company__name}"`. The model's text is escaped, and a brace that isn't round a column is refused, so it can't write template tags |
+| `colour_field`, `heading_colour_field` | kanban | What each card's background, and its heading, are coloured by |
+| `height` | calendar | How tall it is, in pixels |
+| `display` | calendar set | What each entry shows: `both` (heading and lines), `lines` or `heading`. Lines kept hidden stay saved, as the editor keeps them |
+| `duration_minutes`, `duration_field` | calendar set | Instead of `end_date_field`: each entry lasts a fixed time, or the seconds a number field holds |
+
+Only card text with template tags written in the editor, and filters a plan can't give, still stop a replacement.
+
 ## Multi value reports
 
 A multi value report (`kind: "multi"`) is a grid of `cells`, given row by row. Each cell is fixed `text`, or a
@@ -239,16 +263,27 @@ contracts and payments can sit side by side in one grid.
 |---|---|
 | `count` | How many rows its `filters` match |
 | `sum`, `average` | The sum, or the average per row, of `field`, one of the type's number fields |
+| `percent` | `numerator` summed over `field` summed, as a percentage; `part_filters` narrow the numerator |
 | `percent_of_count` | The share of those rows that `part_filters` also match |
+| `average_over_time`, `average_over_working_days` | The sum of `field` per `average_per` (`day` to `year`), between `average_from` and `average_to` (date ranges by name) |
 
-A cell can also give `prefix` (`auto`, `none` or the text), `decimal_places`, `bold` and `align` (`left`, `centre`
-or `right`). A shorter row is filled with empty cells. Text can't contain `<`, since the report draws a cell's text as
-it is.
+Instead of a value, a cell can give an `equation` between other cells by name, as in `"B2 / B3 * 100"`: cells,
+numbers, `+ - * /` and brackets only. One that divides by a cell holding 0 draws blank.
+
+A cell can also give:
+
+- `prefix` (`auto`, `none` or the text) and `decimal_places`;
+- `span`, `{columns, rows}`: the cells it covers from its own place, which are left empty (`{}`);
+- `bold`, `italic`, `align` (`left`, `centre` or `right`), `font_size` in pixels, `colour` and `background`;
+- `breakdown_columns`: the columns of the list of its rows that a click on it opens. A currency column gets a total
+  line.
+
+The report's `column_widths` gives each column's width, left to right: a percentage, or pixels (`"120px"`). A shorter
+row is filled with empty cells. Text can't contain `<`, since the report draws a cell's text as it is.
 
 The render check reads each cell. A cell the report builder couldn't work out is a problem, named by its place in the
-grid (`B2`). What the editor has beyond this (equations, rows that repeat per period or value, held queries, cells
-that span others, colours) a plan can't give. A grid is rebuilt rather than changed in place, and `read_report` names
-anything a rebuild would lose.
+grid (`B2`). A grid is rebuilt rather than changed in place, and `read_report` gives everything a rebuild needs. Only
+rows that repeat per period or value, and held queries, can't be given, and `read_report` names them.
 
 ## Custom reports
 

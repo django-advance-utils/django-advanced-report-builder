@@ -21,6 +21,7 @@ from advanced_report_builder.ai.kinds.base import COUNT, PALETTE, SeriesKind, _s
 from advanced_report_builder.globals import DashboardLayout
 from advanced_report_builder.models import (
     BarChartReport,
+    CalendarReport,
     CalendarReportDataSet,
     CustomReport,
     Dashboard,
@@ -28,7 +29,9 @@ from advanced_report_builder.models import (
     FunnelChartReport,
     KanbanReportLane,
     LineChartReport,
+    MultiValueHeldQuery,
     MultiValueReport,
+    MultiValueReportCell,
     PieChartReport,
     Report,
     ReportOption,
@@ -37,6 +40,7 @@ from advanced_report_builder.models import (
     SingleValueReport,
     TableReport,
     Target,
+    TargetColour,
 )
 from advanced_report_builder.utils import decode_attribute, split_attr
 from report_builder_examples.import_data import import_report_types
@@ -1516,8 +1520,9 @@ class OptionsMultiValueAndCustomTests(AssistantTestBase):
     def test_rebuilding_a_grid_names_what_a_plan_cannot_give(self):
         made = self.build(a_grid())
         typed = MultiValueReport.objects.get(pk=made['reports'][0].pk)
-        typed.multivaluereportcell_set.filter(row=1, column=1).update(col_span=2)
-        self.assertIn('cell A1 spans other cells', kinds.get('multi').losses(typed))
+        held = MultiValueHeldQuery.objects.create(multi_value_report=typed, name='Held')
+        typed.multivaluereportcell_set.filter(row=1, column=1).update(multi_value_held_query=held)
+        self.assertIn('cell A1 uses a held query', kinds.get('multi').losses(typed))
 
     @override_settings(
         ADVANCED_REPORT_BUILDER_AI_CUSTOM_VIEWS={
@@ -2453,6 +2458,242 @@ class PlaceExistingTests(AssistantTestBase):
         self.assertIn('is on dashboard', text)
         text = '\n'.join(self.errors(place=[{'report_id': first.pk}]))
         self.assertIn('place needs the dashboard', text)
+
+
+class BoardSettingsTests(AssistantTestBase):
+    """A kanban's and a calendar's settings beyond their lanes' filters and lines: card text written out, heading
+    colours, a calendar's height, what its entries show and how long they last -- built, read back and so kept by a
+    successor built with replaces."""
+
+    def kanban(self, **extra):
+        return {
+            'kind': 'kanban',
+            'name': 'Board',
+            'report_type': 'company',
+            'heading': 'name',
+            'items': [{'label': 'A', 'filters': [begins('A')]}],
+            **extra,
+        }
+
+    def test_a_kanban_takes_card_text_and_heading_colours(self):
+        made = self.build(
+            self.kanban(
+                card_text='Active: {active}\nMade <{date_created}>',
+                colour_field='background_colour_column',
+                heading_colour_field='background_colour_column',
+            )
+        )
+        lane = KanbanReportLane.objects.get(kanban_report__report_ptr=made['reports'][0])
+        self.assertEqual(
+            lane.kanban_report_description.description,
+            'Active: {{ active }}<br>Made &lt;{{ date_created }}&gt;',
+        )
+        self.assertEqual(lane.heading_colour_field, 'background_colour_column')
+        item = existing.read(self.user, made['reports'][0].pk)['items'][0]
+        self.assertEqual(item['card_text'], 'Active: {active}\nMade <{date_created}>')
+        self.assertEqual(item['heading_colour_field'], 'background_colour_column')
+        # Nothing a successor built from it would lose.
+        self.assertEqual(kinds.get('kanban').losses(made['reports'][0]), [])
+        self.assertEqual(self.draw(made['reports']), [])
+
+    def test_a_calendar_takes_its_height_display_and_durations(self):
+        made = self.build(
+            {
+                'kind': 'calendar',
+                'name': 'Created',
+                'report_type': 'company',
+                'heading': 'name',
+                'date_field': 'date_created',
+                'height': 900,
+                'items': [
+                    {'label': 'Hour', 'duration_minutes': 90, 'card_text': 'Is {active}', 'display': 'lines'},
+                    {'label': 'Plain', 'columns': ['active'], 'display': 'heading'},
+                ],
+            }
+        )
+        calendar = CalendarReport.objects.get(pk=made['reports'][0].pk)
+        sets = list(calendar.calendarreportdataset_set.order_by('order'))
+        self.assertEqual(calendar.height, 900)
+        self.assertEqual((sets[0].end_date_type, sets[0].end_duration), (3, 5400))
+        self.assertEqual(sets[0].calendar_report_description.description, 'Is {{ active }}')
+        self.assertEqual(sets[0].display_type, 2)
+        # Kept hidden, as the editor keeps them.
+        self.assertEqual((sets[1].display_type, bool(sets[1].calendar_report_description)), (3, True))
+        read = existing.read(self.user, calendar.pk)
+        self.assertEqual(read['height'], 900)
+        self.assertEqual(
+            (read['items'][0]['duration_minutes'], read['items'][0]['card_text'], read['items'][1]['display']),
+            (90, 'Is {active}', 'heading'),
+        )
+        self.assertEqual(kinds.get('calendar').losses(calendar), [])
+        self.assertEqual(self.draw(made['reports']), [])
+
+    def test_mistakes_are_explained(self):
+        text = '\n'.join(
+            self.errors(
+                self.kanban(card_text='{% load x %}{nope}', heading_colour_field='name'),
+                {
+                    'kind': 'calendar',
+                    'name': 'C',
+                    'report_type': 'company',
+                    'heading': 'name',
+                    'date_field': 'date_created',
+                    'height': 5,
+                    'items': [{'label': 'X', 'duration_minutes': 5, 'duration_field': 'name', 'display': 'lines'}],
+                },
+            )
+        )
+        self.assertIn('braces go only round a column', text)
+        self.assertIn('heading_colour_field "name" is not a colour field', text)
+        self.assertIn('height must be a number of pixels', text)
+        self.assertIn('give one', text)
+        self.assertIn('duration_field "name" is not a number field', text)
+        self.assertIn('display lines needs columns or card_text', text)
+        text = '\n'.join(self.errors(self.kanban(card_text='{nope}')))
+        self.assertIn('card_text shows nope, not columns of', text)
+
+
+class TargetTests(AssistantTestBase):
+    """Targets made and changed as the targets editor does -- name, type, period, value, colour and colours by how
+    far towards it a value is -- and Undo deleting what it made and putting back what it changed."""
+
+    def test_a_target_is_made_used_and_undone(self):
+        made = self.build(
+            target_changes=[
+                {
+                    'name': 'Monthly takings',
+                    'type': 'money',
+                    'period': 'month',
+                    'value': 5000,
+                    'colour': '#00aa00',
+                    'colours': [{'up_to': 50, 'colour': '#ff0000'}, {'up_to': 90, 'colour': '#ffaa00'}],
+                }
+            ]
+        )
+        target = Target.objects.get(slug='monthly-takings')
+        self.assertEqual(
+            (target.target_type, target.period_type, target.default_value, target.default_colour),
+            (Target.TargetType.MONEY, 3, 5000, '00AA00'),
+        )
+        self.assertEqual(list(target.targetcolour_set.order_by('percentage').values_list('percentage', 'colour')),
+                         [(50.0, 'FF0000'), (90.0, 'FFAA00')])  # fmt: skip
+        # A tile can then be measured against it.
+        self.build(tiles(value='sum', field='currency_amount', items=[{'label': 'All', 'target': 'monthly-takings'}]))
+        builder.undo([], made['snapshots'], layout_changes=made['layout_changes'])
+        # In use by a tile now, so kept.
+        self.assertTrue(Target.objects.filter(slug='monthly-takings').exists())
+        ReportQuery.objects.filter(target=target).update(target=None)
+        builder.undo([], made['snapshots'], layout_changes=made['layout_changes'])
+        self.assertFalse(Target.objects.filter(slug='monthly-takings').exists())
+
+    def test_a_change_is_put_back_by_undo(self):
+        target = Target.objects.create(slug='calls', name='Calls', target_type=1, default_value=10)
+        TargetColour.objects.create(target=target, percentage=50, colour='FF0000')
+        made = self.build(target_changes=[{'target': 'calls', 'value': 20, 'colours': []}])
+        target.refresh_from_db()
+        self.assertEqual((target.default_value, target.targetcolour_set.count()), (20, 0))
+        builder.undo([], made['snapshots'], layout_changes=made['layout_changes'])
+        target.refresh_from_db()
+        self.assertEqual((target.default_value, list(target.targetcolour_set.values_list('colour', flat=True))),
+                         (10, ['FF0000']))  # fmt: skip
+
+    def test_mistakes_are_explained(self):
+        text = '\n'.join(
+            self.errors(
+                target_changes=[
+                    {'name': 'X'},
+                    {'target': 'nope', 'value': 1},
+                    {'name': 'Y', 'type': 'count', 'value': 2.5, 'colours': [{'up_to': 10, 'colour': 'red'}]},
+                ]
+            )
+        )
+        self.assertIn('target 1: a new target needs a name and a type', text)
+        self.assertIn('there is no target "nope"', text)
+        self.assertIn('a count target is a whole number', text)
+        self.assertIn('each colour is #RRGGBB', text)
+
+
+class MultiValueCellTests(AssistantTestBase):
+    """A multi value report's cells as the editor makes them: every value, equations between cells, spans, styles,
+    a list of a cell's rows when clicked, and its columns' widths -- built, read back, and drawn."""
+
+    def test_a_grid_takes_every_cell_setting(self):
+        made = self.build(
+            {
+                'kind': 'multi',
+                'name': 'Takings',
+                'report_type': 'payment',
+                'column_widths': [40, '200px', 30],
+                'cells': [
+                    [{'text': 'Takings', 'span': {'columns': 3}, 'bold': True, 'font_size': 20,
+                      'background': '#003366', 'colour': '#ffffff', 'align': 'centre'}, {}, {}],
+                    [{'value': 'sum', 'field': 'currency_amount', 'breakdown_columns': ['date', 'currency_amount']},
+                     {'value': 'count'},
+                     {'equation': 'A2 + B2', 'decimal_places': 2, 'italic': True}],
+                    [{'value': 'percent', 'field': 'currency_amount', 'numerator': 'currency_amount',
+                      'part_filters': [RECEIVED]},
+                     {'value': 'average_over_time', 'field': 'currency_amount', 'average_per': 'month',
+                      'average_from': 'Last 12 months', 'average_to': 'This month'},
+                     {'text': ''}],
+                ],
+            }
+        )  # fmt: skip
+        typed = MultiValueReport.objects.get(pk=made['reports'][0].pk)
+        cells = {(c.row, c.column): c for c in typed.multivaluereportcell_set.select_related('multi_cell_style')}
+        self.assertNotIn((1, 2), cells)
+        heading = cells[1, 1]
+        self.assertEqual((heading.col_span, heading.multi_cell_style.font_size), (3, 20))
+        self.assertEqual(heading.multi_cell_style.background_colour, '003366')
+        self.assertEqual(
+            (cells[2, 3].multi_value_type, cells[2, 3].text), (MultiValueReportCell.MultiValueType.EQUATION, 'A2 + B2')
+        )
+        self.assertTrue(cells[2, 1].show_breakdown)
+        self.assertEqual([f['field'] for f in cells[2, 1].breakdown_fields], ['date', 'currency_amount'])
+        self.assertEqual((cells[3, 1].numerator, cells[3, 2].average_scale), ('currency_amount', 3))
+        widths = list(typed.multivaluereportcolumn_set.order_by('column').values_list('width_type', 'width'))
+        self.assertEqual(widths, [(0, 40), (1, 200), (0, 30)])
+        read = existing.read(self.user, typed.pk)
+        self.assertEqual(read['cells'][0][0]['span'], {'columns': 3, 'rows': 1})
+        self.assertEqual(read['cells'][1][2]['equation'], 'A2 + B2')
+        self.assertEqual(read['column_widths'], [40, '200px', 30])
+        self.assertEqual(kinds.get('multi').losses(typed), [])
+        self.assertEqual(self.draw(made['reports']), [])
+
+    def test_an_equation_dividing_by_zero_draws_blank(self):
+        made = self.build(
+            {
+                'kind': 'multi',
+                'name': 'Ratio',
+                'report_type': 'payment',
+                'cells': [[{'value': 'count', 'filters': [RECEIVED]}, {'value': 'count'}],
+                          [{'equation': 'A1 / B1'}, {'text': ''}]],
+            }
+        )  # fmt: skip
+        Payment.objects.all().delete()
+        self.assertEqual(self.draw(made['reports']), [])
+
+    def test_mistakes_are_explained(self):
+        text = '\n'.join(
+            self.errors(
+                {
+                    'kind': 'multi',
+                    'name': 'Bad',
+                    'report_type': 'payment',
+                    'column_widths': [50],
+                    'cells': [
+                        [{'text': 'X', 'span': {'columns': 2}}, {'text': 'in the way'}],
+                        [{'equation': 'import os'}, {'equation': 'Z9 + 1'}],
+                        [{'value': 'percent', 'field': 'currency_amount'}, {'text': 'y', 'font_size': 400}],
+                    ],
+                }
+            )
+        )
+        self.assertIn('it spans B1, which must be left empty', text)
+        self.assertIn('an equation is cells by name', text)
+        self.assertIn('its equation names Z9, outside the grid', text)
+        self.assertIn('a percent needs numerator', text)
+        self.assertIn('font_size must be', text)
+        self.assertIn('column_widths gives one width per column: 2', text)
 
 
 class MathsColumnTests(AssistantTestBase):

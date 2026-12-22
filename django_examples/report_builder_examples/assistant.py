@@ -246,6 +246,9 @@ class Turn:
                   'dashboard': made['dashboard'].name if made['dashboard'] else None}  # fmt: skip
         if cards:
             result['cards_changed'] = len(cards)
+        # Made or changed: each by the slug a tile is measured against it by.
+        if made_targets := [change['slug'] for change in made['layout_changes'] if 'target_id' in change]:
+            result['targets'] = made_targets
         return result, {'run': number, 'links': links}
 
     def call(self, name, inputs):
