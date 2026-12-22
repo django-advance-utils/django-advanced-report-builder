@@ -26,9 +26,9 @@ lists which columns are `number_columns` and which are `date_columns`.
 | `sum_by` | number, currency | `sum`, `max`, `min`, `count` or `average` over the rows that share every other column |
 | `group_by` | date | Shows the date as its `year`, `quarter`, `month`, `week` or `day`, so rows group by it |
 | `total` | number, currency | A total under the table |
-| `decimal_places` | number, currency | 0 to 6 |
+| `decimal_places` | number | 0 to 6 (a currency column is always shown to 2) |
 | `align` | number, currency | `left`, `centre` or `right` |
-| `prefix` | currency | Put before each amount, e.g. `"$"`; `""` for none |
+| `prefix` | currency | `"auto"` for the site's own sign, `""` for none, or the text, e.g. `"$"` |
 | `filters` | number, currency, with `sum_by` | Count or add up only the rows these filters match |
 
 In a table that adds up its rows, each text column is one the rows are grouped by. This is the editor's
@@ -36,13 +36,20 @@ In a table that adds up its rows, each text column is one the rows are grouped b
 and a link column can't be in it, because either would make every record a row of its own.
 
 To change an existing table, give `columns` (the whole list), or `add_columns` and `remove_columns`. An `add_columns`
-entry can give `after_column`. If the column is one the table already has, it is changed where it is: its title, plus
-the options given. A column given again with no options keeps the options it had, including ones a plan cannot set.
+entry can give `after_column` or `first`. If the column is one the table already has, it is changed where it is (its
+title, plus the options given), or moved if it gives `after_column` or `first`. The options given are merged with the
+ones the column has: anything else it has, including settings a plan cannot give, such as a date format or a width, is
+kept.
 `read_report` (`existing.read`) gives each column's options. `page_length` sets the rows per page.
 
 A currency column gets a total line at the foot of the table unless it's given `total: false`, which also takes a
 total off a column that has one. On a change, only currency columns new to the table get one: columns already there
-keep what they have.
+keep what they have. A currency column with any options always records its prefix, the site's own sign unless it
+says otherwise, as the table editor does: the table draws one with options and no prefix setting with no sign.
+
+A tile's breakdown and a bar chart's click-through columns go through the same code as a table's columns, with the same
+options except those that add rows up (`sum_by`, `group_by`, `filters`), and the same `add_columns` and
+`remove_columns`.
 
 ## Tiles
 

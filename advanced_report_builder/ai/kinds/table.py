@@ -22,7 +22,7 @@ from advanced_report_builder.ai.common import (
     default_title,
     option_given,
 )
-from advanced_report_builder.ai.kinds.base import PERIOD_NAMES, ReportKind, _column, _save_queries, _series_filter
+from advanced_report_builder.ai.kinds.base import PERIOD_NAMES, ReportKind, _save_queries, _series_filter
 from advanced_report_builder.ai.rules import _rules
 from advanced_report_builder.models import TableReport
 from advanced_report_builder.utils import decode_attribute, encode_attribute, split_attr
@@ -31,7 +31,8 @@ from advanced_report_builder.utils import decode_attribute, encode_attribute, sp
 COLUMN_OPTION_KINDS = {
     'sum_by': ('number', 'currency'),
     'total': ('number', 'currency'),
-    'decimal_places': ('number', 'currency'),
+    # A currency column is always shown to 2 places: the editor has no decimal places for one.
+    'decimal_places': ('number',),
     'align': ('number', 'currency'),
     'filters': ('number', 'currency'),
     'prefix': ('currency',),
@@ -72,31 +73,34 @@ def _page_length(value, where, errors):
     return value
 
 
-def _resolve_column_changes(report, existing, catalogue, resolved, where, errors):
-    """An existing table's add_columns and remove_columns, checked against the columns it will have: those given
-    in columns, else those it has."""
+def resolve_column_changes(report, stored_fields, catalogue, resolved, where, errors, *, table=True):
+    """A change's columns, checked against the columns it will have: the whole list in ``columns``, or
+    add_columns and remove_columns against ``stored_fields``, the ones it has. An added column it already has is
+    changed where it is -- its title and the options given -- or moved, given after_column or first. ``table``: a
+    table's columns, which must not all go, and which add up their rows together; else a breakdown's (what clicking
+    through lists), which can all go."""
     added = report.get('add_columns') or []
     removed = report.get('remove_columns') or []
     resolved['add_columns'] = []
     resolved['remove_columns'] = []
-    stored = {field['field']: field.get('data_attr', '') for field in existing.tablereport.table_fields or []}
+    stored = {field['field']: field.get('data_attr', '') for field in stored_fields or []}
     resolved['column_options'] = with_currency_totals(
         resolved['column_options'], [*(report.get('columns') or []), *added], catalogue, existing=stored
     )
+    noun = 'table' if table else 'breakdown'
     if not added and not removed:
-        if resolved['columns'] is not None:
-            # The whole list: each column keeps the options it had unless it is given its own.
-            options = {column: stored.get(column, '') for column, _ in resolved['columns']}
-            options.update(resolved['column_options'])
+        if resolved['columns'] is not None and table:
+            options = {column: merge_attributes(stored.get(column, ''), resolved['column_options'].get(column))
+                       for column, _ in resolved['columns']}  # fmt: skip
             _check_grouping(resolved['columns'], options, catalogue, where, errors)
         return
     if resolved['columns'] is not None:
         errors.append(f'{where}: give columns (the whole list), or add_columns and remove_columns, not both.')
         return
-    having = [field['field'] for field in existing.tablereport.table_fields or []]
+    having = [field['field'] for field in stored_fields or []]
     for column in removed:
         if column not in having:
-            errors.append(f'{where}: remove_columns: the table has no column "{column}".')
+            errors.append(f'{where}: remove_columns: the {noun} has no column "{column}".')
         else:
             resolved['remove_columns'].append(column)
     left = [column for column in having if column not in resolved['remove_columns']]
@@ -105,24 +109,29 @@ def _resolve_column_changes(report, existing, catalogue, resolved, where, errors
     ]
     for entry, (column, title) in zip(known, _columns(added, catalogue, where, errors), strict=True):
         after = entry.get('after_column') if isinstance(entry, dict) else None
-        if after and after not in left:
-            errors.append(f'{where}: add_columns "{column}": after_column "{after}" is not a column of the table.')
+        first = bool(entry.get('first')) if isinstance(entry, dict) else False
+        if after and first:
+            errors.append(f'{where}: add_columns "{column}": give after_column or first, not both.')
             continue
-        # One the table has already is changed where it is: its title, and the options given.
+        if after and (after not in left or after == column):
+            errors.append(
+                f'{where}: add_columns "{column}": after_column "{after}" is not another column of the {noun}.'
+            )
+            continue
         changed = column in left
-        if changed and after:
-            errors.append(f'{where}: add_columns "{column}" is already in the table; to move it, give columns.')
-            continue
-        resolved['add_columns'].append({'column': column, 'title': title, 'after': after, 'changed': changed})
+        resolved['add_columns'].append(
+            {'column': column, 'title': title, 'after': after, 'first': first, 'changed': changed}
+        )
         if not changed:
             left.append(column)
-    if not left:
+    if not left and table:
         errors.append(f'{where}: a table needs columns; this would take them all out.')
         return
-    # The columns it will have, each with the options it keeps or is given.
-    options = {column: stored.get(column, '') for column in left}
-    options.update(resolved['column_options'])
-    _check_grouping([(column, '') for column in left], options, catalogue, where, errors)
+    if table:
+        # The columns it will have, each with the options it keeps or is given.
+        options = {column: merge_attributes(stored.get(column, ''), resolved['column_options'].get(column))
+                   for column in left}  # fmt: skip
+        _check_grouping([(column, '') for column in left], options, catalogue, where, errors)
 
 
 #: The options a column entry may give besides its id and title.
@@ -138,7 +147,8 @@ def _column_options(entries, catalogue, where, errors):
         given = {key: entry[key] for key in COLUMN_OPTIONS if option_given(entry.get(key))}
         if 'prefix' in entry and entry['prefix'] == '':
             given['prefix'] = ''
-        if not given:
+        off = entry.get('total') is False
+        if not given and not off:
             continue
         column = entry.get('column', '')
         if column not in catalogue.columns:
@@ -171,6 +181,8 @@ def _column_options(entries, catalogue, where, errors):
             attributes.append(f'alignment-{ALIGNS[given["align"]]}')
         if given.get('total'):
             attributes.append('show_totals-1')
+        elif off:
+            attributes.append(f'show_totals-{REMOVE}')
         if 'decimal_places' in given:
             places = given['decimal_places']
             if not _is_id(places) or not 0 <= places <= 6:
@@ -182,9 +194,10 @@ def _column_options(entries, catalogue, where, errors):
             if len(prefix) > 10:
                 errors.append(f'{here}: a prefix can be at most 10 characters.')
                 continue
-            # A custom prefix, or none at all for "".
-            attributes.append(f'currency_prefix_type-{2 if prefix else 1}')
-            if prefix:
+            # The site's own sign for "auto", none at all for "", else a custom one.
+            kind_of_prefix = 0 if prefix.lower() == 'auto' else 2 if prefix else 1
+            attributes.append(f'currency_prefix_type-{kind_of_prefix}')
+            if kind_of_prefix == 2:
                 attributes.append(f'currency_prefix-{encode_attribute(prefix)}')
         if 'filters' in given:
             if 'sum_by' not in given:
@@ -200,20 +213,14 @@ def _column_options(entries, catalogue, where, errors):
 def with_currency_totals(column_options, entries, catalogue, existing=None):
     """``column_options`` with a total line under each currency column in ``entries`` that is new (not one of
     ``existing``, {column: its stored attributes}, which keep what they have) and isn't given ``total: false``: an
-    amount of money is added up at the foot of the table unless asked not to be. ``total: false`` takes a total off a
-    column that has one."""
+    amount of money is added up at the foot of the list unless asked not to be."""
     options = dict(column_options)
     existing = existing or {}
     for entry in entries or ():
         column = entry if isinstance(entry, str) else entry.get('column', '') if isinstance(entry, dict) else ''
-        if column not in catalogue.columns:
+        if column in existing or column not in catalogue.columns or catalogue.column_kind(column) != 'currency':
             continue
         if isinstance(entry, dict) and entry.get('total') is False:
-            attributes = options.get(column, existing.get(column, ''))
-            if 'show_totals-' in attributes:
-                options[column] = _without(attributes, 'show_totals')
-            continue
-        if column in existing or catalogue.column_kind(column) != 'currency':
             continue
         attributes = options.get(column, '')
         if 'show_totals-' not in attributes:
@@ -221,11 +228,87 @@ def with_currency_totals(column_options, entries, catalogue, existing=None):
     return options
 
 
-def _without(attributes, key):
-    """``attributes`` (key-value-key-value, as a column stores them) less ``key``."""
-    parts = attributes.split('-')
-    pairs = [(parts[i], parts[i + 1]) for i in range(0, len(parts) - 1, 2)]
-    return '-'.join(f'{name}-{value}' for name, value in pairs if name != key)
+#: In the options a plan gives a column, the value of a key it takes off (``total: false``).
+REMOVE = '~'
+
+
+def _pairs(attributes):
+    """``attributes`` (key-value-key-value, as a column stores them) as a dict, in order."""
+    parts = (attributes or '').split('-')
+    return {parts[i]: parts[i + 1] for i in range(0, len(parts) - 1, 2)}
+
+
+def merge_attributes(stored, given):
+    """A column's stored attributes with those a plan gives set over them: what the editor set and the plan didn't
+    mention -- a date format, a width, a sum -- is kept. A key given as REMOVE is taken off; a prefix that is not a
+    custom one takes the custom text with it."""
+    pairs = _pairs(stored)
+    for key, value in _pairs(given).items():
+        if value == REMOVE:
+            pairs.pop(key, None)
+        else:
+            pairs[key] = value
+    if pairs.get('currency_prefix_type') != '2':
+        pairs.pop('currency_prefix', None)
+    return '-'.join(f'{key}-{value}' for key, value in pairs.items())
+
+
+def store_column(field, title, given, had, catalogue):
+    """A column as it is stored after a plan: ``had`` (the stored one, or None for a new one) titled ``title``, with
+    the attributes the plan ``given`` it merged in. A currency column given any says which prefix it shows -- the
+    site's sign unless it says otherwise -- as the editor always does: one with attributes and no prefix type is
+    drawn with none."""
+    column = {**had, 'title': title} if had else {'field': field, 'title': title}
+    if given is None:
+        return column
+    attributes = merge_attributes(column.pop('data_attr', ''), given)
+    if catalogue.column_kind(field) == 'currency' and attributes and 'currency_prefix_type' not in _pairs(attributes):
+        attributes += '-currency_prefix_type-0'
+    if attributes:
+        column['data_attr'] = attributes
+    return column
+
+
+def new_columns(spec):
+    """A new report's columns as it stores them, each with the options the plan gave it."""
+    options = spec.get('column_options') or {}
+    return [
+        store_column(field, title, options.get(field), None, spec['catalogue'])
+        for field, title in spec['columns'] or []
+    ]
+
+
+def changed_columns(spec, stored):
+    """Columns after a change: the plan's whole list if it gave one -- each keeping what it had, with the options
+    given merged in -- else the ones there are, less those taken out, with those added: a new one after its
+    after_column (or first, or last), one already there changed where it is, or moved."""
+    options = spec.get('column_options') or {}
+    had = {column['field']: column for column in stored or []}
+
+    def kept(field, title):
+        return store_column(field, title, options.get(field), had.get(field), spec['catalogue'])
+
+    if spec['columns'] is not None:
+        return [kept(field, title) for field, title in spec['columns']]
+    columns = [column for column in stored or [] if column['field'] not in spec.get('remove_columns', ())]
+    for added in spec.get('add_columns', ()):
+        column = kept(added['column'], added['title'])
+        if added['changed']:
+            index = next(i for i, c in enumerate(columns) if c['field'] == added['column'])
+            if not (added['after'] or added.get('first')):
+                columns[index] = column
+                continue
+            columns.pop(index)
+        if added.get('first'):
+            at = 0
+        else:
+            at = next((i + 1 for i, c in enumerate(columns) if c['field'] == added['after']), len(columns))
+        columns.insert(at, column)
+    return columns
+
+
+def has_column_changes(spec):
+    return spec['columns'] is not None or bool(spec.get('add_columns')) or bool(spec.get('remove_columns'))
 
 
 def _check_pivot_size(catalogue, pivot, query, where, errors):
@@ -245,12 +328,6 @@ def _check_pivot_size(catalogue, pivot, query, where, errors):
         )
 
 
-def _columns_of(spec):
-    """The columns as the table stores them, each with the options the plan gave it."""
-    options = spec.get('column_options') or {}
-    return [_column(field, title, options.get(field)) for field, title in spec['columns']]
-
-
 def _grouped(columns, catalogue):
     """``columns`` made to group their rows where any adds them up or shows a date as its period: each plain column
     is then one the rows are grouped by (the editor's "annotation label"), or every record would be a row of its
@@ -265,31 +342,6 @@ def _grouped(columns, catalogue):
             column = {**column, 'data_attr': '-'.join(filter(None, (attribute, 'annotation_label-1')))}
         grouped.append(column)
     return grouped
-
-
-def _table_columns(spec, stored):
-    """An existing table's columns after the change: the plan's whole list if it gave one -- each column keeping the
-    options it had unless the plan gives it new ones -- else the ones it has, less those taken out, plus those
-    added."""
-    options = spec.get('column_options') or {}
-    had = {column['field']: column for column in stored or []}
-
-    def kept(field, title):
-        if field in options:
-            return _column(field, title, options[field])
-        return {**had[field], 'title': title} if field in had else _column(field, title)
-
-    if spec['columns'] is not None:
-        return [kept(field, title) for field, title in spec['columns']]
-    columns = [column for column in stored or [] if column['field'] not in spec.get('remove_columns', ())]
-    for added in spec.get('add_columns', ()):
-        if added['changed']:
-            columns = [kept(added['column'], added['title']) if c['field'] == added['column'] else c for c in columns]
-            continue
-        column = _column(added['column'], added['title'], options.get(added['column']))
-        at = next((i + 1 for i, c in enumerate(columns) if c['field'] == added['after']), len(columns))
-        columns.insert(at, column)
-    return columns
 
 
 SUM_BY_NAMES = {1: 'sum', 2: 'max', 3: 'min', 4: 'count', 5: 'average'}  # ANNOTATION_CHOICE_*
@@ -320,13 +372,34 @@ def read_column(field):
         column['decimal_places'] = number('decimal_places')
     if number('alignment') in ALIGN_NAMES:
         column['align'] = ALIGN_NAMES[number('alignment')]
-    if number('currency_prefix_type') == 1:
+    if number('currency_prefix_type') == 0:
+        column['prefix'] = 'auto'
+    elif number('currency_prefix_type') == 1:
         column['prefix'] = ''
     elif number('currency_prefix_type') == 2 and attributes.get('currency_prefix'):
         column['prefix'] = decode_attribute(attributes['currency_prefix'])
     if attributes.get('has_filter') == '1':
         column['stored_filter'] = _series_filter(field)
     return column
+
+
+#: Changing one column at a time, for any report with columns: a table's, or what clicking through lists.
+COLUMN_CHANGES_SCHEMA = {
+    'add_columns': {
+        'type': 'array',
+        'items': _COLUMN,
+        'description': (
+            'changing a report (report_id): columns to add after those it has, each straight after its after_column '
+            'if it gives one, or first. A column it already has is changed where it is instead -- its title and the '
+            'options given, merged with those it has -- or moved, given after_column or first.'
+        ),
+    },
+    'remove_columns': {
+        'type': 'array',
+        'items': {'type': 'string'},
+        'description': 'changing a report (report_id): column ids to take out of it.',
+    },
+}
 
 
 class TableKind(ReportKind):
@@ -351,20 +424,7 @@ class TableKind(ReportKind):
         'order_by': {'type': ['string', 'null'], 'description': 'a column the rows are sorted by.'},
         'descending': {'type': 'boolean', 'description': 'order_by highest first.'},
         'pivots': {'type': 'array', 'items': {'type': 'string'}, 'description': 'pivots from search_report_type.'},
-        'add_columns': {
-            'type': 'array',
-            'items': _COLUMN,
-            'description': (
-                'changing a table (report_id): columns to add after those it has. Each may give after_column, a '
-                'column it already has, to go straight after that one. A column it already has is changed where it '
-                'is instead: its title and the options given, e.g. a sum_by.'
-            ),
-        },
-        'remove_columns': {
-            'type': 'array',
-            'items': {'type': 'string'},
-            'description': 'changing a table (report_id): column ids to take out of it.',
-        },
+        **COLUMN_CHANGES_SCHEMA,
         'page_length': {
             'type': ['integer', 'null'],
             'enum': [*PAGE_LENGTHS, None],
@@ -411,7 +471,7 @@ class TableKind(ReportKind):
     def resolve_own_change(self, report, existing, resolved, catalogue, where, errors):
         """A change to an existing table: only what the plan gives changes."""
         resolved['page_length'] = _page_length(report.get('page_length'), where, errors)
-        _resolve_column_changes(report, existing, catalogue, resolved, where, errors)
+        resolve_column_changes(report, existing.tablereport.table_fields, catalogue, resolved, where, errors)
         pivots = report.get('pivots')
         resolved['pivots'] = _checked(pivots, catalogue.pivots, 'pivot', where, errors) if pivots is not None else None
         stored = existing.reportquery_set.order_by('order', 'pk').first()
@@ -430,7 +490,7 @@ class TableKind(ReportKind):
             name=name,
             report_type=spec['catalogue'].report_type,
             notes=note,
-            table_fields=_grouped(_columns_of(spec), spec['catalogue']),
+            table_fields=_grouped(new_columns(spec), spec['catalogue']),
             pivot_fields=[{'field': pivot, 'title': spec['catalogue'].pivots[pivot]} for pivot in spec['pivots']]
             or None,
             order_by_field=spec['order_by'],
@@ -443,8 +503,8 @@ class TableKind(ReportKind):
 
     def edit(self, spec, typed):
         """An existing table's own settings, as the plan changes them."""
-        if spec['columns'] is not None or spec.get('add_columns') or spec.get('remove_columns'):
-            typed.table_fields = _grouped(_table_columns(spec, typed.table_fields), spec['catalogue'])
+        if has_column_changes(spec):
+            typed.table_fields = _grouped(changed_columns(spec, typed.table_fields), spec['catalogue'])
         if spec.get('page_length'):
             typed.page_length = spec['page_length']
         if spec['pivots'] is not None:
@@ -468,23 +528,14 @@ class TableKind(ReportKind):
 BREAKDOWN_OPTIONS = ('total', 'decimal_places', 'prefix', 'align')
 
 
-def breakdown_columns(columns, options=None, stored=()):
-    """What clicking through lists, as stored: each column with the options the plan gave it, else those it had."""
-    options = options or {}
-    had = {field['field']: field for field in stored or []}
-
-    def column(field, title):
-        if field in options:
-            return _column(field, title, options[field])
-        return {**had[field], 'title': title} if field in had else _column(field, title)
-
-    return [column(field, title) for field, title in columns or []]
-
-
 class BreakdownColumns:
-    """For a kind whose columns are what clicking through lists (a tile's breakdown, a bar's): they take a table's
-    options for what it lists -- a total line, decimal places, a prefix, alignment -- not those that add its rows
-    up; and a currency column gets a total line unless given total false."""
+    """For a kind whose columns are what clicking through lists (a tile's breakdown, a bar's): they go the same way
+    as a table's -- the same options for what a list shows (a total line, decimal places, a prefix, alignment) but
+    not those that add its rows up, the same total under money, the same add_columns and remove_columns."""
+
+    def breakdown_change(self, report, stored_fields, catalogue, resolved, where, errors):
+        """A change's breakdown columns into ``resolved``: the whole list, or added, moved and taken out."""
+        resolve_column_changes(report, stored_fields, catalogue, resolved, where, errors, table=False)
 
     def column_options(self, entries, catalogue, where, errors):
         adds_up = ('sum_by', 'group_by', 'filters')
@@ -499,10 +550,3 @@ class BreakdownColumns:
             for entry in entries or ()
         ]
         return _column_options(allowed, catalogue, where, errors)
-
-    @staticmethod
-    def breakdown_options(column_options, entries, catalogue, stored=None):
-        """``column_options`` with a total line under the currency columns in ``entries`` -- those not in
-        ``stored`` (the breakdown it has), which keep what they have."""
-        existing = {field['field']: field.get('data_attr', '') for field in stored or []}
-        return with_currency_totals(column_options, entries, catalogue, existing=existing)
