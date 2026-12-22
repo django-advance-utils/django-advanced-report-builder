@@ -200,10 +200,14 @@ def check_unchanged(snapshots):
             continue
         # A dashboard panel shows one of its versions that the snapshot doesn't have -- one the request
         # added. Putting the report back deletes that version, and the panel with it.
+        # Not one it had before (by id, when the build recorded them: a renamed one is still one it had), nor a
+        # place the request itself gave a tile it added.
         kept = get_host().snapshot_query_names(saved)
         if (
             DashboardReport.objects.filter(report=report, report_query__isnull=False)
             .exclude(report_query__name__in=kept)
+            .exclude(report_query_id__in=saved.get('query_ids') or [])
+            .exclude(pk__in=saved.get('placed_slot_ids') or [])
             .exists()
         ):
             pinned.append(saved['name'])

@@ -287,6 +287,7 @@ class ReportKind:
         self.resolve_own_change(report, existing, resolved, catalogue, where, errors)
         stored = list(existing.reportquery_set.order_by('order', 'pk').values_list('name', 'query'))
         resolved['versions'] = self.versions(report, catalogue, where, errors, taken=[name for name, _ in stored])
+        resolved['query_changes'] = self.version_changes(report, existing, resolved, catalogue, where, errors)
         if resolved['versions'] and resolved['query'] is not None:
             errors.append(f'{where}: add versions or replace the filters, not both in one change.')
         elif resolved['versions']:
@@ -302,6 +303,34 @@ class ReportKind:
 
     def resolve_own_change(self, report, existing, resolved, catalogue, where, errors):
         """A change to its own settings, into ``resolved``. Nothing by default."""
+
+    def version_changes(self, report, existing, resolved, catalogue, where, errors):
+        """The versions a change renames, re-filters, takes out or reorders (``version_changes``, ``reorder``), as
+        :func:`queries.resolve` checks them; None when it gives none."""
+        from advanced_report_builder.ai import queries
+
+        given = report.get('version_changes') or []
+        order = report.get('reorder') or []
+        if not given and not order:
+            return None
+        if not self.has_versions:
+            errors.append(f'{where}: {self.label} has no versions. {self.no_versions_reason}')
+            return None
+        if resolved['query'] is not None and any(isinstance(entry, dict) and entry.get('filters') is not None
+                                                 for entry in given):  # fmt: skip
+            errors.append(f"{where}: replace the report's filters or a version's own, not both in one change.")
+        entries = [
+            {
+                'name': entry.get('version'),
+                'rename': entry.get('name'),
+                'filters': entry.get('filters'),
+                'delete': entry.get('delete'),
+            }
+            for entry in given
+            if isinstance(entry, dict)
+        ]
+        adding = [version['name'] for version in resolved['versions']]
+        return queries.resolve(entries, order, existing, catalogue, where, errors, adding=adding)
 
     # --- What every kind checks the same way --------------------------------------------------------------
     def column_options(self, entries, catalogue, where, errors):
@@ -400,12 +429,17 @@ class ReportKind:
                 query.report = report
                 query.query = spec['query']
                 query.save()
+        # The filters its versions share, as they are before any is added or changed.
+        base = version_base([query.query for query in report.reportquery_set.order_by('order', 'pk')])
         if spec.get('versions'):
             # Added after the versions it has, each on the filters they all share -- not on the first version's,
             # which has that version's own filter in it.
-            base = version_base([query.query for query in report.reportquery_set.order_by('order', 'pk')])
             for version in spec['versions']:
                 _save_query(Report.objects.get(pk=report.pk), with_rules(base, version['rules']), name=version['name'])
+        if spec.get('query_changes'):
+            from advanced_report_builder.ai import queries
+
+            queries.apply(Report.objects.get(pk=report.pk), spec['query_changes'], base=base)
         return Report.objects.get(pk=report.pk)
 
     def edit(self, spec, typed):

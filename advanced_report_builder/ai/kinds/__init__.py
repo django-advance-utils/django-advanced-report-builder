@@ -117,8 +117,11 @@ def _merged(attribute):
 
 
 def schema():
-    """The report properties only some kinds take."""
-    return _merged('schema')
+    """The report properties only some kinds take, and changing a report's versions (or tiles), which any with
+    versions takes."""
+    from advanced_report_builder.ai import queries
+
+    return {**_merged('schema'), **queries.SCHEMA}
 
 
 def item_schema():

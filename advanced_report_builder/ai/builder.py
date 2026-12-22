@@ -55,6 +55,8 @@ def build(resolved, *, request_id, prefix=''):
     changed = []
     edits = []
     snapshots = []
+    # Slots of the reports changed, which a change to their tiles or versions can rename or take away: for Undo.
+    slot_changes = []
     # How many of each kind this plan has built so far: a tile report takes the next of the tile colours.
     numbers = defaultdict(int)
     for spec in resolved['reports']:
@@ -70,7 +72,22 @@ def build(resolved, *, request_id, prefix=''):
                 )
             spec['edit'] = locked
             saved = existing.snapshot(spec['edit'])
+            # Its queries as they were, by id: one renamed is still one it had, for Undo's check.
+            saved['query_ids'] = list(locked.reportquery_set.values_list('pk', flat=True))
+            slots = DashboardReport.objects.select_for_update().filter(report=locked)
+            rows = {row['id']: row for row in slots.values(*SLOT_ROW)}
+            before = _layout(DashboardReport.objects.filter(pk__in=rows))
             changed.append(_edit(spec, prefix))
+            after = _layout(DashboardReport.objects.filter(pk__in=rows))
+            slot_changes += _changes(before, after)
+            # Its own places for tiles it added: Undo takes them away with the tiles.
+            saved['placed_slot_ids'] = list(
+                DashboardReport.objects.filter(report=locked).exclude(pk__in=rows).values_list('pk', flat=True)
+            )
+            # Gone with a tile or version taken out: put back by Undo once the query is back.
+            slot_changes += [
+                {'slot_id': pk, 'before': before[pk], 'after': None, 'row': rows[pk]} for pk in rows if pk not in after
+            ]
             edits.append(spec)
             # What the report looks like straight after the change: Undo only puts the old one back
             # while the report still looks like this, so it never overwrites later work.
@@ -105,7 +122,7 @@ def build(resolved, *, request_id, prefix=''):
             name=f'{prefix}{resolved["dashboard_name"]}',
             **{'display_option': 2, 'layout': dashboards.NEW_LAYOUT, **settings},
         )
-    layout_changes = []
+    layout_changes = list(slot_changes)
     if settings and created is None and dashboard is not None:
         # Locked and read afresh, as a report is: Undo puts back what it was just before this change.
         dashboard = Dashboard.objects.select_for_update().get(pk=dashboard.pk)
@@ -203,7 +220,14 @@ def undo(
     query_ids = {}
     for saved in reversed(snapshots):
         existing.restore(saved, query_ids=query_ids)
+    # Slots that went with a tile or version the request took out: back now their query is.
+    _restore_layout(remap_queries([change for change in layout_changes or () if _went_with_query(change)], query_ids))
     return query_ids
+
+
+def _went_with_query(change):
+    row = change.get('row') if change.get('after') is None else None
+    return bool(row and row.get('report_query_id'))
 
 
 def remap_queries(layout_changes, query_ids):
