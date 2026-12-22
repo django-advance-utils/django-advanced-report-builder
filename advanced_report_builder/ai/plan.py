@@ -352,7 +352,12 @@ def _check_cards(reports, resolved, dashboard, dashboard_name, grid, errors):
         elif index in by_index:
             spec = by_index[index]
             tiles = kinds.get(spec['kind']).slot_per_query
-            spec['card'] = dashboards.resolve_card(report['card'], where, errors, grid=grid, tiles=tiles)
+            about = {
+                'kind': spec['kind'],
+                'versions': [version['name'] for version in spec.get('versions') or []] or ['Standard'],
+                'options': {option['name']: option['model'] for option in spec.get('options') or []},
+            }
+            spec['card'] = dashboards.resolve_card(report['card'], where, errors, grid=grid, tiles=tiles, report=about)
 
 
 def _check_remove(remove, dashboard, errors, reports, arrange, replaced):
@@ -414,7 +419,9 @@ def _check_arrange(arrange, dashboard, errors, replaced=frozenset(), grid=False)
         slots = DashboardReport.objects.filter(dashboard=dashboard, report_id=report_id)
         kind = kinds.for_instance_type(slots.first().report.instance_type)
         tiles = slots.count() > 1 or bool(kind and kind.slot_per_query)
-        card = dashboards.resolve_card(move.get('card'), where, errors, grid=grid, tiles=tiles)
+        card = dashboards.resolve_card(
+            move.get('card'), where, errors, grid=grid, tiles=tiles, report=slots.first().report
+        )
         if after is None and width is None and top is None and not card:
             if move.get('card') in (None, {}):
                 errors.append(f'{where}: give after, top, width, card or a mix.')
@@ -515,11 +522,22 @@ def _as_text(value, what, errors):
     return None
 
 
+#: The plan's own keys, about the dashboard rather than any one report.
+PLAN_KEYS = ('dashboard_id', 'dashboard_name', 'dashboard', 'arrange', 'remove')
+
+
 def _normalise(report, where, errors):
     """The report entry with every list really a list of the right things. A model sometimes hands a
     nested list over as its JSON text, or an entry of the wrong kind; each becomes a problem to fix
     rather than an exception that ends the run."""
     report = dict(report)
+    # The plan's own settings, given inside a report: silently dropped, the plan would claim a change never made.
+    misplaced = [key for key in PLAN_KEYS if key in report]
+    if misplaced:
+        errors.append(
+            f'{where}: {", ".join(misplaced)} {"go" if len(misplaced) > 1 else "goes"} at the top level of the plan, '
+            'beside reports and summary, not inside a report.'
+        )
     report['name'] = _as_text(report.get('name'), f'{where}: name', errors)
     shapes = {
         'filters': dict,

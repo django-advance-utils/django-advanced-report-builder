@@ -10,6 +10,11 @@ from django.core.exceptions import ValidationError
 
 from advanced_report_builder.ai.common import HEX, MAX_NAME, WIDTHS, _text
 from advanced_report_builder.globals import (
+    CALENDAR_VIEW_TYPE_DAY,
+    CALENDAR_VIEW_TYPE_GRID_WEEK,
+    CALENDAR_VIEW_TYPE_LIST_WEEK,
+    CALENDAR_VIEW_TYPE_MONTH,
+    CALENDAR_VIEW_TYPE_YEAR,
     FONT_SIZE_MAX,
     FONT_SIZE_MIN,
     GRID_COLUMNS,
@@ -83,6 +88,15 @@ DASHBOARD_SCHEMA = {
 FILLS = {'theme': None, 'pale': TileFill.PALE.value, 'solid': TileFill.SOLID.value}
 FILL_NAMES = {number: name for name, number in FILLS.items()}
 
+#: The views a calendar can open in on a dashboard: the editor's view types.
+CALENDAR_VIEWS = {
+    'month': CALENDAR_VIEW_TYPE_MONTH,
+    'week': CALENDAR_VIEW_TYPE_GRID_WEEK,
+    'list_week': CALENDAR_VIEW_TYPE_LIST_WEEK,
+    'day': CALENDAR_VIEW_TYPE_DAY,
+    'year': CALENDAR_VIEW_TYPE_YEAR,
+}
+
 CARD_SCHEMA = {
     'type': ['object', 'null'],
     'description': 'Its card on the dashboard. Only what is given changes.',
@@ -128,6 +142,24 @@ CARD_SCHEMA = {
             'description': 'Where it goes: a page on this site (starting /) or a web address (https://).',
         },
         'show_versions': {'type': ['boolean', 'null'], 'description': 'Show the dropdown of its saved versions.'},
+        'version': {
+            'type': ['string', 'null'],
+            'description': (
+                'The version it shows here, by name ("" for its first). Not for tiles, each of which is a version.'
+            ),
+        },
+        'option_values': {
+            'type': ['object', 'null'],
+            'description': (
+                "The value each of its report options has here: {option name: a record's id or name}, null for none "
+                '(N/A). Only the options given change.'
+            ),
+        },
+        'calendar_view': {
+            'type': ['string', 'null'],
+            'enum': [*CALENDAR_VIEWS, '', None],
+            'description': 'A calendar only: the view it opens in here ("" for its own).',
+        },
         'show_options': {'type': ['boolean', 'null'], 'description': 'Show the dropdown of its report options.'},
         'grid': {
             'type': ['object', 'null'],
@@ -240,9 +272,11 @@ def restore_dashboard(change):
 
 
 # --- A report's card ------------------------------------------------------------------------------------
-def resolve_card(card, where, errors, *, grid, tiles=False):
+def resolve_card(card, where, errors, *, grid, tiles=False, report=None):
     """The slot fields ``card`` changes, as {field: value} -- and ``options`` as {key: value or None} to merge into
-    the slot's options. ``grid``: the dashboard is, or will be, a grid. ``tiles``: a report with a card per tile."""
+    the slot's options. ``grid``: the dashboard is, or will be, a grid. ``tiles``: a report with a card per tile.
+    ``report``: what the card is of, for its version, option values and calendar view -- {'kind', 'versions': names,
+    'options': {name: model}} (a new report's, from its plan), or the Report itself."""
     if card in (None, {}):
         return {}
     where = f'{where} card'
@@ -283,11 +317,109 @@ def resolve_card(card, where, errors, *, grid, tiles=False):
     if tile_options := _tile(card, where, errors, tiles=tiles):
         fields['options'] = {**fields.get('options', {}), **tile_options}
     fields.update(_link(card, where, errors))
+    fields.update(_report_card(card, where, errors, tiles=tiles, report=report))
     if 'grid' in card:
         box = _grid(card['grid'], where, errors, grid=grid, tiles=tiles)
         if box is not False:
             fields.update(box)
     return fields
+
+
+def _about(report):
+    """What a card's report has: its kind, its versions' names and its options, {name: model path}."""
+    if report is None or isinstance(report, dict):
+        return report or {}
+    return {
+        'kind': report.instance_type,
+        'versions': list(report.reportquery_set.order_by('order', 'pk').values_list('name', flat=True)),
+        'options': {
+            option.name: '.'.join(
+                (option.content_type.app_label, option.content_type.model, option.report_builder_class_name)
+            )
+            for option in report.reportoption_set.select_related('content_type')
+        },
+    }
+
+
+def _report_card(card, where, errors, *, tiles, report):
+    """The card settings that depend on its report: the version it shows, its options' values and a calendar's
+    view. The version and options are kept by name (``_version``, ``_options``), found on the slot's report when the
+    card is applied: a new report has no ids yet."""
+    about = _about(report)
+    fields = {}
+    version = card.get('version')
+    if version is not None:
+        names = about.get('versions') or []
+        if tiles:
+            errors.append(f'{where}: version is not for tiles: each tile is a version of its own.')
+        elif not isinstance(version, str):
+            errors.append(f'{where}: version must be the name of one of its versions.')
+        elif version.strip() and version.strip().lower() not in {name.lower() for name in names}:
+            errors.append(f'{where}: it has no version "{version}" (its versions: {", ".join(names) or "none"}).')
+        else:
+            fields['_version'] = version.strip()
+    values = card.get('option_values')
+    if values is not None:
+        options = about.get('options') or {}
+        if not isinstance(values, dict):
+            errors.append(f'{where}: option_values must be an object, {{option name: value}}.')
+        else:
+            chosen = {}
+            by_name = {name.lower(): name for name in options}
+            for name, value in values.items():
+                option = by_name.get(str(name).strip().lower())
+                if option is None:
+                    errors.append(f'{where}: it has no option "{name}" (its options: {", ".join(options) or "none"}).')
+                    continue
+                chosen[option] = (
+                    None if value in (None, '', 0) else _option_value(options[option], value, where, errors)
+                )
+            fields['_options'] = chosen
+    view = card.get('calendar_view')
+    if view is not None:
+        if about.get('kind') not in ('calendarreport', 'calendar'):
+            errors.append(f'{where}: calendar_view is for a calendar.')
+        elif view != '' and view not in CALENDAR_VIEWS:
+            errors.append(f'{where}: calendar_view must be one of {", ".join(CALENDAR_VIEWS)}, or "".')
+        else:
+            fields['options'] = {'calendar_view_type': str(CALENDAR_VIEWS[view]) if view else None}
+    return fields
+
+
+#: The most records an option's value is looked for among, by name.
+MAX_OPTION_RECORDS = 2000
+
+
+def _option_value(model_path, value, where, errors):
+    """The id of the record ``value`` names -- by its id, or its name as the option's dropdown shows it."""
+    from django.apps import apps
+
+    from advanced_report_builder.ai.host import get_host
+    from advanced_report_builder.utils import get_report_builder_class
+
+    app_label, model_name, class_name = model_path.split('.')
+    model = apps.get_model(app_label, model_name)
+    builder = get_report_builder_class(model=model, class_name=class_name)
+    records = get_host().queryset(model).filter(builder.options_filter)
+    if isinstance(value, int) and not isinstance(value, bool):
+        if records.filter(pk=value).exists():
+            return value
+        errors.append(f'{where}: there is no {model._meta.verbose_name} {value} to choose.')
+        return None
+    text = str(value).strip().lower()
+    found = []
+    for record in records[:MAX_OPTION_RECORDS]:
+        method = getattr(record, builder.option_label, None)
+        label = method() if callable(method) else str(record)
+        if str(label).strip().lower() == text:
+            found.append(record.pk)
+    if len(found) == 1:
+        return found[0]
+    errors.append(
+        f'{where}: {"several" if found else "no"} {model._meta.verbose_name_plural} are called "{value}"'
+        f'{"; give its id" if found else ""}.'
+    )
+    return None
 
 
 def _tile(card, where, errors, *, tiles):
@@ -367,7 +499,7 @@ def apply_card(slots, fields):
     if not fields:
         return
     options = fields.get('options')
-    plain = {field: value for field, value in fields.items() if field != 'options'}
+    plain = {field: value for field, value in fields.items() if field not in ('options', '_version', '_options')}
     slots = list(slots)
     boxes = {}
     if plain.get('grid_w') and len(slots) > 1:
@@ -375,10 +507,24 @@ def apply_card(slots, fields):
     for slot in slots:
         for field, value in {**plain, **boxes.get(slot.pk, {})}.items():
             setattr(slot, field, value)
-        if options is not None:
-            merged = {**(slot.options or {}), **options}
+        given = {**(options or {}), **_by_id(slot.report, fields.get('_options'))}
+        if '_version' in fields:
+            name = fields['_version'].lower()
+            slot.report_query = (
+                next((q for q in slot.report.reportquery_set.all() if q.name.lower() == name), None) if name else None
+            )
+        if given:
+            merged = {**(slot.options or {}), **given}
             slot.options = {key: value for key, value in merged.items() if value is not None} or None
         slot.save()
+
+
+def _by_id(report, chosen):
+    """``chosen`` ({option name: record id or None}) as a slot's options store them: by the option's id."""
+    if not chosen:
+        return {}
+    ids = {option.name: option.pk for option in report.reportoption_set.all()}
+    return {f'option{ids[name]}': value for name, value in chosen.items() if name in ids}
 
 
 def share_box(box, count):
@@ -491,4 +637,14 @@ def describe_card(slot, versioned=False):
     for key, option in (('colour', 'tile_colour'), ('text_colour', 'tile_text_colour')):
         if options.get(option):
             card[key] = f'#{options[option]}'
+    # Pinned to one version: a tile is its own, and its title says which.
+    if slot.report_query_id and not (slot.name_override and slot.name_override == slot.report_query.name):
+        card['version'] = slot.report_query.name
+    names = {f'option{option.pk}': option.name for option in slot.report.reportoption_set.all()}
+    chosen = {names[key]: value for key, value in options.items() if key in names and value}
+    if chosen:
+        card['option_values'] = chosen
+    view = options.get('calendar_view_type')
+    if view and str(view) != '0':
+        card['calendar_view'] = next((name for name, code in CALENDAR_VIEWS.items() if str(code) == str(view)), view)
     return card

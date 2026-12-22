@@ -68,17 +68,21 @@ def save_options(report, options):
     """Give ``report`` exactly ``options`` (None leaves its own alone)."""
     if options is None:
         return
-    report.reportoption_set.all().delete()
+    # One it has already, of the same name and field, is kept -- with its id, which the value a dashboard card
+    # chose for it is stored by.
+    had = {(option.name, option.field): option for option in report.reportoption_set.all()}
+    kept = []
     for order, option in enumerate(options, start=1):
         app_label, model_name, builder_class_name = option['model'].split('.')
-        ReportOption(
-            report=report,
-            name=option['name'],
-            field=option['field'],
-            content_type=ContentType.objects.get(app_label=app_label, model=model_name.lower()),
-            report_builder_class_name=builder_class_name,
-            order=order,
-        ).save()
+        row = had.get((option['name'], option['field'])) or ReportOption(report=report)
+        row.name = option['name']
+        row.field = option['field']
+        row.content_type = ContentType.objects.get(app_label=app_label, model=model_name.lower())
+        row.report_builder_class_name = builder_class_name
+        row.order = order
+        row.save()
+        kept.append(row.pk)
+    report.reportoption_set.exclude(pk__in=kept).delete()
 
 
 def describe_options(report):

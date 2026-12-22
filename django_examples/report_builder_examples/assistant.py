@@ -236,9 +236,13 @@ class Turn:
         run['links'] = links
         self.chat.runs.append(run)
         self.chat.save(update_fields=['runs'])
+        # Moved, resized or with a card changed: what a plan that only arranges a dashboard changes.
+        cards = {change['slot_id'] for change in made['layout_changes'] if 'slot_id' in change}
         result = {'built': [link['name'] for link in links if link['what'] == 'built'],
                   'changed': [link['name'] for link in links if link['what'] == 'changed'],
                   'dashboard': made['dashboard'].name if made['dashboard'] else None}  # fmt: skip
+        if cards:
+            result['cards_changed'] = len(cards)
         return result, {'run': number, 'links': links}
 
     def call(self, name, inputs):
