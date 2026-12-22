@@ -2551,6 +2551,19 @@ class BoardSettingsTests(AssistantTestBase):
         for _ in range(2):
             self.assertEqual(self.card_texts(text, Payment, 'payment'), ['High N123'])
 
+    def test_a_yes_or_no_field_in_a_condition_is_what_it_says(self):
+        Company.objects.exclude(name__in=('Acme', 'Apex')).delete()  # Acme is active, Apex is not.
+        text = '{{ active }} {% if active %}yes{% else %}no{% endif %} {% if not active and name %}off{% endif %}'
+        # The way round it, comparing with the text shown, still works.
+        text += '{% if active == "false" %}!{% endif %}'
+        expected = ['true yes ', 'false no off!']
+        self.assertEqual(self.card_texts(text), expected)
+        self.assertEqual(sorted(self.card_texts(text, view=CalendarView)), sorted(expected))
+        for company in Company.objects.order_by('id'):
+            Payment.objects.create(company=company, date=datetime.date(2026, 1, 5), amount=100, quantity=1)
+        related = '{% if company__active %}yes{% else %}no{% endif %}'
+        self.assertEqual(self.card_texts(related, Payment, 'payment'), ['yes', 'no'])
+
     def test_a_condition_in_a_card_can_join_two(self):
         text = '{% if people and name %}both{% endif %}{% if people or not name %}one{% endif %}'
         Company.objects.exclude(name='Acme').delete()
