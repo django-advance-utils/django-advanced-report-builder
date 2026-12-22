@@ -14,7 +14,7 @@ from urllib.parse import urlencode
 from django.db import transaction
 from django.test import TestCase, override_settings
 
-from advanced_report_builder.ai import builder, dashboards, existing, kinds, plan, verify
+from advanced_report_builder.ai import builder, common, dashboards, existing, kinds, plan, verify
 from advanced_report_builder.ai.catalogue import CatalogueError, ReportTypeCatalogue, report_types, targets
 from advanced_report_builder.ai.host import ReportAssistantHost, get_host, reset_host
 from advanced_report_builder.ai.kinds.base import COUNT, PALETTE, SeriesKind, _save_queries, _series
@@ -2339,3 +2339,55 @@ class CardSettingsTests(AssistantTestBase):
         # Given inside a report, the plan's own settings are pointed out, not dropped.
         text = '\n'.join(self.errors({'report_id': report.pk, 'name': 'X', 'arrange': [], 'dashboard_id': 1}))
         self.assertIn('dashboard_id, arrange go at the top level of the plan', text)
+
+
+class PlaceExistingTests(AssistantTestBase):
+    """Putting reports that already exist on a dashboard as they are -- a tile report's tiles each in a place of
+    their own -- after a report there, with a card; and Undo taking them off again."""
+
+    def test_reports_are_placed_on_a_dashboard_and_undo_takes_them_off(self):
+        made = self.build(table(), dashboard_name='Board')
+        board, first = made['dashboard'], made['reports'][0]
+        elsewhere = self.build(payments(columns=['date']))['reports'][0]
+        counts = self.build(tiles(items=[{'label': 'All'}, {'label': 'Received', 'filters': [RECEIVED]}]))['reports'][0]
+        placed = self.build(
+            dashboard_id=board.pk,
+            place=[
+                {'report_id': counts.pk, 'top': True},
+                {'report_id': elsewhere.pk, 'after': first.pk, 'width': 'half', 'card': {'title': 'Payments here'}},
+            ],
+        )
+        slots = list(DashboardReport.objects.filter(dashboard=board).order_by('-top', 'order'))
+        self.assertEqual(
+            [(slot.report_id, slot.name_override, slot.top) for slot in slots],
+            [(counts.pk, 'All', True), (counts.pk, 'Received', True), (first.pk, None, False),
+             (elsewhere.pk, 'Payments here', False)],
+        )  # fmt: skip
+        self.assertEqual(slots[-1].display_option, common.WIDTHS['half'])
+        # Not copies: the reports themselves.
+        self.assertEqual(Report.objects.filter(name='Payments').count(), 2)
+        builder.undo([], placed['snapshots'], layout_changes=placed['layout_changes'])
+        self.assertEqual(
+            list(DashboardReport.objects.filter(dashboard=board).values_list('report_id', flat=True)), [first.pk]
+        )
+        self.assertTrue(Report.objects.filter(pk=elsewhere.pk).exists())
+
+    def test_a_new_dashboard_can_hold_only_placed_reports(self):
+        report = self.build(table())['reports'][0]
+        made = self.build(dashboard_name='Placed only', place=[{'report_id': report.pk}])
+        self.assertEqual(made['dashboard'].name, 'Placed only')
+        self.assertTrue(DashboardReport.objects.filter(dashboard=made['dashboard'], report=report).exists())
+
+    def test_mistakes_are_explained(self):
+        made = self.build(table(), dashboard_name='Board')
+        board, first = made['dashboard'], made['reports'][0]
+        text = '\n'.join(
+            self.errors(
+                dashboard_id=board.pk,
+                place=[{'report_id': 999999}, {'report_id': first.pk}, {'report_id': first.pk, 'after': 5}],
+            )
+        )
+        self.assertIn('place 1: there is no report 999999', text)
+        self.assertIn('is on dashboard', text)
+        text = '\n'.join(self.errors(place=[{'report_id': first.pk}]))
+        self.assertIn('place needs the dashboard', text)

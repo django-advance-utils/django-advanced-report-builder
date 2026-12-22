@@ -118,7 +118,7 @@ def build(resolved, *, request_id, prefix=''):
     created = None
     # A dashboard is made only to hold new reports: a plan that only changes reports makes none.
     settings = resolved.get('dashboard_settings') or {}
-    if made and dashboard is None and resolved['dashboard_name']:
+    if (made or resolved.get('place')) and dashboard is None and resolved['dashboard_name']:
         dashboard = created = Dashboard.objects.create(
             name=f'{prefix}{resolved["dashboard_name"]}',
             **{'display_option': 2, 'layout': dashboards.NEW_LAYOUT, **settings},
@@ -138,7 +138,8 @@ def build(resolved, *, request_id, prefix=''):
         before = _layout(slots)
         DashboardReport.objects.filter(pk__in=before).update(show_versions=True)
         layout_changes += _changes(before, _layout(DashboardReport.objects.filter(pk__in=before)))
-    if dashboard is not None and (made or resolved.get('arrange') or resolved.get('remove')):
+    placed = []
+    if dashboard is not None and (made or resolved.get('arrange') or resolved.get('remove') or resolved.get('place')):
         # Every slot as it was, locked for the rest of the build: Undo puts back whichever the build moved,
         # resized or handed over, and a dashboard edit cannot land between this reading and the moves.
         before = _layout(DashboardReport.objects.select_for_update().filter(dashboard=dashboard))
@@ -152,6 +153,8 @@ def build(resolved, *, request_id, prefix=''):
                     _place(dashboard, report, spec, query=query, name=query.name)
             else:
                 _place(dashboard, report, spec)
+        for entry in resolved.get('place') or ():
+            placed += _place_existing(dashboard, entry)
         # Reports already there are moved first, so a new report put after one of them goes where that one
         # ends up. A report replaced in this plan has handed its slot to its successor: "after" it means
         # after that.
@@ -164,6 +167,7 @@ def build(resolved, *, request_id, prefix=''):
         moves += [
             (report.pk, successor.get(spec['after'], spec['after']), None) for spec, report in made if spec.get('after')
         ]
+        moves += [(entry['report_id'], entry['after'], None) for entry in resolved.get('place') or () if entry['after']]
         _arrange(dashboard, moves)
         for move in resolved.get('arrange', []):
             if move.get('width'):
@@ -172,7 +176,7 @@ def build(resolved, *, request_id, prefix=''):
                 )
         for spec, report in made:
             dashboards.apply_card(DashboardReport.objects.filter(dashboard=dashboard, report=report), spec.get('card'))
-        for move in resolved.get('arrange', []):
+        for move in [*resolved.get('arrange', []), *(resolved.get('place') or ())]:
             dashboards.apply_card(
                 DashboardReport.objects.filter(dashboard=dashboard, report_id=move['report_id']), move.get('card')
             )
@@ -183,17 +187,25 @@ def build(resolved, *, request_id, prefix=''):
             if move.get('top') and 'grid_w' not in (move.get('card') or {})
         }
         raised |= {report.pk for spec, report in made if spec.get('top') and 'grid_w' not in (spec.get('card') or {})}
+        raised |= {
+            entry['report_id']
+            for entry in resolved.get('place') or ()
+            if entry['top'] and 'grid_w' not in (entry.get('card') or {})
+        }
         if raised:
             # On a grid, top alone does not lift a report above those with boxes of their own.
             dashboards.raise_to_top(dashboard.pk, raised)
-        layout_changes += _changes(before, _layout(DashboardReport.objects.filter(dashboard=dashboard)))
+        after = _layout(DashboardReport.objects.filter(dashboard=dashboard))
+        layout_changes += _changes(before, after)
+        # Put there by this request: Undo takes each off again, while it is still as the request left it.
+        layout_changes += [{'slot_id': pk, 'before': None, 'after': after[pk]} for pk in placed if pk in after]
     return {
         'reports': [report for _, report in made],
         'changed': changed,
         'snapshots': snapshots,
         # A plan that arranges a dashboard is about it even when it was already laid out as asked.
         'dashboard': dashboard
-        if made or layout_changes or settings or resolved.get('arrange') or resolved.get('remove')
+        if made or layout_changes or settings or any(resolved.get(key) for key in ('arrange', 'remove', 'place'))
         else None,
         'created_dashboard': created,
         'layout_changes': layout_changes,
@@ -424,7 +436,7 @@ def _check_handed_over_slots(layout_changes):
     the replacement, and the slot would go with it -- that edit with it, or the dashboard's place for it."""
     moved = []
     for change in layout_changes or ():
-        if dashboards.is_dashboard_change(change):
+        if dashboards.is_dashboard_change(change) or change['before'] is None:
             continue
         if change['after'] is None or change['before']['report_id'] == change['after']['report_id']:
             continue
@@ -462,6 +474,10 @@ def _restore_layout(layout_changes):
             # Its own settings: put back only while they are still as the request left them.
             dashboards.restore_dashboard(change)
             continue
+        if change['before'] is None:
+            # Put on the dashboard by the request: taken off, unless someone has moved or changed it since.
+            DashboardReport.objects.filter(pk=change['slot_id'], **_matching(change['after'])).delete()
+            continue
         if not Report.objects.filter(pk=change['before']['report_id']).exists():
             continue
         if change['after'] is None:
@@ -483,6 +499,19 @@ def _restore_layout(layout_changes):
         # "Still as the request left it" is the update's own condition, so an edit landing in between
         # makes it match nothing rather than be overwritten.
         DashboardReport.objects.filter(pk=change['slot_id'], **_matching(change['after'])).update(**change['before'])
+
+
+def _place_existing(dashboard, entry):
+    """Put a report that already exists on ``dashboard``, as it is: a slot per tile for tiles. Returns the slots."""
+    report = Report.objects.get(pk=entry['report_id'])
+    queries = list(report.reportquery_set.order_by('order', 'pk'))
+    spec = {'width': entry['width'], 'top': entry['top'], 'versions': queries}
+    if entry['per_query']:
+        for query in queries:
+            _place(dashboard, report, {**spec, 'versions': []}, query=query, name=query.name)
+    else:
+        _place(dashboard, report, spec)
+    return list(DashboardReport.objects.filter(dashboard=dashboard, report=report).values_list('pk', flat=True))
 
 
 def _place(dashboard, report, spec, query=None, name=None):

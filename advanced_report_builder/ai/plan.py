@@ -158,6 +158,25 @@ def plan_schema():
                 ),
             },
             'dashboard': dashboards.DASHBOARD_SCHEMA,
+            'place': {
+                'type': 'array',
+                'description': (
+                    'Put reports that already exist (by report_id, from find_existing) on the dashboard (dashboard_id, '
+                    'or a new one: dashboard_name) as they are -- not copies. after: the report on the dashboard it '
+                    'goes straight after; top: into the top row; width: its share of a row; card: its card there.'
+                ),
+                'items': {
+                    'type': 'object',
+                    'properties': {
+                        'report_id': {'type': 'integer'},
+                        'after': {'type': ['integer', 'null']},
+                        'top': {'type': ['boolean', 'null']},
+                        'width': {'type': 'string', 'enum': list(WIDTHS)},
+                        'card': dashboards.CARD_SCHEMA,
+                    },
+                    'required': ['report_id'],
+                },
+            },
             'arrange': {
                 'type': 'array',
                 'description': (
@@ -213,7 +232,7 @@ def resolve_plan(plan, user=None, catalogues=None):
             reports = None
     if not isinstance(reports, list) or not all(isinstance(report, dict) for report in reports):
         raise PlanErrors(['reports must be a list of report objects, not text.'])
-    if not reports and not plan.get('arrange') and not plan.get('remove') and not plan.get('dashboard'):
+    if not reports and not any(plan.get(key) for key in ('arrange', 'remove', 'dashboard', 'place')):
         errors.append('The plan has no reports.')
     if len(reports) > MAX_REPORTS:
         errors.append(f'At most {MAX_REPORTS} reports in one plan.')
@@ -284,13 +303,16 @@ def resolve_plan(plan, user=None, catalogues=None):
     arrange = _check_arrange(plan.get('arrange'), dashboard, errors, replaced, grid)
     remove = _check_remove(plan.get('remove'), dashboard, errors, reports[:MAX_REPORTS], arrange, replaced)
     dashboard_name = (_as_text(plan.get('dashboard_name'), 'dashboard_name', errors) or '').strip() or None
+    place = _check_place(plan.get('place'), dashboard, dashboard_name, user, grid, remove, arrange, errors)
     if dashboard_name and len(dashboard_name) > MAX_NAME:
         errors.append(f'The dashboard name can be at most {MAX_NAME} characters.')
     if dashboard_settings and dashboard is None:
         if not dashboard_name:
             errors.append('dashboard settings need the dashboard: a new one (dashboard_name) or dashboard_id.')
-        elif not any('source_index' in spec for spec in resolved):
-            errors.append('A new dashboard is made to hold new reports: give it some, or use dashboard_id.')
+        elif not any('source_index' in spec for spec in resolved) and not place:
+            errors.append(
+                'A new dashboard is made to hold reports: give it new ones or place some, or use dashboard_id.'
+            )
     if errors:
         raise PlanErrors(errors)
     return {
@@ -300,6 +322,7 @@ def resolve_plan(plan, user=None, catalogues=None):
         'reports': resolved,
         'arrange': arrange,
         'remove': remove,
+        'place': place,
     }
 
 
@@ -383,6 +406,61 @@ def _check_remove(remove, dashboard, errors, reports, arrange, replaced):
             errors.append(f'remove: report {report_id} is also being arranged or placed after.')
         else:
             checked.append(report_id)
+    return checked
+
+
+def _check_place(place, dashboard, dashboard_name, user, grid, remove, arrange, errors):
+    """The reports a plan puts on its dashboard as they are, checked: each one the person can see, not on it
+    already, placed once."""
+    if not place:
+        return []
+    if not isinstance(place, list) or not all(isinstance(entry, dict) for entry in place):
+        errors.append('place must be a list of objects.')
+        return []
+    if dashboard is None and not dashboard_name:
+        errors.append('place needs the dashboard: dashboard_id, or dashboard_name for a new one.')
+        return []
+    checked = []
+    for number, entry in enumerate(place, start=1):
+        where = f'place {number}'
+        report_id, after, width, top = entry.get('report_id'), entry.get('after'), entry.get('width'), entry.get('top')
+        report = visible_reports(user).filter(pk=report_id).first() if user and _is_id(report_id) else None
+        if report is None:
+            errors.append(f'{where}: there is no report {report_id}. Use find_existing.')
+            continue
+        kind = kinds.for_instance_type(report.instance_type)
+        if dashboard is not None and _on_dashboard(dashboard, report_id) and report_id not in (remove or ()):
+            errors.append(f'{where}: report {report_id} is on dashboard {dashboard.pk} already; move it with arrange.')
+            continue
+        if any(other['report_id'] == report_id for other in checked):
+            errors.append(f'{where}: report {report_id} is placed twice; give it one entry.')
+            continue
+        if any(move['report_id'] == report_id for move in arrange):
+            errors.append(f'{where}: report {report_id} is placed, so give its card here, not in arrange.')
+            continue
+        if after is not None and (dashboard is None or not _is_id(after) or not _on_dashboard(dashboard, after)):
+            errors.append(f'{where}: after must be a report on the dashboard already.')
+            continue
+        if width is not None and _text(width) not in WIDTHS:
+            errors.append(f'{where}: width must be one of {", ".join(WIDTHS)}.')
+            continue
+        if top is not None and not isinstance(top, bool):
+            errors.append(f'{where}: top must be true or false.')
+            continue
+        card = dashboards.resolve_card(
+            entry.get('card'), where, errors, grid=grid, tiles=bool(kind and kind.slot_per_query), report=report
+        )
+        default = kind.default_width if kind else 'full'
+        checked.append(
+            {
+                'report_id': report_id,
+                'after': after,
+                'top': bool(top),
+                'width': WIDTHS[_text(width) if width else default],
+                'card': card,
+                'per_query': bool(kind and kind.slot_per_query),
+            }
+        )
     return checked
 
 
@@ -523,7 +601,7 @@ def _as_text(value, what, errors):
 
 
 #: The plan's own keys, about the dashboard rather than any one report.
-PLAN_KEYS = ('dashboard_id', 'dashboard_name', 'dashboard', 'arrange', 'remove')
+PLAN_KEYS = ('dashboard_id', 'dashboard_name', 'dashboard', 'arrange', 'remove', 'place')
 
 
 def _normalise(report, where, errors):
