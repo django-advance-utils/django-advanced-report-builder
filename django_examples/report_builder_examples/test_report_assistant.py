@@ -3109,6 +3109,17 @@ class MathsColumnTests(AssistantTestBase):
         ):
             rows = self.drawn(filtered)
         self.assertEqual(sorted([row[0], row[1].strip('£')] for row in rows), [['Acme', '100.00'], ['Apex', '100.00']])
+        # Nor does a list whose value for a group cannot be made of its companies' own: an average, a joined up list.
+        Company.objects.filter(pk=acme.pk).update(importance=1)
+        Company.objects.filter(pk=apex.pk).update(importance=2)
+        Contract.objects.create(company=acme, notes='Support', amount=20000, valid=True, temperature=2,
+                                start_date='2026-01-05', end_date='2026-02-05')  # fmt: skip
+        report = made({'field': 'active', 'title': 'Active', 'data_attr': 'annotation_label-1'}, *lists,
+                      'average_contract_amount', 'contract_notes')  # fmt: skip
+        report.table_fields.append({'field': 'importance', 'title': 'Importance', 'data_attr': 'annotations_type-1'})
+        report.save()
+        self.assertEqual([[str(cell).strip('£') for cell in row[1:]] for row in self.drawn(report)],
+                         [['5', '2.00', '400.00', '80.00', 'Support, Training', '3']])  # fmt: skip
 
     def test_a_maths_column_works_on_number_columns(self):
         report = self.payments([
