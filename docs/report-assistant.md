@@ -212,6 +212,21 @@ all off. Left out, they stay as they are. Undo puts them back. `read_report` giv
 An option given again, of the same name and field, is kept with its id. A card's `option_values` are stored by that
 id, so they stay set.
 
+## Kanbans and calendars
+
+A kanban or calendar isn't changed in place. A change builds a new one with `replaces`, which takes the old one's
+place on its dashboards. `read_report` gives everything a successor needs, so nothing set in the editor is lost:
+
+| Setting | Where | What it does |
+|---|---|---|
+| `card_text` | the report, or one lane or set | Instead of `columns`: the text under each heading, written out, with each `{column}` put in as its value, as in `"Due {end_date}, for {company__name}"`. The model's text is escaped, and a brace that isn't round a column is refused, so it can't write template tags |
+| `colour_field`, `heading_colour_field` | kanban | What each card's background, and its heading, are coloured by |
+| `height` | calendar | How tall it is, in pixels |
+| `display` | calendar set | What each entry shows: `both` (heading and lines), `lines` or `heading`. Lines kept hidden stay saved, as the editor keeps them |
+| `duration_minutes`, `duration_field` | calendar set | Instead of `end_date_field`: each entry lasts a fixed time, or the seconds a number field holds |
+
+Only card text with template tags written in the editor, and filters a plan can't give, still stop a replacement.
+
 ## Multi value reports
 
 A multi value report (`kind: "multi"`) is a grid of `cells`, given row by row. Each cell is fixed `text`, or a
