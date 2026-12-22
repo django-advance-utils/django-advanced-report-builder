@@ -21,6 +21,7 @@ from advanced_report_builder.ai.kinds.base import COUNT, PALETTE, SeriesKind, _s
 from advanced_report_builder.globals import DashboardLayout
 from advanced_report_builder.models import (
     BarChartReport,
+    CalendarReport,
     CalendarReportDataSet,
     CustomReport,
     Dashboard,
@@ -2392,6 +2393,99 @@ class PlaceExistingTests(AssistantTestBase):
         self.assertIn('is on dashboard', text)
         text = '\n'.join(self.errors(place=[{'report_id': first.pk}]))
         self.assertIn('place needs the dashboard', text)
+
+
+class BoardSettingsTests(AssistantTestBase):
+    """A kanban's and a calendar's settings beyond their lanes' filters and lines: card text written out, heading
+    colours, a calendar's height, what its entries show and how long they last -- built, read back and so kept by a
+    successor built with replaces."""
+
+    def kanban(self, **extra):
+        return {
+            'kind': 'kanban',
+            'name': 'Board',
+            'report_type': 'company',
+            'heading': 'name',
+            'items': [{'label': 'A', 'filters': [begins('A')]}],
+            **extra,
+        }
+
+    def test_a_kanban_takes_card_text_and_heading_colours(self):
+        made = self.build(
+            self.kanban(
+                card_text='Active: {active}\nMade <{date_created}>',
+                colour_field='background_colour_column',
+                heading_colour_field='background_colour_column',
+            )
+        )
+        lane = KanbanReportLane.objects.get(kanban_report__report_ptr=made['reports'][0])
+        self.assertEqual(
+            lane.kanban_report_description.description,
+            'Active: {{ active }}<br>Made &lt;{{ date_created }}&gt;',
+        )
+        self.assertEqual(lane.heading_colour_field, 'background_colour_column')
+        item = existing.read(self.user, made['reports'][0].pk)['items'][0]
+        self.assertEqual(item['card_text'], 'Active: {active}\nMade <{date_created}>')
+        self.assertEqual(item['heading_colour_field'], 'background_colour_column')
+        # Nothing a successor built from it would lose.
+        self.assertEqual(kinds.get('kanban').losses(made['reports'][0]), [])
+        self.assertEqual(self.draw(made['reports']), [])
+
+    def test_a_calendar_takes_its_height_display_and_durations(self):
+        made = self.build(
+            {
+                'kind': 'calendar',
+                'name': 'Created',
+                'report_type': 'company',
+                'heading': 'name',
+                'date_field': 'date_created',
+                'height': 900,
+                'items': [
+                    {'label': 'Hour', 'duration_minutes': 90, 'card_text': 'Is {active}', 'display': 'lines'},
+                    {'label': 'Plain', 'columns': ['active'], 'display': 'heading'},
+                ],
+            }
+        )
+        calendar = CalendarReport.objects.get(pk=made['reports'][0].pk)
+        sets = list(calendar.calendarreportdataset_set.order_by('order'))
+        self.assertEqual(calendar.height, 900)
+        self.assertEqual((sets[0].end_date_type, sets[0].end_duration), (3, 5400))
+        self.assertEqual(sets[0].calendar_report_description.description, 'Is {{ active }}')
+        self.assertEqual(sets[0].display_type, 2)
+        # Kept hidden, as the editor keeps them.
+        self.assertEqual((sets[1].display_type, bool(sets[1].calendar_report_description)), (3, True))
+        read = existing.read(self.user, calendar.pk)
+        self.assertEqual(read['height'], 900)
+        self.assertEqual(
+            (read['items'][0]['duration_minutes'], read['items'][0]['card_text'], read['items'][1]['display']),
+            (90, 'Is {active}', 'heading'),
+        )
+        self.assertEqual(kinds.get('calendar').losses(calendar), [])
+        self.assertEqual(self.draw(made['reports']), [])
+
+    def test_mistakes_are_explained(self):
+        text = '\n'.join(
+            self.errors(
+                self.kanban(card_text='{% load x %}{nope}', heading_colour_field='name'),
+                {
+                    'kind': 'calendar',
+                    'name': 'C',
+                    'report_type': 'company',
+                    'heading': 'name',
+                    'date_field': 'date_created',
+                    'height': 5,
+                    'items': [{'label': 'X', 'duration_minutes': 5, 'duration_field': 'name', 'display': 'lines'}],
+                },
+            )
+        )
+        self.assertIn('braces go only round a column', text)
+        self.assertIn('heading_colour_field "name" is not a colour field', text)
+        self.assertIn('height must be a number of pixels', text)
+        self.assertIn('give one', text)
+        self.assertIn('duration_field "name" is not a number field', text)
+        self.assertIn('display lines needs columns or card_text', text)
+        text = '\n'.join(self.errors(self.kanban(card_text='{nope}')))
+        self.assertIn('card_text shows nope, not columns of', text)
 
 
 class TargetTests(AssistantTestBase):
