@@ -275,15 +275,24 @@ A cell can also give:
 - `prefix` (`auto`, `none` or the text) and `decimal_places`;
 - `span`, `{columns, rows}`: the cells it covers from its own place, which are left empty (`{}`);
 - `bold`, `italic`, `align` (`left`, `centre` or `right`), `font_size` in pixels, `colour` and `background`;
-- `breakdown_columns`: the columns of the list of its rows that a click on it opens. A currency column gets a total
-  line.
+- `breakdown_columns`: the columns of the list of its rows that a click on it opens, with the same options as a tile's
+  breakdown. A currency column gets a total line. `label` titles the list, and `record_nav: false` takes the next and
+  previous buttons off a record opened from it;
+- `held_query`: one of the report's `held_queries` (each a `name`, `filters` and `report_type`), whose filters it adds
+  to its own.
+
+`repeat_rows` makes a row of cells repeat: once per `period` of a date, or once per value of any other of the type's
+`repeat_fields`. Each entry gives the `row` (from 1) and the `field`, and can give `report_type`, `filters`, `limit`,
+`descending` and, for a date, `label_format` (strftime, e.g. `"%b %Y"`) and `show_blanks`. Each value in the row covers
+only that period or value, and its text can show it as `{{ value }}`. A cell on another report type than its row gives
+`repeat_field`, the field of its own to match. The report draws no equations or row spans in a grid with a repeating
+row, so a plan can't give them together.
 
 The report's `column_widths` gives each column's width, left to right: a percentage, or pixels (`"120px"`). A shorter
 row is filled with empty cells. Text can't contain `<`, since the report draws a cell's text as it is.
 
 The render check reads each cell. A cell the report builder couldn't work out is a problem, named by its place in the
-grid (`B2`). A grid is rebuilt rather than changed in place, and `read_report` gives everything a rebuild needs. Only
-rows that repeat per period or value, and held queries, can't be given, and `read_report` names them.
+grid (`B2`). A grid is rebuilt rather than changed in place, and `read_report` gives everything a rebuild needs.
 
 ## Custom reports
 

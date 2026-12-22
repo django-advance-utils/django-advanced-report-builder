@@ -3,23 +3,37 @@ count of the rows its filters match, a sum or average of a number field, or the 
 match. Several report types can sit side by side in one grid (contracts by temperature beside payments received).
 
 A cell can also be an equation between other cells, span the cells beside or under it, have a style of its own
-(bold, italic, a size and colours), and list its rows when clicked. Rows that repeat per period or value, and held
-queries, a plan cannot give; ``losses`` names them before one is rebuilt.
+(bold, italic, a size and colours), and list its rows when clicked. A row can repeat, once per period of a date or per
+value of another field (``repeat_rows``), and cells can share filters by name (``held_queries``).
 """
 
 import re
 
-from advanced_report_builder.ai.common import HEX, MAX_NAME, WIDTHS, _catalogue_for, _columns, _text, range_type
-from advanced_report_builder.ai.kinds.base import ReportKind, _range_name
+from advanced_report_builder.ai.catalogue import ReportTypeCatalogue
+from advanced_report_builder.ai.common import (
+    _COLUMN,
+    HEX,
+    MAX_NAME,
+    PERIODS,
+    WIDTHS,
+    _catalogue_for,
+    _columns,
+    _is_id,
+    _text,
+    range_type,
+)
+from advanced_report_builder.ai.kinds.base import PERIOD_NAMES, ReportKind, _range_name
 from advanced_report_builder.ai.kinds.single_value import AVERAGE_PER, AVERAGE_PER_NAMES
-from advanced_report_builder.ai.kinds.table import new_columns, with_currency_totals
+from advanced_report_builder.ai.kinds.table import BreakdownColumns, new_columns, read_column, with_currency_totals
 from advanced_report_builder.ai.rules import _query
 from advanced_report_builder.globals import PREFIX_TYPE_AUTOMATIC, PREFIX_TYPE_CUSTOM, PREFIX_TYPE_NONE
 from advanced_report_builder.models import (
     MultiCellStyle,
+    MultiValueHeldQuery,
     MultiValueReport,
     MultiValueReportCell,
     MultiValueReportColumn,
+    MultiValueReportRow,
 )
 
 Type = MultiValueReportCell.MultiValueType
@@ -55,11 +69,41 @@ MAX_COLUMNS = 8
 MAX_TEXT = 500
 MAX_PREFIX = 64
 MAX_DECIMALS = 6
+MAX_REPEATS = 200
+MAX_LABEL = 256
+#: A repeating row's date label: strftime codes, and what goes between them.
+LABEL_FORMAT = re.compile(r'^(?:%[aAbBdmyYjUWHMIp%]|[\w \-/.,:()])+$')
 
 #: A cell the report builder could not work out, as its page marks it (MultiValueView._cell_error).
 CELL_ERROR = re.compile(rb'<span class="arb-cell-error">(?P<message>.*?)</span>', re.S)
 
+#: A repeating row it could not work out: one line in the row's place (MultiValueView._error_row).
+ROW_ERROR = re.compile(rb'<td class="text-danger">(?P<message>Row \d+: .*?)</td>', re.S)
+
 _FILTERS = {'type': 'array', 'items': {'type': 'object'}}
+
+REPEAT_SCHEMA = {
+    'type': 'object',
+    'properties': {
+        'row': {'type': 'integer', 'description': 'which row of cells repeats, from 1.'},
+        'field': {'type': 'string', 'description': "one of the type's repeat_fields."},
+        'report_type': {'type': ['string', 'null'], 'description': "its own, or the report's when left out."},
+        'period': {
+            'type': ['string', 'null'],
+            'enum': [*PERIODS, None],
+            'description': 'a date field: a row per what (week unless given).',
+        },
+        'filters': {**_FILTERS, 'description': 'which records its periods or values come from.'},
+        'label_format': {
+            'type': ['string', 'null'],
+            'description': 'a date field: how {{ value }} shows it, as strftime, e.g. "%b %Y" (or "%d/%m/%Y").',
+        },
+        'limit': {'type': ['integer', 'null'], 'description': f'at most this many rows, up to {MAX_REPEATS} (60).'},
+        'descending': {'type': ['boolean', 'null'], 'description': 'latest or highest first.'},
+        'show_blanks': {'type': ['boolean', 'null'], 'description': 'a date field: also the periods with no records.'},
+    },
+    'required': ['row', 'field'],
+}
 
 CELL_SCHEMA = {
     'type': 'object',
@@ -102,8 +146,27 @@ CELL_SCHEMA = {
         },
         'breakdown_columns': {
             'type': ['array', 'null'],
-            'items': {'type': 'string'},
-            'description': 'a value cell: the columns of the list of its rows a click on it opens.',
+            'items': _COLUMN,
+            'description': (
+                'a value cell: the columns of the list of its rows a click on it opens, each with the options a '
+                "tile's breakdown columns take."
+            ),
+        },
+        'label': {'type': ['string', 'null'], 'description': 'a value cell: the title of the list a click opens.'},
+        'record_nav': {
+            'type': ['boolean', 'null'],
+            'description': 'a value cell: false for no next and previous buttons on a record opened from its list.',
+        },
+        'held_query': {
+            'type': ['string', 'null'],
+            'description': "a value cell: one of the report's held_queries, by name, whose filters it adds to its own.",
+        },
+        'repeat_field': {
+            'type': ['string', 'null'],
+            'description': (
+                "a value cell in a repeating row, on another report type than the row's: which of its own "
+                "repeat_fields to match to the row's period or value."
+            ),
         },
         'span': {
             'type': ['object', 'null'],
@@ -142,6 +205,28 @@ class MultiValueKind(ReportKind):
             'items': {'type': ['integer', 'string']},
             'description': 'each column\'s width, left to right: a percentage (40), or pixels ("120px").',
         },
+        'repeat_rows': {
+            'type': ['array', 'null'],
+            'items': REPEAT_SCHEMA,
+            'description': (
+                'rows of cells that repeat, once per period of a date or per value of another field: each cell then '
+                'counts only that period or value, and text can show it as {{ value }} (a period also as '
+                '{{ period }} to {{ period_end }}). A grid with one takes no equations and no spans of rows.'
+            ),
+        },
+        'held_queries': {
+            'type': ['array', 'null'],
+            'items': {
+                'type': 'object',
+                'properties': {
+                    'name': {'type': 'string'},
+                    'report_type': {'type': ['string', 'null'], 'description': "its own, or the report's."},
+                    'filters': _FILTERS,
+                },
+                'required': ['name', 'filters'],
+            },
+            'description': 'filters several cells share, each named; a cell uses one with held_query.',
+        },
         'cells': {
             'type': ['array', 'null'],
             'items': {'type': 'array', 'items': CELL_SCHEMA},
@@ -166,6 +251,10 @@ class MultiValueKind(ReportKind):
                 errors.append(f'{where}: a multi value report has no {key}; give each cell its {instead}.')
         if report.get('width') not in (None, '') and _text(report.get('width')) not in WIDTHS:
             errors.append(f'{where}: width must be one of {", ".join(WIDTHS)}.')
+        held = _held_queries(report.get('held_queries'), catalogue, catalogues, where, errors)
+        grid = self._cells(report.get('cells'), catalogue, catalogues, where, errors)
+        repeats = _repeats(report.get('repeat_rows'), grid, catalogue, catalogues, where, errors)
+        _check_shared(grid, held, repeats, where, errors)
         return {
             'kind': self.kind,
             'name': name,
@@ -178,7 +267,9 @@ class MultiValueKind(ReportKind):
             'versions': [],
             'colour': None,
             'text_colour': None,
-            'cells': (grid := self._cells(report.get('cells'), catalogue, catalogues, where, errors)),
+            'cells': grid,
+            'held_queries': held,
+            'repeat_rows': repeats,
             'column_widths': _widths(report.get('column_widths'), len(grid[0]) if grid else 0, where, errors),
         }
 
@@ -235,7 +326,8 @@ class MultiValueKind(ReportKind):
                 text = text.replace('<', '')
             if len(text) > MAX_TEXT:
                 errors.append(f'{where}: text can be at most {MAX_TEXT} characters.')
-            for key in ('filters', 'field', 'part_filters', 'report_type', 'numerator', 'breakdown_columns'):
+            for key in ('filters', 'field', 'part_filters', 'report_type', 'numerator', 'breakdown_columns', 'label',
+                        'held_query', 'repeat_field'):  # fmt: skip
                 if cell.get(key):
                     errors.append(f'{where}: {key} is for a cell with a value; give it value (count, sum...).')
             return {'text': text[:MAX_TEXT], **style}
@@ -282,9 +374,26 @@ class MultiValueKind(ReportKind):
         resolved.update(_average(cell, value in OVER_TIME, where, errors))
         breakdown = cell.get('breakdown_columns')
         if breakdown:
-            columns = _columns(breakdown, catalogue, f'{where} breakdown_columns', errors)
-            options = with_currency_totals({}, breakdown, catalogue)
+            here = f'{where} breakdown_columns'
+            columns = _columns(breakdown, catalogue, here, errors)
+            options = BreakdownColumns().column_options(breakdown, catalogue, here, errors)
+            options = with_currency_totals(options, breakdown, catalogue)
             resolved['breakdown'] = new_columns({'columns': columns, 'column_options': options, 'catalogue': catalogue})
+        label = str(cell.get('label') or '').strip()
+        if len(label) > MAX_LABEL:
+            errors.append(f'{where}: a label can be at most {MAX_LABEL} characters.')
+        resolved['label'] = label[:MAX_LABEL] or None
+        resolved['record_nav'] = cell.get('record_nav') is not False
+        resolved['held_query'] = cell.get('held_query') or None
+        resolved['repeat_field'] = self.field(
+            cell.get('repeat_field'),
+            catalogue.repeat_fields,
+            'repeat_field',
+            'a repeat field',
+            catalogue,
+            where,
+            errors,
+        )
         return resolved
 
     @staticmethod
@@ -327,6 +436,20 @@ class MultiValueKind(ReportKind):
                 )  # fmt: skip
             return styles[key]
 
+        held = {
+            name: MultiValueHeldQuery.objects.create(
+                multi_value_report=report, name=name, report_type=query['catalogue'].report_type, query=query['query']
+            )
+            for name, query in spec['held_queries'].items()
+        }
+        for row, repeat in spec['repeat_rows'].items():
+            MultiValueReportRow.objects.create(
+                multi_value_report=report,
+                row=row,
+                report_type=repeat['catalogue'].report_type,
+                base_query=repeat['query'],
+                **repeat['settings'],
+            )
         covered = _covered(grid)
         for row_number, row in enumerate(grid, start=1):
             for column_number, cell in enumerate(row, start=1):
@@ -367,6 +490,10 @@ class MultiValueKind(ReportKind):
                     average_end_period=cell.get('average_end_period'),
                     show_breakdown=bool(cell.get('breakdown')),
                     breakdown_fields=cell.get('breakdown') or None,
+                    label=cell['label'],
+                    record_nav=cell['record_nav'],
+                    multi_value_held_query=held.get(cell['held_query']),
+                    group_field=cell['repeat_field'],
                 )
         return report
 
@@ -375,11 +502,13 @@ class MultiValueKind(ReportKind):
         return [
             f'{report.name}: cell {match["message"].decode("utf-8", "replace")}'
             for match in CELL_ERROR.finditer(content)
-        ]
+        ] + [f'{report.name}: {match["message"].decode("utf-8", "replace")}' for match in ROW_ERROR.finditer(content)]
 
     # --- Reading back ---------------------------------------------------------------------------------
     def read(self, report, typed):
-        stored = typed.multivaluereportcell_set.select_related('report_type', 'multi_cell_style')
+        stored = typed.multivaluereportcell_set.select_related(
+            'report_type', 'multi_cell_style', 'multi_value_held_query'
+        )
         cells = {(cell.row, cell.column): cell for cell in stored}
         grid = []
         for row in range(1, typed.rows + 1):
@@ -388,19 +517,28 @@ class MultiValueKind(ReportKind):
             f'{column.width}px' if column.width_type == MultiValueReportColumn.WidthType.PIXELS else column.width
             for column in typed.multivaluereportcolumn_set.order_by('column')
         ]
-        return {'cells': grid, 'column_widths': widths}
+        return {
+            'cells': grid,
+            'column_widths': widths,
+            'repeat_rows': [
+                _describe_repeat(row)
+                for row in typed.multivaluereportrow_set.select_related('report_type').order_by('row')
+            ],
+            'held_queries': [
+                {
+                    'name': held.name,
+                    'report_type': held.report_type.slug if held.report_type else None,
+                    'stored_filter': held.query,
+                }
+                for held in typed.multivalueheldquery_set.select_related('report_type').order_by('pk')
+            ],
+        }
 
     def losses(self, report):
         typed = report.multivaluereport
         losses = []
-        if typed.multivaluereportrow_set.exists():
-            losses.append('it has rows that repeat per period or value')
-        if typed.multivalueheldquery_set.exists():
-            losses.append('it has held queries')
         for cell in typed.multivaluereportcell_set.select_related('multi_cell_style').order_by('row', 'column'):
             here = f'cell {_cell_name(cell.row, cell.column)}'
-            if cell.multi_value_held_query_id:
-                losses.append(f'{here} uses a held query')
             if cell.show_breakdown and not cell.breakdown_fields:
                 losses.append(f'{here} lists its rows when clicked, with no columns chosen')
         return losses
@@ -489,6 +627,140 @@ def _check_spans(grid, where, errors):
                     column = sum((ord(c) - 64) * 26**i for i, c in enumerate(reversed(letters)))
                     if not (1 <= int(number) <= len(grid) and 1 <= column <= len(row)):
                         errors.append(f'{here}: its equation names {name}, outside the grid.')
+
+
+def _named_catalogue(entry, default, catalogues, where, errors):
+    slug = entry.get('report_type') or (default.report_type.slug if default else None)
+    if not slug:
+        errors.append(f"{where}: needs a report_type, its own or the report's.")
+        return None
+    return _catalogue_for(slug, catalogues, where, errors)
+
+
+def _entries(given, key, where, errors):
+    if given is None:
+        return []
+    if not isinstance(given, list) or not all(isinstance(entry, dict) for entry in given):
+        errors.append(f'{where}: {key} must be a list of objects.')
+        return []
+    return given
+
+
+def _entry_query(entry, catalogue, where, errors):
+    filters = entry.get('filters') or []
+    if not isinstance(filters, list):
+        errors.append(f'{where}: filters must be a list.')
+        filters = []
+    return _query(catalogue, filters, where, errors)
+
+
+def _held_queries(given, default, catalogues, where, errors):
+    """{name: its catalogue and query} for the filters cells share."""
+    held = {}
+    for number, entry in enumerate(_entries(given, 'held_queries', where, errors), start=1):
+        here = f'{where} held query {number}'
+        name = str(entry.get('name') or '').strip()
+        if not name or len(name) > MAX_NAME or name in held:
+            errors.append(f'{here}: needs a name of its own, at most {MAX_NAME} characters.')
+            continue
+        catalogue = _named_catalogue(entry, default, catalogues, here, errors)
+        if catalogue is not None:
+            held[name] = {'catalogue': catalogue, 'query': _entry_query(entry, catalogue, here, errors)}
+    return held
+
+
+def _repeats(given, grid, default, catalogues, where, errors):
+    """{row number: its catalogue, query and settings} for the rows that repeat."""
+    repeats = {}
+    for number, entry in enumerate(_entries(given, 'repeat_rows', where, errors), start=1):
+        here = f'{where} repeat_rows {number}'
+        row = entry.get('row')
+        if not _is_id(row) or not 1 <= row <= len(grid) or row in repeats:
+            errors.append(f'{here}: row must be one of its {len(grid)} rows of cells, each given once.')
+            continue
+        catalogue = _named_catalogue(entry, default, catalogues, here, errors)
+        if catalogue is None:
+            continue
+        field = entry.get('field')
+        if field not in catalogue.repeat_fields:
+            errors.append(
+                f'{here}: field "{field}" is not one of the repeat_fields of '
+                f'{catalogue.report_type.name}. Search for one.'
+            )
+            continue
+        dated = catalogue.column_kind(field) == 'date'
+        for key in ('period', 'label_format', 'show_blanks'):
+            if entry.get(key) and not dated:
+                errors.append(f'{here}: {key} is for a date field; "{field}" repeats per value.')
+        settings = {
+            'group_field': field,
+            'descending': bool(entry.get('descending')),
+            'show_blank_dates': bool(entry.get('show_blanks')),
+        }
+        if entry.get('period'):
+            if entry['period'] not in PERIODS:
+                errors.append(f'{here}: period must be one of {", ".join(PERIODS)}.')
+            settings['period'] = PERIODS.get(entry['period'])
+        if entry.get('label_format'):
+            label_format = str(entry['label_format'])
+            if len(label_format) > 32 or not LABEL_FORMAT.match(label_format):
+                errors.append(f'{here}: label_format is strftime codes, e.g. "%b %Y", at most 32 characters.')
+            settings['label_format'] = label_format
+        if entry.get('limit') is not None:
+            if not _is_id(entry['limit']) or not 1 <= entry['limit'] <= MAX_REPEATS:
+                errors.append(f'{here}: limit must be a whole number from 1 to {MAX_REPEATS}.')
+            settings['limit'] = entry['limit']
+        query = _entry_query(entry, catalogue, here, errors)
+        repeats[row] = {'catalogue': catalogue, 'query': query, 'dated': dated, 'settings': settings}
+    return repeats
+
+
+def _check_shared(grid, held, repeats, where, errors):
+    """Each cell's held query is one of the report's, on its own report type; each value in a repeating row can be
+    matched to that row. A grid with a repeating row draws an equation as its text and does not lay out a span of
+    rows, so it takes neither."""
+    for row_number, row in enumerate(grid, start=1):
+        repeat = repeats.get(row_number)
+        for column_number, cell in enumerate(row, start=1):
+            here = f'{where} cell {_cell_name(row_number, column_number)}'
+            if repeats and 'equation' in cell:
+                errors.append(f'{here}: a grid with a repeating row cannot have equations.')
+            if repeats and cell.get('span', (1, 1))[1] > 1:
+                errors.append(f'{here}: a grid with a repeating row cannot have cells that span rows.')
+            if 'value' not in cell:
+                continue
+            name, slug = cell['held_query'], cell['catalogue'].report_type.slug
+            if name and name not in held:
+                errors.append(f'{here}: held_query "{name}" is not one of its held_queries.')
+            elif name and held[name]['catalogue'].report_type.slug != slug:
+                errors.append(f'{here}: held_query "{name}" is on another report type.')
+            field = cell['repeat_field']
+            if repeat is None:
+                if field:
+                    errors.append(f'{here}: repeat_field is for a cell in a repeating row.')
+            elif not field and repeat['catalogue'].report_type.slug != slug:
+                errors.append(
+                    f'{here}: is on another report type than its repeating row, so it needs repeat_field: which of its '
+                    "repeat_fields matches the row's."
+                )
+            elif field and (cell['catalogue'].column_kind(field) == 'date') != repeat['dated']:
+                errors.append(f'{here}: repeat_field must be a date just when the row repeats per period of one.')
+
+
+def _describe_repeat(row):
+    described = {
+        'row': row.row,
+        'field': row.group_field,
+        'report_type': row.report_type.slug if row.report_type else None,
+        'stored_filter': row.base_query,
+        'limit': row.limit,
+        'descending': row.descending,
+    }
+    if row.report_type and ReportTypeCatalogue(row.report_type.slug).column_kind(row.group_field) == 'date':
+        described.update(
+            period=PERIOD_NAMES.get(row.period), label_format=row.label_format, show_blanks=row.show_blank_dates
+        )
+    return described
 
 
 def _covered(grid):
@@ -589,7 +861,15 @@ def _describe_cell(cell):
                 average_to=_range_name(cell.average_end_period),
             )
         if cell.show_breakdown and cell.breakdown_fields:
-            described['breakdown_columns'] = [field['field'] for field in cell.breakdown_fields]
+            described['breakdown_columns'] = [read_column(field) for field in cell.breakdown_fields]
+        if cell.label:
+            described['label'] = cell.label
+        if not cell.record_nav:
+            described['record_nav'] = False
+        if cell.multi_value_held_query:
+            described['held_query'] = cell.multi_value_held_query.name
+        if cell.group_field:
+            described['repeat_field'] = cell.group_field
         if cell.extra_query_data:
             described['stored_part_filter'] = cell.extra_query_data
         if cell.decimal_places:
