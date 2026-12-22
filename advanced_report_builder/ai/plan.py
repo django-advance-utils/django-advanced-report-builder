@@ -13,7 +13,7 @@ filters, versions, widths -- and what a plan does to a dashboard: placing, repla
 
 import json
 
-from advanced_report_builder.ai import dashboards, kinds, report_settings
+from advanced_report_builder.ai import dashboards, kinds, report_settings, targets
 from advanced_report_builder.ai.common import (
     _COLUMN,
     _FILTER,
@@ -158,6 +158,7 @@ def plan_schema():
                 ),
             },
             'dashboard': dashboards.DASHBOARD_SCHEMA,
+            'target_changes': targets.SCHEMA,
             'place': {
                 'type': 'array',
                 'description': (
@@ -232,7 +233,7 @@ def resolve_plan(plan, user=None, catalogues=None):
             reports = None
     if not isinstance(reports, list) or not all(isinstance(report, dict) for report in reports):
         raise PlanErrors(['reports must be a list of report objects, not text.'])
-    if not reports and not any(plan.get(key) for key in ('arrange', 'remove', 'dashboard', 'place')):
+    if not reports and not any(plan.get(key) for key in ('arrange', 'remove', 'dashboard', 'place', 'target_changes')):
         errors.append('The plan has no reports.')
     if len(reports) > MAX_REPORTS:
         errors.append(f'At most {MAX_REPORTS} reports in one plan.')
@@ -304,6 +305,7 @@ def resolve_plan(plan, user=None, catalogues=None):
     remove = _check_remove(plan.get('remove'), dashboard, errors, reports[:MAX_REPORTS], arrange, replaced)
     dashboard_name = (_as_text(plan.get('dashboard_name'), 'dashboard_name', errors) or '').strip() or None
     place = _check_place(plan.get('place'), dashboard, dashboard_name, user, grid, remove, arrange, errors)
+    target_changes = targets.resolve(plan.get('target_changes'), errors)
     if dashboard_name and len(dashboard_name) > MAX_NAME:
         errors.append(f'The dashboard name can be at most {MAX_NAME} characters.')
     if dashboard_settings and dashboard is None:
@@ -323,6 +325,7 @@ def resolve_plan(plan, user=None, catalogues=None):
         'arrange': arrange,
         'remove': remove,
         'place': place,
+        'targets': target_changes,
     }
 
 
@@ -601,7 +604,7 @@ def _as_text(value, what, errors):
 
 
 #: The plan's own keys, about the dashboard rather than any one report.
-PLAN_KEYS = ('dashboard_id', 'dashboard_name', 'dashboard', 'arrange', 'remove', 'place')
+PLAN_KEYS = ('dashboard_id', 'dashboard_name', 'dashboard', 'arrange', 'remove', 'place', 'target_changes')
 
 
 def _normalise(report, where, errors):
