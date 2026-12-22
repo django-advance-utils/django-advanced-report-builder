@@ -41,6 +41,7 @@ from advanced_report_builder.globals import (
 from advanced_report_builder.restrict import restrict_queryset, restricted
 from advanced_report_builder.utils import decode_attribute, split_attr
 from advanced_report_builder.views.report_utils_mixin import ReportUtilsMixin
+from advanced_report_builder.worked_out import separate_worked_out_columns
 
 #: Each maths column: its two operands' names in the column's attributes, and what it does with them.
 MATHS_COLUMNS = {
@@ -454,6 +455,7 @@ class TableUtilsMixin(ReportUtilsMixin):
         if not has_annotations and len(report_builder_class.default_columns) > 0:
             table.add_columns(*report_builder_class.default_columns)
         table.add_columns(*fields)
+        separate_worked_out_columns(table)
         table.show_pivot_table = False
         if pivot_fields is not None:
             for pivot_field in pivot_fields:
