@@ -198,5 +198,5 @@ class CalendarKind(BoardKind):
             if 'card_template' in _card_columns(entries.calendar_report_description):
                 losses.append(f'set "{entries.name}" has entry text with template tags written in the report editor')
             if not plan_expressible(entries.query_data):
-                losses.append(f'set "{entries.name}" has filters a plan cannot give (alternatives across fields)')
+                losses.append(f'set "{entries.name}" has filters a plan cannot give (a negated group)')
         return losses

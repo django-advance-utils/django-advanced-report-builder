@@ -5,7 +5,7 @@ versions on that type, as any report does; one that does not takes neither.
 
 from advanced_report_builder.ai.common import _catalogue_for
 from advanced_report_builder.ai.kinds.base import ReportKind, _save_queries
-from advanced_report_builder.models import CustomReport
+from advanced_report_builder.models import CustomReport, ReportQueryOrder
 
 
 class CustomKind(ReportKind):
@@ -23,7 +23,18 @@ class CustomKind(ReportKind):
         'view': {
             'type': ['string', 'null'],
             'description': "custom: which of the project's custom views draws it (find_report_types lists them).",
-        }
+        },
+        'sort': {
+            'type': ['array', 'null'],
+            'items': {
+                'type': 'object',
+                'properties': {'column': {'type': 'string'}, 'descending': {'type': 'boolean'}},
+                'required': ['column'],
+            },
+            'description': (
+                'the order of its rows, first by the first of these columns, on a view that draws a report type.'
+            ),
+        },
     }
 
     def resolve_new(self, report, catalogue, where, errors, catalogues=None):
@@ -43,7 +54,7 @@ class CustomKind(ReportKind):
             catalogue = _catalogue_for(slug, catalogues, where, errors)
         else:
             catalogue = None
-            for key in ('filters', 'versions', 'columns'):
+            for key in ('filters', 'versions', 'columns', 'sort'):
                 if report.get(key):
                     errors.append(f'{where}: the {view} view draws no report type, so it takes no {key}.')
         if catalogue is None:
@@ -54,6 +65,7 @@ class CustomKind(ReportKind):
         else:
             resolved = super().resolve_new(report, catalogue, where, errors, catalogues)
         resolved['view'] = view
+        resolved['sort'] = _sort(report.get('sort'), catalogue, where, errors) if catalogue is not None else []
         return resolved
 
     def build(self, spec, name, note, number=0):
@@ -64,10 +76,44 @@ class CustomKind(ReportKind):
             report_type=spec['catalogue'].report_type if spec['catalogue'] else None,
         )
         _save_queries(report, spec)
+        for query in report.reportquery_set.all():
+            for column, descending in spec['sort']:
+                ReportQueryOrder.objects.create(
+                    report_query=query, order_by_field=column, order_by_ascending=not descending
+                )
         return report
 
     def read(self, report, typed):
-        return {'view': typed.view_name}
+        orders = _orders(report)
+        return {
+            'view': typed.view_name,
+            'sort': [{'column': column, 'descending': not up} for column, up in (orders[0] if orders else [])],
+        }
+
+    def losses(self, report):
+        orders = _orders(report)
+        return ['its versions are each in an order of their own'] if any(o != orders[0] for o in orders) else []
+
+
+def _orders(report):
+    """Each of its versions' order, as the editor's Query Order lists it: [(column, ascending)]."""
+    return [
+        list(query.reportqueryorder_set.order_by('order', 'pk').values_list('order_by_field', 'order_by_ascending'))
+        for query in report.reportquery_set.order_by('order', 'pk')
+    ]
+
+
+def _sort(given, catalogue, where, errors):
+    """The order given, as [(column, descending)]."""
+    if not given:
+        return []
+    if not isinstance(given, list) or not all(isinstance(entry, dict) for entry in given):
+        errors.append(f'{where}: sort must be a list of objects, each a column.')
+        return []
+    for entry in given:
+        if entry.get('column') not in catalogue.order_fields:
+            errors.append(f'{where}: sort "{entry.get("column")}" is not a column it can be ordered by.')
+    return [(entry.get('column'), bool(entry.get('descending'))) for entry in given]
 
 
 class _NoCatalogue:

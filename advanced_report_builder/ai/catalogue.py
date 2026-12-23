@@ -14,6 +14,7 @@ from functools import cached_property
 from django.apps import apps
 from django.core.exceptions import FieldDoesNotExist, FieldError
 from django.db.models import Count, DateTimeField
+from django_datatables.columns import CurrencyPenceColumn
 
 from advanced_report_builder.ai.host import get_host
 from advanced_report_builder.column_types import (
@@ -76,6 +77,8 @@ def targets():
 
 #: A table's maths column, as a plan names it: ``maths:`` and the id it gives itself.
 MATHS_PREFIX = 'maths:'
+#: How the query builder names a filter that compares one field with another.
+COMPARISON = '__field_vs_field'
 MATHS_ID = re.compile(r'^[A-Za-z][A-Za-z0-9_]{0,39}$')
 
 
@@ -372,13 +375,29 @@ class ReportTypeCatalogue:
         return {field['id']: field['text'] for field in fields}
 
     @cached_property
-    def filters(self):
+    def _all_filters(self):
         return {
             definition['id']: definition
             for definition in self._mixin.get_query_builder_fields(self.model, self.builder_class)
-            # Comparing one field with another is an editor nicety the assistant has no use for.
-            if not definition['id'].endswith('__field_vs_field')
         }
+
+    @cached_property
+    def filters(self):
+        """Each filter that takes a value. Those comparing one field with another are a filter's ``value_field``
+        (:meth:`comparison`), not listed twice over."""
+        return {key: value for key, value in self._all_filters.items() if not key.endswith(COMPARISON)}
+
+    def comparison(self, filter_id):
+        """The editor's "Field vs Field" filter on the field ``filter_id`` filters: what it can be compared with
+        (``values``), and how."""
+        # A date has a filter per way of giving one, and none by its own name: that is its field, though.
+        if (own := f'{filter_id.removesuffix(COMPARISON)}{COMPARISON}') in self._all_filters:
+            return self._all_filters[own]
+        field = self.filter_definition(filter_id)['field']
+        for key, definition in self._all_filters.items():
+            if key.endswith(COMPARISON) and definition['field'] == field:
+                return definition
+        raise CatalogueError(f'{filter_id} cannot be compared with another field.')
 
     # --- Lookups the model makes ----------------------------------------------------------------
     def search(self, text, limit=40):
@@ -431,11 +450,36 @@ class ReportTypeCatalogue:
             # What a bar chart can have a bar per value of (its category_field).
             'bar_fields': _first({k: v for k, v in self.bar_fields.items() if matches(k, v)}, limit),
             'filters': [
-                _describe_filter(definition)
+                self.describe_filter(definition)
                 for key, definition in list(self.filters.items())
                 if matches(key, definition.get('label', ''))
             ][:limit],
+            # Fields a filter can compare with another field, in place of a value (its value_field).
+            'field_comparisons': [
+                {
+                    'filter_id': key.removesuffix(COMPARISON),
+                    'operators': definition['operators'],
+                    'value_field': list(definition['values'])[:limit],
+                }
+                for key, definition in self._all_filters.items()
+                if key.endswith(COMPARISON) and matches(key.removesuffix(COMPARISON), definition.get('label', ''))
+            ][:limit],
         }
+
+    def describe_filter(self, definition):
+        described = _describe_filter(definition)
+        if self._in_pence(definition['id']):
+            described['unit'] = 'pence (or cents), though reports show pounds: 500.00 is given as 50000'
+        return described
+
+    def _in_pence(self, filter_id):
+        try:
+            column = self._mixin.get_field_details(
+                base_model=self.model, field=filter_id, report_builder_class=self.builder_class
+            )[1]
+        except (ReportError, LookupError, AttributeError, FieldDoesNotExist):
+            return False  # A filter that is no column: a way of giving a date, say.
+        return isinstance(column, CurrencyPenceColumn)
 
     def distinct_values(self, filter_id, query=None, limit=50):
         """The values a text filter's field actually holds, most common first."""
@@ -507,7 +551,7 @@ class ListCatalogue(ReportTypeCatalogue):
         """Where the model finds them: a report type's are searched, so only its slug is given."""
         if self.report_type:
             return {'filters_of_report_type': self.report_type.slug}
-        return {'filters': [_describe_filter(definition) for definition in list(self.filters.values())[:limit]]}
+        return {'filters': [self.describe_filter(definition) for definition in list(self.filters.values())[:limit]]}
 
 
 def _pivot_field(builder_class, pivot_id, prefix, seen):

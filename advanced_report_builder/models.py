@@ -1067,7 +1067,7 @@ class CalendarReportDataSet(TimeStampedModel):
     )
     end_date_field = models.CharField(max_length=200, blank=True, null=True)
     end_duration_field = models.CharField(max_length=200, blank=True, null=True)
-    end_duration = models.PositiveSmallIntegerField(blank=True, null=True)
+    end_duration = models.PositiveIntegerField(blank=True, null=True)
     background_colour_field = models.CharField(max_length=200, blank=True, null=True)
     link_field = models.CharField(max_length=200, blank=True, null=True)
     calendar_report_description = models.ForeignKey(

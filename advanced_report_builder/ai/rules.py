@@ -1,7 +1,9 @@
 """Filters, as the report editor saves them: a plan's filter references turned into its rules, and the rules a
 report's versions add to the filters they share."""
 
-from advanced_report_builder.ai.catalogue import CatalogueError
+from contextlib import suppress
+
+from advanced_report_builder.ai.catalogue import COMPARISON, CatalogueError
 
 
 # --- Filters --------------------------------------------------------------------------------------
@@ -19,9 +21,24 @@ def _rules(catalogue, filters, where, errors):
     return rules
 
 
-def filter_rule(catalogue, reference):
-    """The rule the report editor would save for ``reference``, built from its own definition."""
+#: How deep a filter's any_of and all_of can go: past this nobody could read it back in the editor.
+MAX_DEPTH = 4
+
+
+def filter_rule(catalogue, reference, depth=1):
+    """The rule the report editor would save for ``reference``, built from its own definition: a filter, or a group
+    of them (``any_of``, ``all_of``)."""
+    if not isinstance(reference, dict):
+        raise CatalogueError('a filter must be an object: a filter_id, operator and value.')
+    groups = [key for key in ('any_of', 'all_of') if reference.get(key) is not None]
+    if groups:
+        return _group(catalogue, reference, groups, depth)
     filter_id = reference.get('filter_id', '')
+    if str(filter_id).endswith(COMPARISON) and not reference.get('value_field'):
+        # As a stored one reads: the field compared with is its value.
+        reference = {**reference, 'value_field': reference.get('value'), 'value': None}
+    if reference.get('value_field') or str(filter_id).endswith(COMPARISON):
+        return _comparison(catalogue, reference)
     definition = catalogue.filter_definition(filter_id)
     operator = reference.get('operator', '')
     if operator not in definition['operators']:
@@ -56,6 +73,48 @@ def filter_rule(catalogue, reference):
     if value is None or value == '':
         raise CatalogueError(f'{filter_id} needs a value (use is_null for "is empty").')
     return {**base, 'value': _coerce(value, base['type'])}
+
+
+def _group(catalogue, reference, groups, depth):
+    """A group as the query builder saves one: alternatives (``any_of``) or filters all to be met (``all_of``)."""
+    key = groups[0]
+    if len(groups) > 1 or any(reference.get(other) is not None for other in ('filter_id', 'value', 'value_field')):
+        raise CatalogueError('give any_of or all_of on its own, in place of a filter.')
+    inner = reference[key]
+    if not isinstance(inner, list) or not inner:
+        raise CatalogueError(f'{key} must be a list of filters.')
+    if depth >= MAX_DEPTH:
+        raise CatalogueError(f'any_of and all_of can go at most {MAX_DEPTH - 1} deep.')
+    rules = [filter_rule(catalogue, nested, depth + 1) for nested in inner]
+    return {'condition': 'OR' if key == 'any_of' else 'AND', 'rules': rules}
+
+
+def _comparison(catalogue, reference):
+    """One field compared with another of the same sort: the editor's "Field vs Field"."""
+    filter_id, other = str(reference.get('filter_id') or ''), str(reference['value_field'] or '')
+    if reference.get('value') not in (None, ''):
+        raise CatalogueError(f'{filter_id}: give value or value_field, not both.')
+    definition = catalogue.comparison(filter_id)
+    operator = reference.get('operator', '')
+    if operator not in definition['operators']:
+        raise CatalogueError(
+            f'{filter_id} is compared with another field by {", ".join(definition["operators"])}, not "{operator}".'
+        )
+    if other not in definition['values']:
+        # Not a field at all: refused below, as it was given.
+        with suppress(CatalogueError):
+            other = catalogue.comparison(other)['id'].removesuffix(COMPARISON)
+    if other not in definition['values']:
+        listed = ', '.join(list(definition['values'])[:15])
+        raise CatalogueError(f'{filter_id} cannot be compared with "{other}". It can with: {listed}.')
+    return {
+        'id': definition['id'],
+        'field': definition['field'],
+        'type': definition.get('type', 'string'),
+        'input': definition.get('input', 'select'),
+        'operator': operator,
+        'value': other,
+    }
 
 
 def _choice(filter_id, choices, value):

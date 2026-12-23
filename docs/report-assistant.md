@@ -85,7 +85,7 @@ with its own place on a dashboard. A plan can give everything the single value e
 | `value` | `count` (the default), `sum`, `count_and_sum`, `percent`, `percent_of_count`, `average` (the sum over the count), `average_over_time` or `average_over_working_days` |
 | `field` | The number it sums or averages: one of the type's `number_fields`. Every value but `count` and `percent_of_count` needs one |
 | `numerator` | `percent`: the number field put over `field` |
-| `part_filters` | `percent` and `percent_of_count`: the filters for the part, such as the paid invoices of all of them. They are saved on every tile's query, as the editor's numerator query |
+| `part_filters` | `percent` and `percent_of_count`: the filters for the part, such as the paid invoices of all of them. They are saved on every tile's query, as the editor's numerator query, except a tile whose item gives `part_filters` of its own |
 | `denominator_filters` | `percent`: filters that narrow what the numerator is a percentage of |
 | `average_per`, `average_from`, `average_to` | An average over time: per `day`, `week`, `month`, `quarter` or `year`, between two date ranges such as `"Last 12 months"` and `"This month"` |
 | `prefix` | `"auto"` (a currency sign for money), `"none"`, or the text itself |
@@ -102,7 +102,7 @@ against a count or money target. `catalogue.search` lists a type's `number_field
 An existing tile report can have any of these settings changed in place, and its tiles, with `items` naming them by
 their label:
 
-- a tile's `target` and `colour`;
+- a tile's `target` and `colour`, and its own `part_filters` where it's a percentage;
 - its own `filters`: those given replace its own, on top of the filters all its tiles share. None keeps them;
 - a new `label`, with the label it has as `was`;
 - `delete: true` takes a tile out, and its places on dashboards with it;
@@ -110,7 +110,22 @@ their label:
   gets a place straight after the last of them, sized as that one is;
 - `reorder`, on the report, lists tile labels in the order wanted.
 
-Undo puts all of it back, the tiles' places on dashboards too. `read_report` gives every setting and each tile.
+Its `tags`, `notes` and `record_nav` change as any report's do. Undo puts all of it back, the tiles' places on
+dashboards too. `read_report` gives every setting and each tile.
+
+## Filters
+
+A plan's filters must all be met. Each is a `filter_id`, an `operator` and a `value`; a list of values means any of
+them. As in the editor's query builder, one can also be:
+
+- a group of alternatives, `{"any_of": [filters]}`: contracts over £500 or hot ones. `{"all_of": [filters]}` inside it
+  makes one alternative of several filters together. Groups can go three deep;
+- one field against another of the same sort, with `value_field` in place of `value`: `{"filter_id": "end_date",
+  "operator": "less", "value_field": "start_date"}`. `search` lists what can be compared in `field_comparisons`.
+
+An amount held in pence is filtered in pence, as in the editor: `search` gives its filter a `unit` saying so.
+
+A version can't filter on a field that is one of the report's alternatives, because it couldn't take its place.
 
 ## Versions
 
@@ -141,8 +156,8 @@ An existing chart can have any of these changed in place. Given a new `value` or
 keep their labels, filters and colours and add up the new way. `read_report` gives every setting, and each series'
 `field` when it adds one up.
 
-A bar or line chart's series can give `split_by`, one of the type's `split_by_fields`, to become one series per
-value: a line per account manager, say. A split series can take each one's colour from a `colour_field` of what it is
+A chart's series (a pie's slice, a funnel's stage) can give `split_by`, one of the type's `split_by_fields`, to
+become one per value: a line or a slice per account manager, say. A split series can take each one's colour from a `colour_field` of what it is
 split by (a bar's below zero from `negative_colour_field`), and `append_title` starts each one's name with the
 series' label. `split_by: ""` takes a split off; a series given again without `split_by` keeps its own.
 
@@ -312,7 +327,9 @@ ADVANCED_REPORT_BUILDER_AI_CUSTOM_VIEWS = {
 }
 ```
 
-A view that draws a report type takes filters and versions on it, as any report does. One that doesn't takes neither.
+A view that draws a report type takes filters and versions on it, as any report does, and `sort`: the order of
+its rows, as a list of `{"column", "descending"}`, the editor's Query Order. It goes on every version. One that
+doesn't draw a report type takes none of these.
 The views still have to be registered where the report page finds them (`custom_views` on your report view or your
 `ViewTypes` class). The setting only tells the assistant they're there. The example app's `list_report_types` tool
 lists them beside the report types.
