@@ -20,17 +20,20 @@ costs, and running requests in the background belong to your project. They sit o
 
 A table's columns can carry the same options as in the table editor. `search_report_type` (`catalogue.search`)
 lists which columns are `number_columns`, `currency_columns`, `date_columns` and `link_columns`, and which are
-`many_columns` (a column listing several records' values: text, yes/no or dates).
+`many_columns` (a column listing several records' values: text, yes/no or dates). `worked_out_columns` come with a sum
+or count of their own (a company's payments, its people), so they take no `sum_by`. `many_filters` says where to find the
+filters of a many column's records, and `extra_total_columns` lists those the project gives extra total rows.
 
 | Option | Column | What it does |
 |---|---|---|
 | `sum_by` | number, currency | `sum`, `max`, `min`, `count` or `average` over the rows that share every other column |
 | `group_by` | date | Shows the date as its `year`, `quarter`, `month`, `week` or `day`, so rows group by it |
-| `total` | number, currency | A total under the table |
+| `total` | number, currency, worked out | A total under the table |
+| `extra_total` | one the project gives extra total rows | Shows those rows; `false` takes them off |
 | `decimal_places` | number | 0 to 6 (a currency column is always shown to 2) |
 | `align` | number, currency | `left`, `centre` or `right` |
 | `prefix` | currency | `"auto"` for the site's own sign, `""` for none, or the text, e.g. `"$"` |
-| `filters` | number, currency, with `sum_by` | Count or add up only the rows these filters match |
+| `filters` | number, currency, with `sum_by` or worked out; many | Count, add up or list only what these filters match; `[]` takes them off |
 | `heading` | any | `false` hides its heading, `true` shows it again |
 | `max_width` | any | Its widest, in pixels (longer text is cut short); `0` for no limit |
 | `date_format` | date, many dates | A format as the editor names it, e.g. `dd/mm/yyyy` or `mm yyyy` (the `hh:mm` ones for a date and time); `auto` for the default |
@@ -38,7 +41,7 @@ lists which columns are `number_columns`, `currency_columns`, `date_columns` and
 | `delimiter` | many text, many dates | `comma`, `semicolon`, `pipe`, `dash` or `space` between the values |
 | `combine` | many yes/no, many dates | Yes/no: `any`, `all` or `list`. Dates: `list`, `earliest` or `latest` |
 | `id` | number, currency, with `sum_by` | A name for the column that maths columns use in `of` |
-| `split_by` | number, currency, with `sum_by` | One column per value of a `split_by_field`, e.g. payments per account manager; `""` takes the split off |
+| `split_by` | number, currency, with `sum_by` or worked out | One column per value of a `split_by_field`, e.g. payments per account manager; `""` takes the split off |
 | `maths`, `of` | maths | The sum (`add`, `subtract`, `times`, `divide` or `percent`) and the two columns it works on, in order |
 | `hidden` | maths | Worked out but not shown, for another maths column to use |
 

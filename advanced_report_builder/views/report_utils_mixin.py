@@ -3,7 +3,7 @@ import json
 import operator
 from functools import reduce
 
-from django.db.models import Case, Count, ExpressionWrapper, FloatField, IntegerField, Q, Sum, Value, When
+from django.db.models import ExpressionWrapper, FloatField, Sum, Value
 from django.db.models.functions import NullIf, Round
 from django_datatables.columns import CurrencyColumn, CurrencyPenceColumn
 
@@ -12,6 +12,7 @@ from advanced_report_builder.columns import (
     ReportBuilderCurrencyPenceColumn,
     ReportBuilderNumberColumn,
 )
+from advanced_report_builder.exceptions import ReportError
 from advanced_report_builder.field_utils import ReportBuilderFieldUtils
 from advanced_report_builder.filter_query import FilterQueryMixin
 from advanced_report_builder.globals import (
@@ -119,47 +120,19 @@ class ReportUtilsMixin(ReportBuilderFieldUtils, FilterQueryMixin):
 
                 field = copy.deepcopy(field)
 
-                current_annotations = getattr(field.annotations[field_name], 'filter', None)
                 new_field_name = f'{field_name}_{index}'
-                # assert False, field.annotations[field_name]
-                if current_annotations is None:
-                    new_annotations = {}
-                    for _key, value in field.annotations.items():
-                        if isinstance(value, AGGREGATE_CLASSES):
-                            # Extract the original expression from the aggregate
-                            original_expression = value.source_expressions[0]
-
-                            # Build the conditional When clause
-                            if isinstance(annotation_filter, Q):
-                                condition = When(annotation_filter, then=original_expression)
-                            else:
-                                condition = When(**annotation_filter, then=original_expression)
-
-                            # Determine appropriate output field
-                            if isinstance(value, (Count, Sum)):
-                                output_field = IntegerField()
-                            else:  # Avg, Max, Min — typically float-based
-                                output_field = FloatField()
-
-                            # Reconstruct the aggregate class with Case wrapped expression
-                            aggregate_class = type(value)
-                            kwargs = {}
-
-                            # Preserve flags like `distinct=True`
-                            if hasattr(value, 'distinct') and value.distinct:
-                                kwargs['distinct'] = True
-
-                            new_annotations[new_field_name] = aggregate_class(
-                                Case(condition, default=Value(0), output_field=output_field), **kwargs
-                            )
-                    field.annotations = new_annotations
-                    field.column_name = new_field_name
-                elif annotation_filter is not None and len(annotation_filter) > 0:
-                    new_annotations = current_annotations & annotation_filter
-                    field.annotations[field_name].filter = new_annotations
-                    field.annotations[new_field_name] = field.annotations.pop(field_name)
-                else:
-                    field.annotations[new_field_name] = field.annotations.pop(field_name)
+                aggregate = field.annotations.pop(field_name)
+                if annotation_filter:
+                    if not isinstance(aggregate, AGGREGATE_CLASSES):
+                        raise ReportError(f'"{field_name}" cannot have a filter of its own')
+                    # The aggregate's own filter, so the rows left out are not there: as a 0 each they would be
+                    # counted, and bring an average or a minimum down.
+                    own_filter = aggregate.filter
+                    aggregate.filter = annotation_filter if own_filter is None else own_filter & annotation_filter
+                    if isinstance(aggregate, Sum) and aggregate.default is None:
+                        aggregate.default = Value(0)
+                field.annotations[new_field_name] = aggregate
+                field.column_name = new_field_name
                 field.field = new_field_name
                 field_name = new_field_name
 

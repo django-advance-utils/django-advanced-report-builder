@@ -36,12 +36,24 @@ from advanced_report_builder.ai.rules import _rules
 from advanced_report_builder.models import TableReport
 from advanced_report_builder.utils import decode_attribute, encode_attribute, split_attr
 
-ALL_KINDS = ('date', 'currency', 'number', 'link', 'many_text', 'many_yes_no', 'many_date', 'other', 'maths')
+ALL_KINDS = (
+    'date',
+    'currency',
+    'number',
+    'link',
+    'many_text',
+    'many_yes_no',
+    'many_date',
+    'worked_out',
+    'other',
+    'maths',
+)
 
 #: What each option of a table column needs the column to be.
 COLUMN_OPTION_KINDS = {
     'sum_by': ('number', 'currency'),
-    'total': ('number', 'currency', 'maths'),
+    'total': ('number', 'currency', 'worked_out', 'maths'),
+    'extra_total': ('number', 'currency', 'worked_out'),
     # A currency column is always shown to 2 places: the editor has no decimal places for one.
     'decimal_places': ('number', 'maths'),
     'align': ('number', 'currency', 'maths'),
@@ -50,7 +62,7 @@ COLUMN_OPTION_KINDS = {
     'maths': ('maths',),
     'of': ('maths',),
     'hidden': ('maths',),
-    'filters': ('number', 'currency'),
+    'filters': ('number', 'currency', 'many_text', 'many_yes_no', 'many_date'),
     'prefix': ('currency',),
     'group_by': ('date',),
     'heading': ALL_KINDS,
@@ -80,7 +92,8 @@ def _check_grouping(columns, column_options, catalogue, where, errors):
     if not _groups(column_options, catalogue):
         return
     for column, _ in columns:
-        if 'annotations_' in column_options.get(column, ''):
+        # One that comes with a sum of its own adds up the group's as it is.
+        if 'annotations_' in column_options.get(column, '') or catalogue.is_worked_out(column):
             continue
         kind = catalogue.column_kind(column)
         if kind in ('number', 'currency'):
@@ -185,7 +198,9 @@ def _column_options(entries, catalogue, where, errors):
         if 'prefix' in entry and entry['prefix'] == '':
             given['prefix'] = ''
         # False is an answer for these: take a total off, hide a heading, a link's text no icon.
-        off = {key for key in ('total', 'heading', 'icon', 'hidden') if entry.get(key) is False}
+        off = {key for key in ('total', 'extra_total', 'heading', 'icon', 'hidden') if entry.get(key) is False}
+        if entry.get('filters') == []:
+            off.add('filters')
         given.pop('heading', None)
         if entry.get('heading') is True:
             given['heading'] = True
@@ -203,10 +218,21 @@ def _column_options(entries, catalogue, where, errors):
             continue
         kind = catalogue.column_kind(column)
         # total false on a column that can't have one is no mistake: there is none to take off.
-        wrong = [key for key in [*given, *(off - {'total', 'hidden'})] if kind not in COLUMN_OPTION_KINDS[key]]
+        wrong = [
+            key
+            for key in [*given, *(off - {'total', 'extra_total', 'filters', 'hidden'})]
+            if kind not in COLUMN_OPTION_KINDS[key]
+        ]
         if wrong:
             needs = ' or '.join(sorted({k for key in wrong for k in COLUMN_OPTION_KINDS[key]}))
             errors.append(f'{here}: {", ".join(wrong)} need a {needs} column; this one is {kind}.')
+            continue
+        worked_out = catalogue.is_worked_out(column)
+        if worked_out and (wrong := [key for key in ('sum_by', 'id') if key in given]):
+            errors.append(f'{here}: it comes with a sum of its own, so it takes no {" or ".join(wrong)}; leave it out.')
+            continue
+        if 'extra_total' in given and not catalogue.has_extra_totals(column):
+            errors.append(f'{here}: extra_total needs one of the extra_total_columns; this one has no extra rows.')
             continue
         attributes = []
         if 'sum_by' in given:
@@ -228,6 +254,10 @@ def _column_options(entries, catalogue, where, errors):
             attributes.append('show_totals-1')
         elif 'total' in off:
             attributes.append(f'show_totals-{REMOVE}')
+        if given.get('extra_total'):
+            attributes.append('extra_totals-1')
+        elif 'extra_total' in off:
+            attributes.append(f'extra_totals-{REMOVE}')
         if 'heading' in off:
             attributes.append('display_heading-0')
         elif given.get('heading'):
@@ -294,12 +324,18 @@ def _column_options(entries, catalogue, where, errors):
         if not _maths_options(given, off, kind, catalogue, here, errors, attributes):
             continue
         if 'filters' in given:
-            if 'sum_by' not in given:
+            many = kind.startswith('many_')
+            if 'sum_by' not in given and not many and not worked_out:
                 errors.append(f'{here}: filters count or add up only some rows, so they need sum_by too.')
                 continue
-            rules = _rules(catalogue, given['filters'], here, errors)
+            rules = _rules(catalogue.list_catalogue(column) if many else catalogue, given['filters'], here, errors)
             query = {'condition': 'AND', 'valid': True, 'rules': rules}
             attributes += ['has_filter-1', f'filter-{encode_attribute(json.dumps(query))}']
+        elif 'filters' in off:
+            attributes += [f'has_filter-{REMOVE}', f'filter-{REMOVE}']
+        if worked_out and (given.get('filters') or given.get('split_by')):
+            # How a column with a sum of its own is told to take them.
+            attributes.append('append_annotation_query-1')
         options[column] = '-'.join(attributes)
     return options
 
@@ -592,6 +628,8 @@ def read_column(field):
         column['group_by'] = PERIOD_NAMES[number('annotations_value')]
     if attributes.get('show_totals') == '1':
         column['total'] = True
+    if attributes.get('extra_totals') == '1':
+        column['extra_total'] = True
     if number('decimal_places') is not None:
         column['decimal_places'] = number('decimal_places')
     if number('alignment') in ALIGN_NAMES:
@@ -815,7 +853,7 @@ class TableKind(ReportKind):
 
 
 #: The options a breakdown's columns can take: it lists the rows, so nothing that adds them up or groups them.
-BREAKDOWN_OPTIONS = ('total', 'decimal_places', 'prefix', 'align')
+BREAKDOWN_OPTIONS = ('total', 'extra_total', 'decimal_places', 'prefix', 'align')
 
 
 class BreakdownColumns:
@@ -828,15 +866,22 @@ class BreakdownColumns:
         resolve_column_changes(report, stored_fields, catalogue, resolved, where, errors, table=False)
 
     def column_options(self, entries, catalogue, where, errors):
-        adds_up = ('sum_by', 'group_by', 'filters')
+        def adds_up(entry):
+            column = entry.get('column', '')
+            # A list's own filter, or that of a column with a sum of its own, changes no rows.
+            own = catalogue.is_column(column) and (
+                catalogue.is_worked_out(column) or catalogue.column_kind(column).startswith('many_')
+            )
+            return ('sum_by', 'group_by') if own else ('sum_by', 'group_by', 'filters')
+
+        allowed = []
         for entry in entries or ():
-            if isinstance(entry, dict) and (wrong := [key for key in adds_up if entry.get(key)]):
-                errors.append(
-                    f'{where} column "{entry.get("column", "")}": a breakdown lists the rows, so it takes no '
-                    f'{", ".join(wrong)}; give {", ".join(BREAKDOWN_OPTIONS)}.'
-                )
-        allowed = [
-            {key: value for key, value in entry.items() if key not in adds_up} if isinstance(entry, dict) else entry
-            for entry in entries or ()
-        ]
+            if isinstance(entry, dict):
+                if wrong := [key for key in adds_up(entry) if entry.get(key)]:
+                    errors.append(
+                        f'{where} column "{entry.get("column", "")}": a breakdown lists the rows, so it takes no '
+                        f'{", ".join(wrong)}; give {", ".join(BREAKDOWN_OPTIONS)}.'
+                    )
+                entry = {key: value for key, value in entry.items() if key not in adds_up(entry)}
+            allowed.append(entry)
         return _column_options(allowed, catalogue, where, errors)
