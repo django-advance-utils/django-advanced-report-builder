@@ -47,6 +47,18 @@ def _save_queries(report, spec):
         _save_query(report, with_rules(spec['query'], version['rules']), name=version['name'])
 
 
+def _check_tangled(base, versions, where, errors):
+    """A version's own filter takes the place of the report's on that field, which it cannot where the report's is
+    one of several alternatives."""
+    for version in versions or ():
+        if tangled := tangled_fields(base, version['rules']):
+            errors.append(
+                f'{where} version "{version["name"]}": the report\'s filter on {", ".join(sorted(tangled))} '
+                'is one of several alternatives ("any of"), so a version cannot take its place. Filter '
+                'this version on something else, or build a new report.'
+            )
+
+
 def _pairs(attributes):
     """``attributes`` (key-value-key-value, as a column or series stores them) as a dict, in order."""
     parts = (attributes or '').split('-')
@@ -304,6 +316,7 @@ class ReportKind:
         if report.get('columns') and not self.has_columns:
             errors.append(f'{where}: {self.label} has no columns.')
         resolved['column_options'] = self.column_options(report.get('columns'), catalogue, where, errors)
+        _check_tangled(resolved['query'], resolved['versions'], where, errors)
         self.resolve(report, resolved, catalogue, where, errors, catalogues)
         return resolved
 
@@ -357,13 +370,7 @@ class ReportKind:
             errors.append(f'{where}: add versions or replace the filters, not both in one change.')
         elif resolved['versions']:
             base = version_base([query for _, query in stored])
-            for version in resolved['versions']:
-                if tangled := tangled_fields(base, version['rules']):
-                    errors.append(
-                        f'{where} version "{version["name"]}": the report\'s filter on {", ".join(sorted(tangled))} '
-                        'is one of several alternatives ("any of"), so a version cannot take its place. Filter '
-                        'this version on something else, or build a new report.'
-                    )
+            _check_tangled(base, resolved['versions'], where, errors)
         return resolved
 
     def resolve_own_change(self, report, existing, resolved, catalogue, where, errors):
@@ -576,8 +583,9 @@ SPLIT_SCHEMA = {
     'split_by': {
         'type': ['string', 'null'],
         'description': (
-            'this series split into one per value of what a row belongs to: one of the split_by_fields '
-            'search_report_type lists (e.g. "company" for a line per company). "" takes the split off.'
+            'this series (slice, stage) split into one per value of what a row belongs to: one of the '
+            'split_by_fields search_report_type lists (e.g. "company" for a line or slice per company). "" takes '
+            'the split off.'
         ),
     },
     'colour_field': {
@@ -611,7 +619,7 @@ class SeriesKind(ReportKind):
     colour_key = None
     negative_key = None
     max_items = 16  # MAX_SERIES
-    #: Whether a series can be split into one per value (SPLIT_SCHEMA): a bar or line chart's.
+    #: Whether a series can be split into one per value (SPLIT_SCHEMA), as every chart's here can.
     splits = False
 
     def resolve(self, report, resolved, catalogue, where, errors, catalogues=None):
@@ -680,7 +688,7 @@ class SeriesKind(ReportKind):
         given = [key for key in keys if entry.get(key) not in (None, False)]
         if not self.splits:
             if given:
-                errors.append(f"{where}: {', '.join(given)} are for a bar or line chart's series.")
+                errors.append(f'{where}: {", ".join(given)} are for a chart whose series can be split.')
             return None
         if 'split_by' not in entry or entry['split_by'] is None:
             if given:

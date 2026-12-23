@@ -198,5 +198,5 @@ class KanbanKind(BoardKind):
             if 'card_template' in _card_columns(lane.kanban_report_description):
                 losses.append(f'lane "{lane.name}" has card text with template tags written in the report editor')
             if not plan_expressible(lane.query_data):
-                losses.append(f'lane "{lane.name}" has filters a plan cannot give (alternatives across fields)')
+                losses.append(f'lane "{lane.name}" has filters a plan cannot give (a negated group)')
         return losses

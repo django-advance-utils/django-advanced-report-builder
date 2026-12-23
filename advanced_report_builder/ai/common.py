@@ -106,14 +106,24 @@ _FILTER = {
         'One filter, by the filter_id search_report_type returned. value is one of the listed values '
         '(key or label) for a filter with values, otherwise text or a number; null for is_null / '
         'is_not_null. A list of values with equal/contains/begins_with means "any of these"; with '
-        'not_equal it means "none of these".'
+        'not_equal it means "none of these". All the filters given must be met; for "either ... or ..." across '
+        'different fields, give {"any_of": [filters]} in place of a filter, and {"all_of": [filters]} inside it for '
+        'one alternative that is several filters together.'
     ),
     'properties': {
         'filter_id': {'type': 'string'},
         'operator': {'type': 'string'},
         'value': {},
+        'value_field': {
+            'type': 'string',
+            'description': (
+                'instead of value: another field of the same sort (two dates, two numbers) to compare it with, by its '
+                'filter_id -- e.g. end_date less than due_date.'
+            ),
+        },
+        'any_of': {'type': 'array', 'items': {'type': 'object'}, 'description': 'filters, at least one to be met.'},
+        'all_of': {'type': 'array', 'items': {'type': 'object'}, 'description': 'filters, all to be met.'},
     },
-    'required': ['filter_id', 'operator', 'value'],
 }
 
 

@@ -8,7 +8,7 @@ own filters: its queries are its tiles, each with a dashboard slot of its own.""
 
 import re
 
-from advanced_report_builder.ai import queries
+from advanced_report_builder.ai import queries, report_settings
 from advanced_report_builder.ai.common import (
     _FILTER,
     MAX_NAME,
@@ -175,6 +175,11 @@ ITEM_SCHEMA = {
         'type': ['string', 'null'],
         'description': "this tile's own colour, as #RRGGBB, over the report's.",
     },
+    'part_filters': {
+        'type': ['array', 'null'],
+        'items': _FILTER,
+        'description': "percent / percent_of_count: this tile's own part, instead of the report's part_filters.",
+    },
     'was': {
         'type': ['string', 'null'],
         'description': 'changing tiles: the label a tile has now, to rename it to label.',
@@ -183,11 +188,11 @@ ITEM_SCHEMA = {
     'delete': {'type': 'boolean', 'description': 'changing tiles: take this tile out (and its places on dashboards).'},
 }
 #: What a change to a tile report may give: its settings, its breakdown columns and each tile's target and colour.
-#: What a change to tiles may give: its own settings, and what any report has that isn't a query (its options, and
-#: whether it is shared).
+#: What a change to tiles may give: its own settings, and what any report has that isn't a query (its options, tags,
+#: notes and switches, and whether it is shared).
 TILE_EDIT_KEYS = {
     'report_id', 'kind', 'name', 'keep_filters', 'report_type', 'columns', 'items', 'options', 'shared', *SCHEMA,
-    *COLUMN_CHANGES_SCHEMA, 'reorder',
+    *COLUMN_CHANGES_SCHEMA, 'reorder', *report_settings.SCHEMA,
 }  # fmt: skip
 
 
@@ -428,7 +433,9 @@ def _resolve_parts(report, stored, catalogue, where, errors, new):
             results.append(None if new else UNCHANGED)
         else:
             results.append(_query(catalogue, filters, f'{where} {key}', errors) if filters else None)
-    if new and value == 'percent_of_count' and not report.get('part_filters'):
+    items = report.get('items') or [{}]
+    own = all(isinstance(item, dict) and item.get('part_filters') for item in items)
+    if new and value == 'percent_of_count' and not report.get('part_filters') and not own:
         errors.append(f'{where}: percent_of_count needs part_filters: which records it is the share of.')
     return results
 
@@ -449,13 +456,30 @@ def _target(slug, value, where, errors):
     return target
 
 
-def _resolve_tile(item, stored, where, errors):
-    """A new tile's target and colour."""
+def _tile_part(item, value, catalogue, where, errors):
+    """{'extra_query': a tile's own part of a percentage}, or {} where it gives none and takes the report's."""
+    filters = item.get('part_filters')
+    if filters is None or (not filters and value not in PERCENTS):
+        return {}
+    if value not in PERCENTS:
+        errors.append(f'{where}: part_filters are only for a {" or ".join(PERCENTS)} value.')
+        return {}
+    if not isinstance(filters, list):
+        errors.append(f'{where}: part_filters must be a list of filters.')
+        return {}
+    if not filters and value == 'percent_of_count':
+        errors.append(f'{where}: percent_of_count needs part_filters: which records it is the share of.')
+    return {'extra_query': _query(catalogue, filters, f'{where} part_filters', errors) if filters else None}
+
+
+def _resolve_tile(item, stored, catalogue, where, errors):
+    """A new tile's target and colour, and its own part of a percentage."""
     value = VALUE_NAMES[stored['single_value_type']]
     item = item if isinstance(item, dict) else {}
     return {
         'target': _target(item['target'], value, where, errors) if item.get('target') else None,
         'colour': _colour(item.get('colour'), where, 'colour', errors),
+        **_tile_part(item, value, catalogue, where, errors),
     }
 
 
@@ -479,6 +503,7 @@ def _resolve_tile_changes(items, existing, stored, catalogue, where, errors):
             change['target'] = _target(item['target'], value, here, errors) if item['target'] else None
         if 'colour' in item:
             change['colour'] = _colour(item['colour'], here, 'colour', errors)
+        change.update(_tile_part(item, value, catalogue, here, errors))
         if item.get('new'):
             if was or item.get('delete'):
                 errors.append(f'{here}: a new tile has no was or delete.')
@@ -548,7 +573,7 @@ class TilesKind(BreakdownColumns, ReportKind):
         parts = _resolve_parts(report, resolved['settings'], catalogue, where, errors, new=True)
         resolved['part_query'], resolved['denominator_query'] = parts
         for number, (item, given) in enumerate(zip(resolved['items'], report.get('items') or [], strict=False), 1):
-            item.update(_resolve_tile(given, resolved['settings'], f'{where} item {number}', errors))
+            item.update(_resolve_tile(given, resolved['settings'], catalogue, f'{where} item {number}', errors))
 
     def resolve_change(self, report, existing, catalogue, where, errors):
         """A change to a tile report: its settings, its breakdown columns, and each tile's target and colour --
@@ -596,7 +621,8 @@ class TilesKind(BreakdownColumns, ReportKind):
             errors.append(f'{where}: a tile report can have at most {MAX_TILES} tiles.')
         changes = [key for key in SCHEMA if key in report] + (['columns'] if has_column_changes(breakdown) else [])
         given = tiles or query_changes or added
-        if not (name or changes or given or report.get('options') is not None or report.get('shared') is not None):
+        others = any(report.get(key) is not None for key in ('options', 'shared', *report_settings.SCHEMA))
+        if not (name or changes or given or others):
             errors.append(f'{where}: give what to change: a name, a setting such as value or colour, or its tiles.')
         return {
             'kind': 'tiles',
@@ -630,7 +656,7 @@ class TilesKind(BreakdownColumns, ReportKind):
         for item in spec['items']:
             rules = spec['query']['rules'] + item['rules']
             query = _save_query(report, {'condition': 'AND', 'valid': True, 'rules': rules}, name=item['label'])
-            query.extra_query = spec['part_query']
+            query.extra_query = item.get('extra_query', spec['part_query'])
             query.denominator_query = spec['denominator_query']
             query.target = item.get('target')
             query.colour = item.get('colour')
@@ -669,7 +695,7 @@ class TilesKind(BreakdownColumns, ReportKind):
             if denominator is UNCHANGED:
                 denominator = first.denominator_query if first else None
             query = _save_query(Report.objects.get(pk=typed.pk), with_rules(base, tile['rules']), name=tile['label'])
-            query.extra_query = part
+            query.extra_query = tile.get('extra_query', part)
             query.denominator_query = denominator
             query.target = tile.get('target')
             query.colour = tile.get('colour')
@@ -693,8 +719,13 @@ class TilesKind(BreakdownColumns, ReportKind):
                     'target': query.target.slug if query.target else None,
                     'colour': f'#{query.colour}' if query.colour else None,
                     'stored_filter': query.query,
+                    'stored_part_filter': query.extra_query,
                 }
             )
+        if all(tile['stored_part_filter'] == part for tile in tiles):
+            # The report's, given once below.
+            for tile in tiles:
+                del tile['stored_part_filter']
         return {
             'changeable': CHANGEABLE,
             **settings_of(typed),

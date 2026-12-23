@@ -1,6 +1,6 @@
 """A pie, or a doughnut: one filtered count per slice, or a number field added up."""
 
-from advanced_report_builder.ai.kinds.base import _save_queries
+from advanced_report_builder.ai.kinds.base import SPLIT_SCHEMA, _save_queries
 from advanced_report_builder.ai.kinds.chart import VALUE_SCHEMA, ChartKind
 from advanced_report_builder.models import PieChartReport
 
@@ -15,6 +15,8 @@ class PieKind(ChartKind):
     plural = 'pies'
     description = 'one slice each, counted or added up (a doughnut, or a whole pie)'
     colour_key = 'pie_colour'
+    splits = True
+    item_schema = {**ChartKind.item_schema, **SPLIT_SCHEMA}
     items_use = 'one per slice.'
     schema = {
         **VALUE_SCHEMA,

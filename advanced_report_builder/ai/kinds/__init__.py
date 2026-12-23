@@ -110,7 +110,12 @@ def _merged(attribute):
         if len(kinds) == 1:
             prop['description'] = f'{described[0][0]} only: {described[0][1]}'.rstrip(': ')
         else:
-            uses = ' '.join(f'{plural}: {text}' for plural, text in described if text)
+            # Said once for all the kinds that describe it alike.
+            alike = {}
+            for plural, text in described:
+                if text:
+                    alike.setdefault(text, []).append(plural)
+            uses = ' '.join(f'{_and(plurals)}: {text}' for text, plurals in alike.items())
             prop['description'] = uses or f'{_and([plural for plural, _ in described])} only.'
         properties[key] = prop
     return properties

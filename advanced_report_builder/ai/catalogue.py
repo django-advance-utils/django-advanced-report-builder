@@ -76,6 +76,8 @@ def targets():
 
 #: A table's maths column, as a plan names it: ``maths:`` and the id it gives itself.
 MATHS_PREFIX = 'maths:'
+#: How the query builder names a filter that compares one field with another.
+COMPARISON = '__field_vs_field'
 MATHS_ID = re.compile(r'^[A-Za-z][A-Za-z0-9_]{0,39}$')
 
 
@@ -372,13 +374,29 @@ class ReportTypeCatalogue:
         return {field['id']: field['text'] for field in fields}
 
     @cached_property
-    def filters(self):
+    def _all_filters(self):
         return {
             definition['id']: definition
             for definition in self._mixin.get_query_builder_fields(self.model, self.builder_class)
-            # Comparing one field with another is an editor nicety the assistant has no use for.
-            if not definition['id'].endswith('__field_vs_field')
         }
+
+    @cached_property
+    def filters(self):
+        """Each filter that takes a value. Those comparing one field with another are a filter's ``value_field``
+        (:meth:`comparison`), not listed twice over."""
+        return {key: value for key, value in self._all_filters.items() if not key.endswith(COMPARISON)}
+
+    def comparison(self, filter_id):
+        """The editor's "Field vs Field" filter on the field ``filter_id`` filters: what it can be compared with
+        (``values``), and how."""
+        # A date has a filter per way of giving one, and none by its own name: that is its field, though.
+        if (own := f'{filter_id}{COMPARISON}') in self._all_filters:
+            return self._all_filters[own]
+        field = self.filter_definition(filter_id)['field']
+        for key, definition in self._all_filters.items():
+            if key.endswith(COMPARISON) and definition['field'] == field:
+                return definition
+        raise CatalogueError(f'{filter_id} cannot be compared with another field.')
 
     # --- Lookups the model makes ----------------------------------------------------------------
     def search(self, text, limit=40):

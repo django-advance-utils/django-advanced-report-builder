@@ -227,29 +227,10 @@ def read_board(report, kind):
 
 
 def plan_expressible(query):
-    """Whether a stored query can be given again as a plan's filters, which are all to be met: each rule a
-    filter, or a group of one filter's alternatives ("any of" -- or, negated, "none of") on one operator, as
-    plan.filter_rule makes from a list. Alternatives across fields, or deeper groups, cannot; nor can a rule
-    comparing two fields, which the catalogue does not offer as a filter."""
-
-    def a_filter(rule):
-        return bool(rule.get('id')) and not rule['id'].endswith('__field_vs_field')
-
+    """Whether a stored query can be given again as a plan's filters: filters, and groups of them any or all of which
+    are to be met (``any_of``, ``all_of``). A negated group cannot."""
     if not query:
         return True
-    if query.get('not') or query.get('condition', 'AND') != 'AND':
-        return False
-    for rule in query.get('rules') or []:
-        if 'rules' not in rule:
-            if not a_filter(rule):
-                return False
-            continue
-        inner = rule['rules']
-        if rule.get('not') or not inner or any('rules' in nested or not a_filter(nested) for nested in inner):
-            return False
-        if len({(nested['id'], nested.get('operator')) for nested in inner}) != 1:
-            return False
-        negative = inner[0].get('operator', '').startswith('not_')
-        if rule.get('condition', 'AND') != ('AND' if negative else 'OR'):
-            return False
-    return True
+    if 'rules' in query:
+        return not query.get('not') and all(plan_expressible(rule) for rule in query['rules'] or [])
+    return bool(query.get('id'))

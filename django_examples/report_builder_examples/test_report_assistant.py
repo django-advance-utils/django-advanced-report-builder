@@ -22,6 +22,7 @@ from advanced_report_builder.ai import builder, common, dashboards, existing, ki
 from advanced_report_builder.ai.catalogue import CatalogueError, ReportTypeCatalogue, report_types, targets
 from advanced_report_builder.ai.host import ReportAssistantHost, get_host, reset_host
 from advanced_report_builder.ai.kinds.base import COUNT, PALETTE, SeriesKind, _save_queries, _series
+from advanced_report_builder.ai.kinds.boards import plan_expressible
 from advanced_report_builder.field_utils import related_column
 from advanced_report_builder.globals import DashboardLayout
 from advanced_report_builder.models import (
@@ -64,6 +65,7 @@ from report_builder_examples.models import (
     Tags,
     UserProfile,
 )
+from report_builder_examples.views.custom import CustomWithQuery
 
 BROKEN_QUERY = {
     'condition': 'AND',
@@ -207,6 +209,96 @@ class FilterRuleTests(AssistantTestBase):
             self.rule(filter_id='name', operator='equal', value='')
         with self.assertRaisesMessage(CatalogueError, 'is not a filter of'):
             self.rule(filter_id='nothing', operator='equal', value='x')
+
+
+class FilterGroupTests(AssistantTestBase):
+    """Filters the query builder makes beyond a plain list: groups of alternatives, and a field against a field."""
+
+    @classmethod
+    def setUpTestData(cls):
+        super().setUpTestData()
+        day = datetime.date
+        for name, notes, amount, temperature, start, end in (
+            ('Acme', 'big', 900, 0, day(2026, 1, 1), day(2026, 2, 1)),
+            ('Acme', 'hot', 100, 2, day(2026, 3, 1), day(2026, 1, 1)),
+            ('Apex', 'small', 100, 0, day(2026, 1, 1), day(2026, 1, 1)),
+            ('Apex', 'big and hot', 950, 2, day(2026, 1, 5), day(2026, 1, 1)),
+        ):
+            Contract.objects.create(
+                company=Company.objects.get(name=name), notes=notes, amount=amount * 100, temperature=temperature,
+                start_date=start, end_date=end,
+            )  # fmt: skip
+
+    BIG = {'filter_id': 'currency_amount', 'operator': 'greater', 'value': 50000}
+    HOT = {'filter_id': 'temperature', 'operator': 'in', 'value': 'Hot'}
+    APEX = {'filter_id': 'company__name', 'operator': 'equal', 'value': 'Apex'}
+
+    def notes(self, *filters):
+        catalogue = ReportTypeCatalogue('contract')
+        query = {'condition': 'AND', 'rules': [plan.filter_rule(catalogue, reference) for reference in filters]}
+        self.assertTrue(plan_expressible(query))
+        return sorted(catalogue.queryset(query).values_list('notes', flat=True))
+
+    def refused(self, message, **reference):
+        with self.assertRaisesMessage(CatalogueError, message):
+            plan.filter_rule(ReportTypeCatalogue('contract'), reference)
+
+    def test_any_of_and_all_of(self):
+        self.assertEqual(self.notes({'any_of': [self.BIG, self.HOT]}), ['big', 'big and hot', 'hot'])
+        self.assertEqual(self.notes({'any_of': [self.BIG, self.HOT]}, self.APEX), ['big and hot'])
+        both = {'all_of': [self.BIG, self.HOT]}
+        small = {'filter_id': 'notes', 'operator': 'equal', 'value': 'small'}
+        self.assertEqual(self.notes({'any_of': [both, small]}), ['big and hot', 'small'])
+
+    def test_a_field_against_a_field(self):
+        for left, right in (
+            ('end_date', 'start_date'),
+            # As search gives a date's filters, each a way of giving one.
+            ('end_date__variable_date', 'start_date__variable_date'),
+        ):
+            late = {'filter_id': left, 'operator': 'less', 'value_field': right}
+            self.assertEqual(self.notes(late), ['big and hot', 'hot'])
+            self.assertEqual(self.notes({'any_of': [late, {**late, 'operator': 'equal'}]}), ['big and hot', 'hot', 'small'])  # fmt: skip
+
+    def test_mistakes_are_explained(self):
+        self.refused('any_of must be a list of filters', any_of=[])
+        self.refused('on its own', any_of=[self.BIG], filter_id='notes')
+        self.refused('a filter must be an object', any_of=['notes'])
+        deep = self.BIG
+        for _ in range(4):
+            deep = {'any_of': [deep]}
+        self.refused('at most 3 deep', **deep)
+        self.refused('cannot be compared with "valid"', filter_id='end_date', operator='less', value_field='valid')
+        self.refused('not "contains"', filter_id='end_date', operator='contains', value_field='start_date')
+        self.refused('not both', filter_id='end_date', operator='less', value='x', value_field='start_date')
+
+    def test_a_table_and_a_kanban_are_built_on_them_and_draw(self):
+        either = {'any_of': [self.BIG, {'filter_id': 'end_date', 'operator': 'less', 'value_field': 'start_date'}]}
+        made = self.build(
+            table(report_type='contract', columns=['notes'], filters=[either]),
+            {
+                'kind': 'kanban', 'name': 'Board', 'report_type': 'contract', 'heading': 'notes',
+                'items': [{'label': 'Either', 'filters': [either]}],
+            },
+        )['reports']  # fmt: skip
+        self.assertEqual(self.draw(made), [])
+        self.assertEqual(kinds.get('kanban').losses(made[1]), [])
+
+    def test_a_version_cannot_take_the_place_of_one_of_several_alternatives(self):
+        spec = table(
+            report_type='contract',
+            columns=['notes'],
+            filters=[{'any_of': [self.BIG, self.APEX]}],
+            versions=[{'name': 'Acme', 'filters': [{**self.APEX, 'value': 'Acme'}]}],
+        )
+        self.assertIn('is one of several alternatives ("any of")', '\n'.join(self.errors(spec)))
+        # On another field, it narrows the alternatives.
+        report = self.build({**spec, 'versions': [{'name': 'Hot', 'filters': [self.HOT]}]})['reports'][0]
+        rows = ReportTypeCatalogue('contract').queryset(report.reportquery_set.get().query)
+        self.assertEqual([row.notes for row in rows], ['big and hot'])
+
+    def test_a_negated_group_still_cannot_be_given_again(self):
+        self.assertFalse(plan_expressible({'condition': 'AND', 'not': True, 'rules': [{'id': 'notes'}]}))
 
 
 class ResolvePlanTests(AssistantTestBase):
@@ -709,6 +801,42 @@ class SingleValueTests(AssistantTestBase):
         self.assertEqual(self.draw([report]), [])
         # 1,700 of 4,200 received.
         self.assertEqual(self.value(report), ['40'])
+
+    def test_a_tile_can_have_a_part_of_its_own(self):
+        acme = {'filter_id': 'company__name', 'operator': 'equal', 'value': 'Acme'}
+        report = self.build(
+            tiles(
+                value='percent_of_count',
+                part_filters=[RECEIVED],
+                items=[{'label': 'Received'}, {'label': 'Acme', 'part_filters': [acme]}],
+            )
+        )['reports'][0]
+
+        def parts():
+            return {q.name: q.extra_query['rules'][0]['field'] for q in report.reportquery_set.all()}
+
+        self.assertEqual(parts(), {'Received': 'received', 'Acme': 'company__name'})
+        self.assertEqual(self.draw([report]), [])
+        read = existing.read(self.user, report.pk)['items']
+        self.assertEqual([tile['stored_part_filter']['rules'][0]['value'] for tile in read], ['1', 'Acme'])
+        self.build({'report_id': report.pk, 'items': [{'label': 'Received', 'filters': [], 'part_filters': [acme]}]})
+        self.assertEqual(parts(), {'Received': 'company__name', 'Acme': 'company__name'})
+        # The report's own, given again, is every tile's.
+        self.build({'report_id': report.pk, 'part_filters': [RECEIVED]})
+        self.assertEqual(parts(), {'Received': 'received', 'Acme': 'received'})
+        self.assertNotIn('stored_part_filter', existing.read(self.user, report.pk)['items'][0])
+        self.assertIn(
+            'part_filters are only for a percent or percent_of_count value',
+            '\n'.join(self.errors(tiles(items=[{'label': 'All', 'part_filters': [RECEIVED]}]))),
+        )
+        self.assertIn(
+            'percent_of_count needs part_filters',
+            '\n'.join(
+                self.errors(
+                    tiles(value='percent_of_count', items=[{'label': 'All', 'part_filters': [acme]}, {'label': 'B'}])
+                )
+            ),
+        )
 
     def test_a_share_of_the_records_and_an_average_over_time(self):
         made = self.build(
@@ -1315,26 +1443,43 @@ class ChartTests(AssistantTestBase):
                 a_chart('bar', date_field='date', items=[{**ALL, 'split_by': 'nowhere'}]),
                 a_chart('line', 'L', date_field='date', items=[{**ALL, 'colour_field': 'x'}]),
                 a_chart('line', 'M', date_field='date', items=[{**ALL, 'split_by': 'company', 'colour_field': 'x'}]),
-                a_chart('pie', 'Slices', items=[{**ALL, 'split_by': 'company'}]),
+                a_chart('pie', 'Slices', items=[{**ALL, 'append_title': True}]),
             )
         )
         for expected in (
             'split_by "nowhere" is not one of its split_by_fields',
             'colour_field need split_by',
             'colour_field "x" is not one of its colour_fields',
-            "split_by are for a bar or line chart's series",
+            'append_title need split_by',
         ):
             self.assertIn(expected, text)
 
-    def test_settings_the_editor_made_that_a_plan_cannot_give_are_named(self):
-        pie = self.build(a_chart('pie', 'Slices', items=[ALL]))['reports'][0]
-        chart = PieChartReport.objects.get(pk=pie.pk)
-        chart.fields[0]['data_attr'] += '-multiple_columns-1-multiple_column_field-company'
-        chart.save()
-        self.assertEqual(
-            kinds.get('pie').losses(Report.objects.get(pk=pie.pk)),
-            ['series "All" is split into one series per company'],
-        )
+    def drawn(self, report):
+        """What a pie or funnel is drawn from: {name: value} of its slices or bands."""
+        self.client.force_login(self.user)
+        page = self.client.get(f'/report/{report.slug}/').content.decode()
+        data = json.loads(re.search(r'"data": (\[\[.*?\]\])', page)[1])
+        return dict(zip(json.loads(re.search(r'"row_titles": (\[.*?\])', page)[1]), map(str, data[0]), strict=True))
+
+    def test_a_pie_and_a_funnel_split_into_one_per_value(self):
+        apex = Company.objects.get(name='Apex')
+        Payment.objects.create(company=apex, date=datetime.date(2026, 3, 1), amount=700, quantity=1, received=True)
+        for kind in ('pie', 'funnel'):
+            with self.subTest(kind=kind):
+                split = {**ALL, 'split_by': 'company', 'append_title': True}
+                made = self.build(
+                    a_chart(kind, f'{kind} counted', items=[split]),
+                    a_chart(kind, f'{kind} added', value='sum', field='quantity',
+                            items=[{'label': 'Received', 'filters': [RECEIVED], 'split_by': 'company'}]),
+                )['reports']  # fmt: skip
+                self.assertEqual(self.draw(made), [])
+                self.assertEqual(self.drawn(made[0]), {'Acme All': '3', 'Apex All': '1'})
+                self.assertEqual(self.drawn(made[1]), {'Acme': '2', 'Apex': '1'})
+                item = existing.read(self.user, made[0].pk)['items'][0]
+                self.assertEqual((item['split_by'], item['append_title']), ('company', True))
+                self.assertEqual(kinds.get(kind).losses(made[0]), [])
+                self.build({'report_id': made[0].pk, 'items': [{**ALL, 'split_by': ''}]})
+                self.assertEqual(self.drawn(made[0]), {'All': '4'})
 
     def test_the_schema_offers_every_value_and_where_bars_can_be(self):
         report = plan.plan_schema()['properties']['reports']['items']['properties']
@@ -1653,6 +1798,27 @@ class OptionsMultiValueAndCustomTests(AssistantTestBase):
             )
         )
         self.assertIn('view must be one of the custom views (custom_with_query, custom1)', errors)
+        # In an order, as the editor's Query Order: on every version.
+        order = [{'column': 'active', 'descending': True}, {'column': 'name', 'descending': False}]
+        ordered = self.build(
+            {'kind': 'custom', 'name': 'In order', 'view': 'custom_with_query', 'sort': order,
+             'versions': [{'name': 'All', 'filters': []}, {'name': 'A', 'filters': [begins('A')]}]},
+        )['reports'][0]  # fmt: skip
+        self.assertEqual(existing.read(self.user, ordered.pk)['sort'], order)
+        self.assertEqual(kinds.get('custom').losses(ordered), [])
+        ordered.reportquery_set.last().reportqueryorder_set.first().delete()
+        self.assertEqual(kinds.get('custom').losses(ordered), ['its versions are each in an order of their own'])
+        view = CustomWithQuery()
+        view.report, view.request, view.slug, view.dashboard_report = ordered, None, {}, None
+        self.assertEqual(
+            [company.name for company in view.get_query_results()], ['Acme', 'Birch Ltd', 'Cedar & Co', 'Apex']
+        )
+        text = self.errors(
+            {'kind': 'custom', 'name': 'Z', 'view': 'custom_with_query', 'sort': [{'column': 'nope'}]},
+            {'kind': 'custom', 'name': 'Z', 'view': 'custom1', 'sort': order},
+        )
+        self.assertIn('sort "nope" is not a column it can be ordered by', text[0])
+        self.assertIn('draws no report type, so it takes no sort', text[1])
         self.assertIn('the custom1 view draws no report type, so it takes no filters', errors)
 
     def client_for(self):
@@ -2511,6 +2677,17 @@ class ReportSettingsTests(AssistantTestBase):
         ReportTag.objects.create(name='Finance', slug='finance', order=1)
         ReportTag.objects.create(name='Sales', slug='sales', order=2)
 
+    def test_a_tile_report_changes_its_tags_notes_and_switch(self):
+        report = self.build(tiles())['reports'][0]
+        self.build({'report_id': report.pk, 'tags': ['Sales'], 'notes': 'Weekly.', 'record_nav': False})
+        read = existing.read(self.user, report.pk)
+        self.assertEqual((read['tags'], read['notes'], read['record_nav']), (['Sales'], 'Weekly.', False))
+        self.build({'report_id': report.pk, 'tags': []})
+        self.assertEqual(existing.read(self.user, report.pk)['tags'], [])
+        self.assertIn(
+            'has no allow_new_version', '\n'.join(self.errors({'report_id': report.pk, 'allow_new_version': True}))
+        )
+
     def test_a_new_table_takes_tags_notes_and_switches(self):
         report = self.build(
             table(
@@ -2716,6 +2893,17 @@ class BoardSettingsTests(AssistantTestBase):
             **extra,
         }
 
+    def test_a_calendar_entry_can_last_days(self):
+        """More seconds than a small integer holds: over nine hours."""
+        three_days = 3 * 24 * 60
+        report = self.build(
+            {'kind': 'calendar', 'name': 'Days', 'report_type': 'payment', 'heading': 'company__name',
+             'date_field': 'date', 'duration_minutes': three_days}
+        )['reports'][0]  # fmt: skip
+        self.assertEqual(CalendarReportDataSet.objects.get().end_duration, three_days * 60)
+        self.assertEqual(existing.read(self.user, report.pk)['items'][0]['duration_minutes'], three_days)
+        self.assertEqual(self.draw([report]), [])
+
     def test_a_kanban_takes_card_text_and_heading_colours(self):
         made = self.build(
             self.kanban(
@@ -2790,6 +2978,10 @@ class BoardSettingsTests(AssistantTestBase):
             self.assertEqual(self.card_texts(text, Payment, 'payment'), ['High N123'])
 
     def test_a_card_shows_tags_sectors_and_a_button_as_a_table_does(self):
+        def shown(*args, **kwargs):
+            # The sectors come in whichever order the database gives them.
+            return [text.replace('Trade, Retail', 'Retail, Trade') for text in self.card_texts(*args, **kwargs)]
+
         acme = Company.objects.get(name='Acme')
         Company.objects.exclude(pk=acme.pk).delete()
         text = '{{ Tags }}|{{ Tags|length }}|{{ sector_names }}|{% if Tags %}tagged{% endif %}'
@@ -2799,8 +2991,8 @@ class BoardSettingsTests(AssistantTestBase):
         for name in ('Retail', 'Trade'):
             acme.sectors.add(Sector.objects.create(name=name, type=1))
         expected = ['VIP, &lt;b&gt;New&lt;/b&gt;|2|Retail, Trade|tagged']
-        self.assertEqual(self.card_texts(text), expected)
-        self.assertEqual(self.card_texts(text, view=CalendarView), expected)
+        self.assertEqual(shown(text), expected)
+        self.assertEqual(shown(text, view=CalendarView), expected)
         button = '<button class="btn btn-sm btn-outline-dark"><i class="fas fa-building"></i></button>'
         # No link where links are switched off, as on a wall board, or a page that has not asked for them.
         self.assertEqual(self.card_texts('{{ collink_2 }}'), [button])
@@ -2810,7 +3002,7 @@ class BoardSettingsTests(AssistantTestBase):
         related = '{{ company__collink_2 }}'
         self.assertEqual(self.card_texts(related, Payment, 'payment', enable_links=True), linked)
         related = '{{ company__Tags }}|{{ company__sector_names }}'
-        self.assertEqual(self.card_texts(related, Payment, 'payment'), ['VIP, &lt;b&gt;New&lt;/b&gt;|Retail, Trade'])
+        self.assertEqual(shown(related, Payment, 'payment'), ['VIP, &lt;b&gt;New&lt;/b&gt;|Retail, Trade'])
 
     def test_a_yes_or_no_field_in_a_condition_is_what_it_says(self):
         Company.objects.exclude(name__in=('Acme', 'Apex')).delete()  # Acme is active, Apex is not.
