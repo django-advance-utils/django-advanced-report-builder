@@ -3183,6 +3183,31 @@ class MathsColumnTests(AssistantTestBase):
         written = {name: (column.get('prefix'), column.get('thousands')) for name, column in setup.items()}
         self.assertEqual(written, {'0': (None, None), '1': ('£', True), '2': (None, None), '3': ('£', True)})
 
+    def test_the_total_of_a_count_is_a_whole_number_on_the_right(self):
+        reports = self.build(
+            table(name='Worked out', columns=[
+                {'column': 'name', 'title': 'Company'},
+                {'column': 'people', 'title': 'People', 'total': True},
+            ]),
+            table(name='Counted', report_type='payment', columns=[
+                {'column': 'company__name', 'title': 'Company'},
+                {'column': 'currency_amount', 'title': 'How many', 'sum_by': 'count', 'total': True},
+            ]),
+            table(name='Added up', report_type='payment', columns=[
+                {'column': 'company__name', 'title': 'Company'},
+                {'column': 'currency_amount', 'title': 'Taken', 'sum_by': 'sum', 'total': True},
+            ]),
+        )['reports']  # fmt: skip
+        self.client.force_login(self.user)
+        for report, places in zip(reports, ([0], [0], [2]), strict=True):
+            with self.subTest(report=report.name):
+                page = self.client.get(get_host().report_url(report)).content.decode()
+                setup = json.loads(re.search(r'setup: (\{.*?\}),\n', page)[1])
+                totals = [column for column in setup.values() if 'decimal_places' in column]
+                self.assertEqual([column['decimal_places'] for column in totals], places)
+                for column in totals:
+                    self.assertIn('dt-right', column['css_class'])
+
     def test_a_total_line_comes_with_one_for_all_pages(self):
         report = self.payments([{'column': 'date', 'title': 'Date'}, {'column': 'currency_amount', 'title': 'Taken'}])
         self.client.force_login(self.user)

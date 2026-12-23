@@ -3,7 +3,8 @@ import json
 import operator
 from functools import reduce
 
-from django.db.models import ExpressionWrapper, FloatField, Sum, Value
+from django.core.exceptions import FieldError
+from django.db.models import ExpressionWrapper, FloatField, IntegerField, Sum, Value
 from django.db.models.functions import NullIf, Round
 from django_datatables.columns import CurrencyColumn, CurrencyPenceColumn
 
@@ -275,11 +276,13 @@ class ReportUtilsMixin(ReportBuilderFieldUtils, FilterQueryMixin):
         if totals is not None:
             show_total = data_attr.get('show_totals')
             if show_total == '1':
+                counted = annotations_type == ANNOTATION_CHOICE_COUNT and not divider
                 self.set_number_total(
                     totals=totals,
                     field_name=new_field_name,
                     col_type_override=col_type_override,
-                    decimal_places=decimal_places,
+                    # A count is whole, whatever it counts: a money column's two places are not its own.
+                    decimal_places=0 if counted else decimal_places,
                     css_class=css_class,
                 )
         return field_name
@@ -309,6 +312,22 @@ class ReportUtilsMixin(ReportBuilderFieldUtils, FilterQueryMixin):
             totals[field_name]['thousands'] = True
             if prefix:
                 totals[field_name]['prefix'] = prefix
+
+    @staticmethod
+    def is_whole_number(column):
+        """Whether a worked-out column is a count, or another sum the database gives as a whole number."""
+        annotations = column.annotations
+        if not isinstance(annotations, dict) or not annotations:
+            return False
+        for annotation in annotations.values():
+            try:
+                whole = isinstance(annotation.output_field, IntegerField)
+            except (AttributeError, FieldError):
+                # Not known until the query is made: a sum takes the type of the field it adds up.
+                whole = False
+            if not whole:
+                return False
+        return True
 
     def set_annotation_total(self, totals, field_name, col_type_override, decimal_places, css_class=''):
         return self.set_number_total(totals, field_name, col_type_override, decimal_places, css_class)

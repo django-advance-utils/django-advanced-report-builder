@@ -432,14 +432,17 @@ class TableUtilsMixin(ReportUtilsMixin):
 
                 field_name = field
                 if col_type_override is not None and col_type_override.annotations is not None:
-                    css_class = col_type_override.column_defs.get('className')
+                    css_class = col_type_override.column_defs.get('className') or ''
+                    if not {'dt-left', 'dt-center', 'dt-right'} & set(css_class.split()):
+                        # Numbers are put on the right by the table itself, which leaves its totals alone.
+                        css_class = f'{css_class} {ALIGNMENT_CLASS[ALIGNMENT_CHOICE_RIGHT]}'.strip()
                     show_total = data_attr.get('show_totals')
                     if show_total == '1':
                         self.set_annotation_total(
                             totals=totals,
                             field_name=field_name,
                             col_type_override=col_type_override,
-                            decimal_places=2,
+                            decimal_places=0 if self.is_whole_number(col_type_override) else 2,
                             css_class=css_class,
                         )
                     if field_attr:
