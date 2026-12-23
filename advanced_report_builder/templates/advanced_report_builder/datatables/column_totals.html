@@ -17,7 +17,8 @@
                 rows: {value: function () { return api.rows({search: 'applied'}); }}
             });
             totals_line.call(this, {table: {api: function () { return every_page; }}});
-            footer.find('th').filter(function () { return $(this).text() === 'Totals'; }).text('All pages');
+            // The label may have its own column's total after it.
+            footer.find('th').html(function (_, cell) { return cell.replace(/^Totals(?= |$)/, 'All pages'); });
             footer.children('tr').addClass('arb-all-pages-total');
             footer.prepend(page_line);
             api.columns.adjust();

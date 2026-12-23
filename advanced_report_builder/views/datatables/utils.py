@@ -501,7 +501,12 @@ class TableUtilsMixin(ReportUtilsMixin):
                 )
                 table.show_pivot_table = True
         if totals:
-            totals[first_field_name] = {'text': 'Totals'}
+            first_total = totals.get(first_field_name)
+            if first_total:
+                # The first column has a total of its own, which goes after the label.
+                totals[first_field_name] = {**first_total, 'text': f'Totals %{first_field_name}%'}
+            else:
+                totals[first_field_name] = {'text': 'Totals'}
             table.add_plugin(self.column_totals_class, totals)
 
     def get_number_fields(

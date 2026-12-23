@@ -3440,6 +3440,20 @@ class MathsColumnTests(AssistantTestBase):
         self.assertIn('<th>Totals</th>', page)
         self.assertIn('All pages', page)
 
+    def test_a_first_column_keeps_its_own_total_after_the_label(self):
+        report = TableReport.objects.create(
+            name='Money first',
+            report_type=ReportType.objects.get(name='Payment'),
+            table_fields=[
+                {'field': 'currency_amount', 'title': 'Taken', 'data_attr': 'show_totals-1'},
+                {'field': 'quantity', 'title': 'Quantity', 'data_attr': 'show_totals-1'},
+            ],
+        )
+        self.client.force_login(self.user)
+        page = self.client.get(get_host().report_url(report)).content.decode()
+        self.assertRegex(page, r'<tr><th[^>]*>Totals %0%</th><th[^>]*>%1%</th></tr>')
+        self.assertEqual(json.loads(re.search(r'column_totals = (\{.*?\});', page)[1]), {'0': 0, '1': 0})
+
     def test_columns_from_two_lists_do_not_multiply_each_other(self):
         acme, apex = Company.objects.get(name='Acme'), Company.objects.get(name='Apex')
         Company.objects.exclude(pk__in=[acme.pk, apex.pk]).delete()
