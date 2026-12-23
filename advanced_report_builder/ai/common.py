@@ -117,8 +117,8 @@ _FILTER = {
         'value_field': {
             'type': 'string',
             'description': (
-                'instead of value: another field of the same sort (two dates, two numbers) to compare it with, by its '
-                'filter_id -- e.g. end_date less than due_date.'
+                'instead of value: another field of the same sort (two dates, two numbers) to compare it with, as '
+                'search_report_type lists in field_comparisons -- e.g. end_date less than due_date.'
             ),
         },
         'any_of': {'type': 'array', 'items': {'type': 'object'}, 'description': 'filters, at least one to be met.'},

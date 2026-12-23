@@ -191,6 +191,14 @@ class FilterRuleTests(AssistantTestBase):
             {'id': 'name', 'field': 'name', 'operator': 'begins_with', 'value': 'A'},
         )
 
+    def test_an_amount_held_in_pence_says_so(self):
+        filters = {f['filter_id']: f for f in ReportTypeCatalogue('contract').search('', limit=500)['filters']}
+        self.assertIn('500.00 is given as 50000', filters['currency_amount']['unit'])
+        self.assertEqual(
+            [key for key, found in filters.items() if 'unit' in found],
+            ['currency_amount', 'company__companyinformation__company_value'],
+        )
+
     def test_a_listed_value_can_be_given_by_its_label(self):
         self.assertEqual(self.rule(filter_id='active', operator='equal', value='True')['value'], '1')
 
@@ -255,10 +263,19 @@ class FilterGroupTests(AssistantTestBase):
             ('end_date', 'start_date'),
             # As search gives a date's filters, each a way of giving one.
             ('end_date__variable_date', 'start_date__variable_date'),
+            ('end_date__field_vs_field', 'start_date'),
         ):
             late = {'filter_id': left, 'operator': 'less', 'value_field': right}
             self.assertEqual(self.notes(late), ['big and hot', 'hot'])
             self.assertEqual(self.notes({'any_of': [late, {**late, 'operator': 'equal'}]}), ['big and hot', 'hot', 'small'])  # fmt: skip
+
+        # Given back as a stored one reads.
+        stored = {'filter_id': 'end_date__field_vs_field', 'operator': 'less', 'value': 'start_date'}
+        self.assertEqual(self.notes(stored), ['big and hot', 'hot'])
+        self.refused('cannot be compared with', filter_id='end_date__field_vs_field', operator='less')
+        found = ReportTypeCatalogue('contract').search('end date')['field_comparisons'][0]
+        self.assertEqual((found['filter_id'], 'less' in found['operators']), ('end_date', True))
+        self.assertIn('start_date', found['value_field'])
 
     def test_mistakes_are_explained(self):
         self.refused('any_of must be a list of filters', any_of=[])
@@ -1419,6 +1436,20 @@ class ChartTests(AssistantTestBase):
         attributes = split_attr(BarChartReport.objects.get(pk=bar.pk).fields[0])
         self.assertNotIn('multiple_columns', attributes)
         self.assertNotIn('positive_colour_field', attributes)
+
+    def test_a_split_lists_only_the_values_its_own_filter_leaves(self):
+        apex = Company.objects.get(name='Apex')
+        Payment.objects.create(company=apex, date=datetime.date(2026, 3, 1), amount=1, quantity=1, received=False)
+        for kind in ('pie', 'funnel', 'bar', 'line'):
+            with self.subTest(kind=kind):
+                dates = {'date_field': 'date', 'period': 'month'} if kind in ('bar', 'line') else {}
+                split = {'label': 'Received', 'filters': [RECEIVED], 'split_by': 'company'}
+                report = self.build(a_chart(kind, f'{kind} narrowed', items=[split], **dates))['reports'][0]
+                self.client.force_login(self.user)
+                page = self.client.get(f'/report/{report.slug}/').content.decode()
+                titles = json.loads(re.search(r'"row_titles": (\[.*?\])', page)[1])
+                self.assertIn('Acme', titles)
+                self.assertNotIn('Apex', titles)
 
     def test_a_split_with_too_many_values_is_refused(self):
         for number in range(common.MAX_SERIES + 1):

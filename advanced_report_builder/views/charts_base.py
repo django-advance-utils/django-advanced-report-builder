@@ -37,6 +37,7 @@ from advanced_report_builder.models import ReportType
 from advanced_report_builder.restrict import restrict_queryset, restricted
 from advanced_report_builder.utils import (
     count_days,
+    decode_attribute,
     get_report_builder_class,
     get_template_type_class,
     split_attr,
@@ -267,6 +268,12 @@ class ChartBaseView(ReportBase, ReportUtilsMixin, TemplateView):
                 data_attr = split_attr(table_field)
                 if data_attr.get('multiple_columns') == '1':
                     query = self.extra_filters(query=table.model.objects)
+                    if b64_filter := data_attr.get('filter'):
+                        # Only the values the series' own filter leaves: any other would be an empty series, named
+                        # in the legend.
+                        query = self.process_query_filters(
+                            query=query, search_filter_data=json.loads(decode_attribute(b64_filter))
+                        )
 
                     multiple_column_field = data_attr.get('multiple_column_field')
                     if multiple_column_field is None:

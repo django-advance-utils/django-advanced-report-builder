@@ -121,7 +121,9 @@ them. As in the editor's query builder, one can also be:
 - a group of alternatives, `{"any_of": [filters]}`: contracts over £500 or hot ones. `{"all_of": [filters]}` inside it
   makes one alternative of several filters together. Groups can go three deep;
 - one field against another of the same sort, with `value_field` in place of `value`: `{"filter_id": "end_date",
-  "operator": "less", "value_field": "start_date"}`.
+  "operator": "less", "value_field": "start_date"}`. `search` lists what can be compared in `field_comparisons`.
+
+An amount held in pence is filtered in pence, as in the editor: `search` gives its filter a `unit` saying so.
 
 A version can't filter on a field that is one of the report's alternatives, because it couldn't take its place.
 

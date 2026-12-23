@@ -34,7 +34,10 @@ def filter_rule(catalogue, reference, depth=1):
     if groups:
         return _group(catalogue, reference, groups, depth)
     filter_id = reference.get('filter_id', '')
-    if reference.get('value_field'):
+    if str(filter_id).endswith(COMPARISON) and not reference.get('value_field'):
+        # As a stored one reads: the field compared with is its value.
+        reference = {**reference, 'value_field': reference.get('value'), 'value': None}
+    if reference.get('value_field') or str(filter_id).endswith(COMPARISON):
         return _comparison(catalogue, reference)
     definition = catalogue.filter_definition(filter_id)
     operator = reference.get('operator', '')
@@ -88,7 +91,7 @@ def _group(catalogue, reference, groups, depth):
 
 def _comparison(catalogue, reference):
     """One field compared with another of the same sort: the editor's "Field vs Field"."""
-    filter_id, other = reference.get('filter_id', ''), reference['value_field']
+    filter_id, other = reference.get('filter_id', ''), str(reference['value_field'] or '')
     if reference.get('value') not in (None, ''):
         raise CatalogueError(f'{filter_id}: give value or value_field, not both.')
     definition = catalogue.comparison(filter_id)
