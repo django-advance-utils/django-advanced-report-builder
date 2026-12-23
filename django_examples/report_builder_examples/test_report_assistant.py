@@ -279,6 +279,8 @@ class FilterGroupTests(AssistantTestBase):
 
     def test_mistakes_are_explained(self):
         self.refused('any_of must be a list of filters', any_of=[])
+        for missing in (None, 5, ''):
+            self.refused('is not a filter of', filter_id=missing, operator='less', value_field='start_date')
         self.refused('on its own', any_of=[self.BIG], filter_id='notes')
         self.refused('a filter must be an object', any_of=['notes'])
         deep = self.BIG

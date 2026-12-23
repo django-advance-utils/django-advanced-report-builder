@@ -91,7 +91,7 @@ def _group(catalogue, reference, groups, depth):
 
 def _comparison(catalogue, reference):
     """One field compared with another of the same sort: the editor's "Field vs Field"."""
-    filter_id, other = reference.get('filter_id', ''), str(reference['value_field'] or '')
+    filter_id, other = str(reference.get('filter_id') or ''), str(reference['value_field'] or '')
     if reference.get('value') not in (None, ''):
         raise CatalogueError(f'{filter_id}: give value or value_field, not both.')
     definition = catalogue.comparison(filter_id)
