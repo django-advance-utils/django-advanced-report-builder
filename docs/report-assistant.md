@@ -123,7 +123,8 @@ them. As in the editor's query builder, one can also be:
 - one field against another of the same sort, with `value_field` in place of `value`: `{"filter_id": "end_date",
   "operator": "less", "value_field": "start_date"}`. `search` lists what can be compared in `field_comparisons`.
 
-An amount held in pence is filtered in pence, as in the editor: `search` gives its filter a `unit` saying so.
+An amount held in pence is filtered in pence, as in the editor: `search` gives its filter a `unit` saying so,
+and so does a saved report when it's read.
 
 A version can't filter on a field that is one of the report's alternatives, because it couldn't take its place.
 

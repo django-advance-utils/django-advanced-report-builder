@@ -6,6 +6,7 @@ checking it, building it and drawing what was built -- runs for real against the
 They run on Django's own test database: python manage.py test report_builder_examples
 """
 
+import copy
 import datetime
 import json
 import re
@@ -1218,6 +1219,64 @@ class UndoKeepsPeoplesWorkTests(AssistantTestBase):
             (slot.grid_x, slot.grid_y, slot.grid_w, slot.grid_h, slot.link_text, slot.link_url),
             (3, 2, 6, 4, 'Open it', '/somewhere/'),
         )
+
+
+class SavedMoneyFilterTests(AssistantTestBase):
+    """A saved filter on an amount held in pence says so when it is read, wherever in a report it is."""
+
+    BIG = {'filter_id': 'currency_amount', 'operator': 'greater', 'value': 5000}
+    MANY = {'filter_id': 'quantity', 'operator': 'greater', 'value': 5000}
+
+    def units(self, report):
+        """{(filter id, value): its unit} for every filter read, however deep it is."""
+        found = {}
+
+        def look(value):
+            if isinstance(value, list):
+                [look(item) for item in value]
+            elif isinstance(value, dict):
+                if 'operator' in value:
+                    found[value['id'], value['value']] = value.get('unit')
+                [look(item) for item in value.values()]
+
+        look(existing.read(self.user, report.pk))
+        return found
+
+    def test_only_an_amount_in_pence_has_a_unit(self):
+        pence = 'pence (or cents): 5000 is 50.00'
+        expected = {('currency_amount', 5000): pence, ('quantity', 5000): None}
+        nested = [{'any_of': [self.BIG, self.MANY]}]
+        made = self.build(
+            tiles(items=[{'label': 'Big', 'filters': nested}]),
+            tiles('Share', value='percent_of_count', part_filters=nested),
+            {'kind': 'bar', 'name': 'Bars', 'report_type': 'payment', 'date_field': 'date', 'period': 'month',
+             'items': [{'label': 'Big', 'filters': nested}]},
+            {'kind': 'table', 'name': 'Column', 'report_type': 'payment', 'columns': [
+                {'column': 'company__name', 'title': 'Company'},
+                {'column': 'quantity', 'title': 'Big', 'sum_by': 'sum', 'filters': nested}]},
+            # On another report type than its report's own, which has no such filter.
+            {'kind': 'multi', 'name': 'Cells', 'report_type': 'company',
+             'cells': [[{'value': 'count', 'report_type': 'payment', 'filters': nested}]]},
+        )['reports']  # fmt: skip
+        for report in made:
+            with self.subTest(report=report.name):
+                self.assertEqual(self.units(report), expected)
+
+    def test_a_field_comparison_has_none_and_nothing_stored_changes(self):
+        report = self.build(tiles(items=[{'label': 'Big', 'filters': [self.BIG]}]))['reports'][0]
+        query = report.reportquery_set.get()
+        compared = {
+            'id': 'currency_amount__field_vs_field',
+            'field': 'amount',
+            'operator': 'equal',
+            'value': 'quantity',
+        }
+        query.query['rules'].append(compared)
+        query.save()
+        stored = copy.deepcopy(query.query)
+        self.assertIsNone(self.units(report)['currency_amount__field_vs_field', 'quantity'])
+        query.refresh_from_db()
+        self.assertEqual(query.query, stored)
 
 
 class ModelMistakesTests(AssistantTestBase):

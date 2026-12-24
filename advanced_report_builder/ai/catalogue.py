@@ -468,11 +468,12 @@ class ReportTypeCatalogue:
 
     def describe_filter(self, definition):
         described = _describe_filter(definition)
-        if self._in_pence(definition['id']):
+        if self.in_pence(definition['id']):
             described['unit'] = 'pence (or cents), though reports show pounds: 500.00 is given as 50000'
         return described
 
-    def _in_pence(self, filter_id):
+    def in_pence(self, filter_id):
+        """Whether a filter's values are pence, of an amount reports show in pounds."""
         try:
             column = self._mixin.get_field_details(
                 base_model=self.model, field=filter_id, report_builder_class=self.builder_class
