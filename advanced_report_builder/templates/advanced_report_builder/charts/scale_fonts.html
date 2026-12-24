@@ -40,6 +40,9 @@
                 dataset.datalabels = Object.assign({}, dataset.datalabels, {font: scaled(dataset.datalabels.font)});
             }
         });
+        // The chart is still drawing itself in: left running, that would carry its bars and points on to where they
+        // were before the bigger or smaller labels moved its axes, so they'd no longer line up with their values.
+        chart.stop();
         chart.update('none');
     };
 </script>

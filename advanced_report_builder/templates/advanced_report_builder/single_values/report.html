@@ -113,6 +113,15 @@
         overflow: hidden;
     }
 
+    /* The icon stops growing at about a fifth of its tile. Beside it the number fits the width that's left, so an icon
+       that kept growing would make the number smaller at a bigger font size. (Not with a badge: the number is on the
+       icon, placed by its full size.) :where() keeps this no more specific than the narrow tile's rule below. */
+    :where(.dashboard-tile:not(.arb-style-icon_badge)) .arb-tile-icon {
+        width: min(calc(4.75rem * var(--arb-font-scale, 1)), 19cqi);
+        height: min(calc(4.75rem * var(--arb-font-scale, 1)), 19cqi);
+        font-size: min(calc(2.6rem * var(--arb-font-scale, 1)), 10.4cqi);
+    }
+
     /* A narrow tile (four to a row on a laptop, say) hasn't room for its icon and its number side by side: the number
        would shrink to fit what's left, and a long title word run past the tile's edge. There the icon goes above, a
        little smaller, and the number and title have the tile's whole width. */
