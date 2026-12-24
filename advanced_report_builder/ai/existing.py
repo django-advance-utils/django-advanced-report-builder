@@ -16,6 +16,7 @@ from django.db.models import Count, Prefetch
 
 from advanced_report_builder.ai import dashboards as dashboard_settings
 from advanced_report_builder.ai import kinds
+from advanced_report_builder.ai.catalogue import COMPARISON, CatalogueError, ReportTypeCatalogue
 from advanced_report_builder.ai.host import get_host
 from advanced_report_builder.models import DashboardReport, Report, ReportQuery
 
@@ -133,12 +134,47 @@ def editable_report(user, report_id):
 
 
 def read(user, report_id):
-    """A report as the plan describes one, with its filters exactly as stored, as its kind describes it."""
+    """A report as the plan describes one, with its filters as stored, as its kind describes it. A filter on an amount
+    held in pence has a ``unit`` saying so, as ``search`` gives it: 5000 is otherwise read as five thousand pounds."""
     report = visible_reports(user).filter(pk=report_id).first()
     kind = kinds.for_instance_type(report.instance_type) if report is not None else None
     if kind is None:
         raise ExistingError(f'There is no report {report_id} you can read. Use find_existing.')
-    return kind.describe(report)
+    return _with_units(kind.describe(report), None, {})
+
+
+def _with_units(value, catalogue, catalogues):
+    """A copy of ``value`` with a ``unit`` on each filter in it whose values are pence. ``catalogue`` is the report
+    type its filters are on: that of the nearest thing around it which gives one (a cell, a lane, the report)."""
+    if isinstance(value, list):
+        return [_with_units(item, catalogue, catalogues) for item in value]
+    if not isinstance(value, dict):
+        return value
+    if 'report_type' in value:
+        catalogue = _catalogue(value['report_type'], catalogues)
+    inner = {'stored_filter': _filtered_list(value['column'], catalogue)} if 'column' in value else {}
+    copy = {key: _with_units(item, inner.get(key, catalogue), catalogues) for key, item in value.items()}
+    if catalogue is not None and 'operator' in value and value.get('value') not in (None, ''):
+        filter_id = str(value.get('id') or '')
+        if filter_id and not filter_id.endswith(COMPARISON) and catalogue.in_pence(filter_id):
+            copy['unit'] = 'pence (or cents): 50000 is 500.00'
+    return copy
+
+
+def _catalogue(slug, catalogues):
+    if slug not in catalogues:
+        try:
+            catalogues[slug] = ReportTypeCatalogue(slug)
+        except CatalogueError:
+            catalogues[slug] = None  # None, or one the assistant is not offered.
+    return catalogues[slug]
+
+
+def _filtered_list(column, catalogue):
+    """What a table column's own filter is on: the records it lists, when it lists many, or the report's."""
+    if catalogue is not None and (catalogue.column_kind(column) or '').startswith('many_'):
+        return catalogue.list_catalogue(column)
+    return catalogue
 
 
 def rebuild_losses(report):
