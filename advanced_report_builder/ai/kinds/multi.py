@@ -12,8 +12,10 @@ import re
 from advanced_report_builder.ai.catalogue import ReportTypeCatalogue
 from advanced_report_builder.ai.common import (
     _COLUMN,
+    ASK_WHICH_PART,
     HEX,
     MAX_NAME,
+    PART_NEEDED,
     PERIODS,
     WIDTHS,
     _catalogue_for,
@@ -123,7 +125,10 @@ CELL_SCHEMA = {
         },
         'filters': {**_FILTERS, 'description': 'The rows it is worked out on, as a plan gives filters.'},
         'field': {'type': ['string', 'null'], 'description': "sum and average: one of the type's number_fields."},
-        'part_filters': {**_FILTERS, 'description': 'percent_of_count: the part of the rows it is the share of.'},
+        'part_filters': {
+            **_FILTERS,
+            'description': f'percent_of_count: the part of the rows it is the share of. {ASK_WHICH_PART}',
+        },
         'prefix': {'type': ['string', 'null'], 'description': '"auto" (money gets its sign), "none", or the text.'},
         'decimal_places': {'type': ['integer', 'null'], 'description': f'0 to {MAX_DECIMALS}.'},
         'numerator': {'type': ['string', 'null'], 'description': 'percent: the number field put over field.'},
@@ -366,7 +371,7 @@ class MultiValueKind(ReportKind):
             if not cell.get(key):
                 errors.append(f"{where}: a {VALUE_NAMES[value]} needs {key}: one of the type's number_fields.")
         if value == Type.PERCENT_FROM_COUNT and not cell.get('part_filters'):
-            errors.append(f'{where}: percent_of_count needs part_filters: which rows it is the share of.')
+            errors.append(f'{where}: {PART_NEEDED}')
         if value in (Type.PERCENT_FROM_COUNT, Type.PERCENT) and cell.get('part_filters'):
             resolved['part_query'] = _query(catalogue, cell['part_filters'], f'{where} part_filters', errors)
         elif cell.get('part_filters'):

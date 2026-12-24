@@ -85,7 +85,7 @@ with its own place on a dashboard. A plan can give everything the single value e
 | `value` | `count` (the default), `sum`, `count_and_sum`, `percent`, `percent_of_count`, `average` (the sum over the count), `average_over_time` or `average_over_working_days` |
 | `field` | The number it sums or averages: one of the type's `number_fields`. Every value but `count` and `percent_of_count` needs one |
 | `numerator` | `percent`: the number field put over `field` |
-| `part_filters` | `percent` and `percent_of_count`: the filters for the part, such as the paid invoices of all of them. They are saved on every tile's query, as the editor's numerator query, except a tile whose item gives `part_filters` of its own |
+| `part_filters` | `percent` and `percent_of_count`: the filters for the part, such as the paid invoices of all of them. They are saved on every tile's query, as the editor's numerator query, except a tile whose item gives `part_filters` of its own. `percent_of_count` can't do without them: the assistant is told to ask which records are meant, not to choose |
 | `denominator_filters` | `percent`: filters that narrow what the numerator is a percentage of |
 | `average_per`, `average_from`, `average_to` | An average over time: per `day`, `week`, `month`, `quarter` or `year`, between two date ranges such as `"Last 12 months"` and `"This month"` |
 | `prefix` | `"auto"` (a currency sign for money), `"none"`, or the text itself |

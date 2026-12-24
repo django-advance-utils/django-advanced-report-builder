@@ -876,6 +876,20 @@ class SingleValueTests(AssistantTestBase):
         self.assertTrue(all(q.extra_query['rules'] for q in report.reportquery_set.all()))
         self.assertIn(f'{missing}All, Acme, New.', self.errors({'report_id': report.pk, 'part_filters': []})[0])
 
+    def test_a_share_of_nothing_named_is_to_be_asked_about(self):
+        """Told only that a part is needed, the model gave one every record matches, and the tile showed 100%."""
+        report = self.build(tiles())['reports'][0]
+        grid = {'kind': 'multi', 'name': 'Grid', 'report_type': 'payment', 'cells': [[{'value': 'percent_of_count'}]]}
+        for spec in (
+            tiles(value='percent_of_count'),
+            tiles(value='percent_of_count', items=[{'label': 'All', 'part_filters': []}]),
+            {'report_id': report.pk, 'value': 'percent_of_count'},
+            grid,
+        ):
+            self.assertIn(common.ASK_WHICH_PART, '\n'.join(self.errors(spec)))
+        # And in what it reads before it gives a plan.
+        self.assertEqual(json.dumps(plan.plan_schema()).count(common.ASK_WHICH_PART), 2)
+
     def test_a_share_saved_without_a_part_can_still_be_changed(self):
         report = self.build(tiles(value='percent_of_count', part_filters=[RECEIVED]))['reports'][0]
         report.reportquery_set.update(extra_query=None)

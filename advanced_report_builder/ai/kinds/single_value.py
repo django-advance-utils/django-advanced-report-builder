@@ -11,8 +11,10 @@ import re
 from advanced_report_builder.ai import queries, report_settings
 from advanced_report_builder.ai.common import (
     _FILTER,
+    ASK_WHICH_PART,
     MAX_NAME,
     MAX_TILES,
+    PART_NEEDED,
     UNCHANGED,
     _colour,
     _columns,
@@ -96,7 +98,8 @@ SCHEMA = {
         'items': _FILTER,
         'description': (
             'percent / percent_of_count: the filters for the part -- e.g. the paid invoices of all '
-            "of them. Each tile's own filters still apply to both. On an existing report, [] removes them."
+            "of them. Each tile's own filters still apply to both. On an existing report, [] removes them. "
+            f'percent_of_count needs them. {ASK_WHICH_PART}'
         ),
     },
     'denominator_filters': {
@@ -436,7 +439,7 @@ def _resolve_parts(report, stored, catalogue, where, errors, new):
     items = report.get('items') or [{}]
     own = all(isinstance(item, dict) and item.get('part_filters') for item in items)
     if new and value == 'percent_of_count' and not report.get('part_filters') and not own:
-        errors.append(f'{where}: percent_of_count needs part_filters: which records it is the share of.')
+        errors.append(f'{where}: {PART_NEEDED}')
     return results
 
 
@@ -468,7 +471,7 @@ def _tile_part(item, value, catalogue, where, errors):
         errors.append(f'{where}: part_filters must be a list of filters.')
         return {}
     if not filters and value == 'percent_of_count':
-        errors.append(f'{where}: percent_of_count needs part_filters: which records it is the share of.')
+        errors.append(f'{where}: {PART_NEEDED}')
     return {'extra_query': _query(catalogue, filters, f'{where} part_filters', errors) if filters else None}
 
 
@@ -494,8 +497,8 @@ def _check_parts(typed, part_query, tiles, entries, added, where, errors):
     missing += [tile['label'] for tile in added if not _has_part(tile.get('extra_query', shared))]
     if missing:
         errors.append(
-            f'{where}: percent_of_count needs part_filters: which records it is the share of. There are none for '
-            f'{", ".join(missing)}. Give them for the report, or for each tile.'
+            f'{where}: {PART_NEEDED} There are none for {", ".join(missing)}. Give them for the report, or for '
+            'each tile.'
         )
 
 
