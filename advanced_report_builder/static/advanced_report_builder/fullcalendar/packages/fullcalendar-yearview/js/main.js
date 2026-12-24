@@ -1128,7 +1128,7 @@ var DayGrid_DayGrid = /** @class */ (function (_super) {
         var bgRow = new src_DayBgRow(this.context);
         return '' +
             '<div class="' + classes.join(' ') + '">' +
-            '<div class="fc-row-monthname fc-content"><span>' + external_moment_default()(this.props.cells[row][0].date).format('MMM') + '</span></div>' +
+            '<div class="fc-row-monthname fc-content"><span>' + external_moment_default().utc(this.props.cells[row][0].date).format('MMM') + '</span></div>' +
             '<div class="fc-bg">' +
             '<table class="' + theme.getClass('tableGrid') + '">' +
             bgRow.renderHtml({
@@ -1212,7 +1212,7 @@ var DayGrid_DayGrid = /** @class */ (function (_super) {
             );
         }
         if (isDayNumberVisible) {
-            html += Object(core_["buildGotoAnchorHtml"])(view, date, { 'class': 'fc-day-number' }, '<span class="fc-day-number-weekday">' + external_moment_default()(date).format('dd') + '</span>' + dateEnv.format(date, DAY_NUM_FORMAT) // inner HTML
+            html += Object(core_["buildGotoAnchorHtml"])(view, date, { 'class': 'fc-day-number' }, '<span class="fc-day-number-weekday">' + external_moment_default().utc(date).format('dd') + '</span>' + dateEnv.format(date, DAY_NUM_FORMAT) // inner HTML
             );
         }
         html += '</td>';
@@ -1891,14 +1891,16 @@ var DayTable_DayTable = /** @class */ (function () {
         this.rowCnt = 12;
     }
     DayTable.prototype.buildCells = function () {
+        // Changed from the original, here and wherever a date is read: FullCalendar's dates are midnights in UTC, and the
+        // original read them in the browser's own time zone, which behind UTC is the day before.
         var rows = [];
         var cells = [];
         for (var i = 0; i < this.daySeries.dates.length; i++) {
             cells.push({date: this.daySeries.dates[i] });
 
-            if (this.daySeries.dates.length === (i + 1) || this.daySeries.dates[i + 1].getDate() === 1) {
+            if (this.daySeries.dates.length === (i + 1) || this.daySeries.dates[i + 1].getUTCDate() === 1) {
 
-                for (var padding = this.daySeries.dates[i].getDate(); padding < 31; padding++) {
+                for (var padding = this.daySeries.dates[i].getUTCDate(); padding < 31; padding++) {
                     cells.push({
                         date: null
                     });
@@ -1916,18 +1918,18 @@ var DayTable_DayTable = /** @class */ (function () {
         var segs = [];
         // Changed from the original: range.end is the day after the last, so the original drew every entry a day long.
         var lastDay = Object(core_["addDays"])(range.end, -1);
-        var firstMonthStart = external_moment_default()(range.start).startOf('month');
-        var currentMonthStart = external_moment_default()(range.start).startOf('month');
-        var currentMonthEnd = external_moment_default()(range.start).endOf('month');
-        var lastMonthStart = external_moment_default()(lastDay).startOf('month');
+        var firstMonthStart = external_moment_default().utc(range.start).startOf('month');
+        var currentMonthStart = external_moment_default().utc(range.start).startOf('month');
+        var currentMonthEnd = external_moment_default().utc(range.start).endOf('month');
+        var lastMonthStart = external_moment_default().utc(lastDay).startOf('month');
         if (lastMonthStart.year() > currentMonthStart.year()) {
             lastMonthStart = currentMonthStart.clone().month(11).startOf('month');
         }
         while (currentMonthStart.isSameOrBefore(lastMonthStart)) {
             segs.push({
                 row: currentMonthStart.month(),
-                firstCol: (currentMonthStart.isAfter(range.start)) ? 0 : range.start.getDate() - 1,
-                lastCol: (currentMonthEnd.isBefore(lastDay)) ? currentMonthEnd.date() - 1 : lastDay.getDate() - 1,
+                firstCol: (currentMonthStart.isAfter(range.start)) ? 0 : range.start.getUTCDate() - 1,
+                lastCol: (currentMonthEnd.isBefore(lastDay)) ? currentMonthEnd.date() - 1 : lastDay.getUTCDate() - 1,
                 isStart: currentMonthStart.isSame(firstMonthStart),
                 isEnd: currentMonthStart.isSame(lastMonthStart)
             });
