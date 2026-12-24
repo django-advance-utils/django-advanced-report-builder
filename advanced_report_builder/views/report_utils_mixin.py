@@ -285,7 +285,9 @@ class ReportUtilsMixin(ReportBuilderFieldUtils, FilterQueryMixin):
                     decimal_places=0 if counted else decimal_places,
                     css_class=css_class,
                 )
-        return field_name
+        # The column's own name, by which a table is sorted and the first column's total found: another column can show
+        # the same field.
+        return new_field_name
 
     @staticmethod
     def get_new_annotation_field_name(annotations_type, field_name, index, data_attr):

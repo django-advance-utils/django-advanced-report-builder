@@ -139,7 +139,15 @@ _FILTER = {
 _COLUMN = {
     'type': 'object',
     'properties': {
-        'column': {'type': 'string', 'description': 'A column id from search_report_type.'},
+        'column': {
+            'type': 'string',
+            'description': (
+                'A column id from search_report_type. For a table to show a number_column more than once -- a count '
+                'and a sum of one field -- give each after the first a name of its own: "<column id>#<name>", with its '
+                'own sum_by, e.g. "amount" with sum_by count and "amount#total" with sum_by sum. The name is its id '
+                'too, so it takes no id.'
+            ),
+        },
         'title': {'type': 'string', 'description': 'The heading, as the reader says it.'},
         # A table's columns only, each where search_report_type lists the column as one it can take.
         'sum_by': {
@@ -255,6 +263,13 @@ _COLUMN = {
             'description': 'add_columns only: the column to go after -- for one already there, a move.',
         },
         'first': {'type': 'boolean', 'description': 'add_columns only: put it first -- for one already there, a move.'},
+        'change': {
+            'type': 'boolean',
+            'description': (
+                'add_columns only: true to change what a column already there adds up or groups by (its sum_by, '
+                'group_by, split_by or filters). Leave it out when adding a column.'
+            ),
+        },
     },
     'required': ['column', 'title'],
 }

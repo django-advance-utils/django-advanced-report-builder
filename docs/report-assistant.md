@@ -54,13 +54,23 @@ the `id` of a summed column, the name of another maths column, or a number colum
 column's amounts as the table shows them (pounds, when they are held in pence), and shows the currency sign when its
 result is money. `read_report` gives them back the same way, and they're changed and removed by that name.
 
+A table can show a number or currency column more than once, each adding it up its own way: a count and a sum of the
+payments' amount, say. The first is given by its id and each other one with a name after it, `"<column id>#<name>"`:
+`{"column": "currency_amount", "sum_by": "count"}` beside `{"column": "currency_amount#total", "sum_by": "sum"}`. The
+name is the column's `id` too, so maths columns use it in `of`. `read_report` names them the same way when a table has
+several of a field (each by its `id`, or by its place if the table editor gave it none), and they're changed, moved and
+removed by that name. The table sorts by the last column of a field, so `order_by` must name that one, and a change
+that would sort the table by another column is refused.
+
 In a table that adds up its rows, each text column is one the rows are grouped by. This is the editor's
 "Annotation label", and the builder turns it on. A number or date column there needs its own `sum_by` or `group_by`,
 and a link column can't be in it, because either would make every record a row of its own.
 
 To change an existing table, give `columns` (the whole list), or `add_columns` and `remove_columns`. An `add_columns`
 entry can give `after_column` or `first`. If the column is one the table already has, it is changed where it is (its
-title, plus the options given), or moved if it gives `after_column` or `first`. The options given are merged with the
+title, plus the options given), or moved if it gives `after_column` or `first`. What it adds up or groups by (its
+`sum_by`, `group_by`, `split_by` or `filters`) is changed only with `change: true`: without it the plan is refused, so
+that adding a column can't replace one. The options given are merged with the
 ones the column has: anything else it has, including settings a plan cannot give, such as a date format or a width, is
 kept.
 `read_report` (`existing.read`) gives each column's options. `page_length` sets the rows per page.

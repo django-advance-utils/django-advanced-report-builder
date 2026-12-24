@@ -77,6 +77,8 @@ def targets():
 
 #: A table's maths column, as a plan names it: ``maths:`` and the id it gives itself.
 MATHS_PREFIX = 'maths:'
+#: Between a number column and a name, a second column of the same field in one table: currency_amount#total.
+REPEAT = '#'
 #: How the query builder names a filter that compares one field with another.
 COMPARISON = '__field_vs_field'
 MATHS_ID = re.compile(r'^[A-Za-z][A-Za-z0-9_]{0,39}$')
@@ -208,15 +210,33 @@ class ReportTypeCatalogue:
         return ranges
 
     def is_column(self, key, maths=False):
-        """Whether ``key`` names a column: one of the type's, or -- ``maths``, in a table -- a maths column."""
-        return key in self.columns or (maths and self.is_maths(key))
+        """Whether ``key`` names a column: one of the type's, or -- ``maths``, in a table -- a maths column or
+        another column of a field it shows already."""
+        return key in self.columns or (maths and (self.is_maths(key) or self.is_repeat(key)))
+
+    def is_repeat(self, key):
+        """Whether ``key`` is a number column with a name after it, so that a table can show the field twice."""
+        if not isinstance(key, str) or REPEAT not in key:
+            return False
+        field, _, name = key.partition(REPEAT)
+        return (
+            bool(name)
+            and field in self.columns
+            and self.column_kind(field) in ('number', 'currency')
+            and not self.is_worked_out(field)
+        )
+
+    @staticmethod
+    def field_of(key):
+        """The field a column shows, whatever name it goes by."""
+        return key.partition(REPEAT)[0] if isinstance(key, str) else key
 
     @staticmethod
     def is_maths(key):
         return isinstance(key, str) and key.startswith(MATHS_PREFIX) and bool(MATHS_ID.match(key[len(MATHS_PREFIX) :]))
 
     def column_label(self, key):
-        return 'Maths' if self.is_maths(key) else self.columns[key]
+        return 'Maths' if self.is_maths(key) else self.columns[self.field_of(key)]
 
     def is_free_id(self, name):
         """Whether ``name`` can be a column's id: a maths column would read one of the model's own fields as that
@@ -294,6 +314,7 @@ class ReportTypeCatalogue:
         or ``many_date`` for one listing several records' values; or ``other``. In the table editor's order."""
         if self.is_maths(field_id):
             return 'maths'
+        field_id = self.field_of(field_id)
         if field_id not in self._kinds:
             try:
                 django_field, column, _, _ = self._mixin.get_field_details(
@@ -332,12 +353,12 @@ class ReportTypeCatalogue:
     def is_worked_out(self, field_id):
         """Whether a column comes with a sum or count of its own: a company's payments, its people."""
         self.column_kind(field_id)
-        return field_id in self._worked_out
+        return self.field_of(field_id) in self._worked_out
 
     def has_extra_totals(self, field_id):
         """Whether the project gives a column extra rows under its total."""
         self.column_kind(field_id)
-        return field_id in self._extra_totals
+        return self.field_of(field_id) in self._extra_totals
 
     def list_catalogue(self, field_id):
         """The filters of the records a column of many lists, as its editor offers them."""
