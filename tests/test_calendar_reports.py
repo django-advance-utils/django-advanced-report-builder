@@ -169,3 +169,34 @@ def test_an_entry_is_shown_up_to_and_including_its_end_date(authenticated_page, 
 def test_an_entry_of_an_hour_is_shown_on_its_own_day(authenticated_page, calendars, view):
     entry(authenticated_page, calendars['Entry both'], view)
     assert drawn(authenticated_page)[1] == 1
+
+
+@pytest.mark.parametrize(
+    'zone',
+    [
+        pytest.param(zone, marks=pytest.mark.browser_context_args(timezone_id=zone))
+        for zone in ('America/Los_Angeles', 'Europe/London', 'Pacific/Auckland')
+    ],
+)
+def test_a_year_is_laid_out_the_same_in_every_time_zone(authenticated_page, calendars, zone):
+    page = authenticated_page
+    entry(page, calendars['Entry three days'], 'year')
+    assert page.evaluate('Intl.DateTimeFormat().resolvedOptions().timeZone') == zone
+    year = date.today().year
+    # Each day in its month's row and its own column, and a number and weekday that say so.
+    days = page.evaluate(
+        """() => [...document.querySelectorAll('.fc-day-grid .fc-row')].flatMap((row, month) =>
+            [...row.querySelectorAll('.fc-day[data-date]')].map(cell => [cell.dataset.date, month, cell.cellIndex]))"""
+    )
+    every = [date(year, 1, 1) + timedelta(days=n) for n in range((date(year + 1, 1, 1) - date(year, 1, 1)).days)]
+    assert days == [[day.isoformat(), day.month - 1, day.day - 1] for day in every]
+    labels = page.locator('.fc-day-top[data-date]').evaluate_all('cells => cells.map(cell => cell.innerText.trim())')
+    assert labels == [f'{day:%a}'[:2] + str(day.day) for day in every]
+    months = [text.strip() for text in page.locator('.fc-row-monthname').all_inner_texts()]
+    assert months == [f'{date(year, month, 1):%b}' for month in range(1, 13)]
+    # The entry on its own days, in this month's row.
+    assert drawn(page) == [9, 3]
+    rows = page.locator('.fc-day-grid .fc-row').evaluate_all(
+        "rows => rows.map(row => !!row.querySelector('.fc-event'))"
+    )
+    assert rows.index(True) == date.today().month - 1 and sum(rows) == 1
