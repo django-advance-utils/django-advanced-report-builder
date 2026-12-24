@@ -86,6 +86,67 @@ def test_a_charts_fonts_follow_the_dashboards_font_size(authenticated_page):
     assert chart_tick_sizes(page) == pytest.approx([size * 1.25 for size in standard])
 
 
+FONT_SIZES = ('Extra small', 'Small', 'Standard', 'Large', 'Extra large')
+
+
+def use_font_size(slug, label):
+    manage_shell(
+        'from advanced_report_builder.models import Dashboard; '
+        f"Dashboard.objects.filter(slug='{slug}').update(font_size_type={FONT_SIZES.index(label) + 1})"
+    )
+
+
+def test_bars_and_points_are_at_their_values_at_every_font_size(authenticated_page):
+    page = authenticated_page
+    # Each chart brings Chart.js with it, so a page can have several copies, each knowing only its own charts.
+    page.add_init_script(
+        """window.chart_copies = [];
+        let current;
+        Object.defineProperty(window, 'Chart', {configurable: true, get: () => current, set: copy => {
+            current = copy;
+            if (copy && !window.chart_copies.includes(copy)) window.chart_copies.push(copy);
+        }});"""
+    )
+    # How far each chart's first set of bars or points is, at most, from where its axis has their values.
+    furthest = """() => window.chart_copies.flatMap(copy => Object.values(copy.instances || {})).flatMap(chart => {
+        const axis = Object.values(chart.scales).find(scale => scale.type === 'linear');
+        if (!axis) return [];
+        const off = chart.getDatasetMeta(0).data.map((mark, i) => {
+            const value = chart.data.datasets[0].data[i];
+            const number = Number(value && typeof value === 'object' ? value[axis.axis] : value);
+            return Math.abs(mark[axis.axis] - axis.getPixelForValue(number));
+        });
+        return [{type: chart.config.type, off: Math.max(...off)}];
+    })"""
+    for label in FONT_SIZES:
+        use_font_size('every_report_type', label)
+        open_page(page, '/dashboards/every_report_type/')
+        page.wait_for_timeout(1500)  # past the charts' opening animation (1s)
+        charts = page.evaluate(furthest)
+        assert {chart['type'] for chart in charts} == {'bar', 'line'}, label
+        for chart in charts:
+            assert chart['off'] < 1, (label, chart)
+
+
+def test_a_bigger_font_size_never_makes_a_tiles_number_smaller(authenticated_page):
+    page = authenticated_page
+    numbers = """() => [...document.querySelectorAll('.dashboard-tile.detail:not(.arb-style-icon_badge)')]
+        .filter(tile => tile.querySelector('.arb-tile-icon'))
+        .map(tile => parseFloat(getComputedStyle(tile.querySelector('.arb-tile-body h1')).fontSize))"""
+    before = {}
+    for label in FONT_SIZES:
+        use_font_size('sales_traffic', label)
+        for width in (1000, 1200, 1600, 1920):
+            page.set_viewport_size({'width': width, 'height': 1000})
+            open_page(page, '/dashboards/sales_traffic/')
+            found = page.evaluate(numbers)
+            assert len(found) == 3
+            for number, smaller in zip(found, before.get(width, found), strict=True):
+                assert number >= smaller - 0.5, (label, width, found, before.get(width))
+            before[width] = found
+    assert before[1920][0] > 60  # with room, it does grow (3rem is 48px)
+
+
 def test_the_icon_list_shows_each_icon(authenticated_page):
     page = authenticated_page
     open_page(page, '/dashboards/edit/tile_styles/')
