@@ -157,8 +157,16 @@ def _with_units(value, catalogue, catalogues):
     if catalogue is not None and 'operator' in value and value.get('value') not in (None, ''):
         filter_id = str(value.get('id') or '')
         if filter_id and not filter_id.endswith(COMPARISON) and catalogue.in_pence(filter_id):
-            copy['unit'] = 'pence (or cents): 50000 is 500.00'
+            copy['unit'] = _pence(value['value'])
     return copy
+
+
+def _pence(value):
+    """What a filter's value in pence is, as reports show it."""
+    try:
+        return f'pence (or cents): {value} is {float(value) / 100:,.2f}'
+    except (TypeError, ValueError):
+        return 'pence (or cents)'
 
 
 def _catalogue(slug, catalogues):

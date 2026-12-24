@@ -1219,7 +1219,7 @@ class SavedMoneyFilterTests(AssistantTestBase):
         return found
 
     def test_only_an_amount_in_pence_has_a_unit(self):
-        pence = 'pence (or cents): 50000 is 500.00'
+        pence = 'pence (or cents): 5000 is 50.00'
         expected = {('currency_amount', 5000): pence, ('quantity', 5000): None}
         nested = [{'any_of': [self.BIG, self.MANY]}]
         made = self.build(
