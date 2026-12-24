@@ -2307,7 +2307,11 @@ class ColumnMergeTests(AssistantTestBase):
             if column['field'] == 'date':
                 column['data_attr'] = 'annotations_value-3-date_format-1-max_width-120'
         table.save()
-        self.build({'report_id': report.pk, 'add_columns': [{'column': 'date', 'title': 'Year', 'group_by': 'year'}]})
+        year = {'column': 'date', 'title': 'Year', 'group_by': 'year'}
+        self.assertIn(
+            'would replace its group_by. To change', self.errors({'report_id': report.pk, 'add_columns': [year]})[0]
+        )
+        self.build({'report_id': report.pk, 'add_columns': [{**year, 'change': True}]})
         self.build({'report_id': report.pk, 'add_columns': [{'column': 'quantity', 'title': 'Q', 'total': True}]})
         table.refresh_from_db()
         self.assertEqual(
@@ -3373,6 +3377,159 @@ class MultiValueCellTests(AssistantTestBase):
         self.assertIn('a percent needs numerator', text)
         self.assertIn('font_size must be', text)
         self.assertIn('column_widths gives one width per column: 2', text)
+
+
+class SameFieldTwiceTests(AssistantTestBase):
+    """A table that shows one field in several columns, each adding it up its own way: ``amount`` and
+    ``amount#total``. Asked for a count and a sum of the amount, the model could give only one, and adding the other
+    put it in the first one's place."""
+
+    COUNT = {'column': 'currency_amount', 'title': 'Payments', 'sum_by': 'count', 'total': True}
+    TOTAL = {'column': 'currency_amount#total', 'title': 'Paid', 'sum_by': 'sum'}
+
+    @classmethod
+    def setUpTestData(cls):
+        super().setUpTestData()
+        acme, birch = Company.objects.get(name='Acme'), Company.objects.get(name='Birch Ltd')
+        for company, amount in ((acme, 1000), (acme, 2500), (birch, 9900)):
+            Payment.objects.create(company=company, date=datetime.date(2026, 1, 5), amount=amount, quantity=1)
+
+    def payments(self, *columns, **extra):
+        columns = ['company__name', *columns]
+        return self.build(table(name='Paid', report_type='payment', columns=columns, **extra))['reports'][0]
+
+    def change(self, report, *added, **extra):
+        return {'report_id': report.pk, 'add_columns': list(added), **extra}
+
+    def columns(self, report):
+        return {c['column']: c for c in existing.read(self.user, report.pk)['columns']}
+
+    def rows(self, report):
+        self.client.force_login(self.user)
+        response = self.client.post(
+            get_host().report_url(report),
+            urlencode({'datatable_data': 'true', 'table_id': f'table_{report.pk}'}),
+            content_type='application/x-www-form-urlencoded',
+            HTTP_X_REQUESTED_WITH='XMLHttpRequest',
+        )
+        return [[str(cell) for cell in row] for row in json.loads(response.content)['data']]
+
+    def sorted_by(self, report):
+        """The place of the column the page sorts the table by, and which way."""
+        self.client.force_login(self.user)
+        page = self.client.get(get_host().report_url(report)).content.decode()
+        return json.loads(re.search(r'"order":\[(\[.*?\])', page)[1])
+
+    def test_a_count_and_a_sum_of_one_field(self):
+        average = {'column': 'maths:each', 'title': 'Each', 'maths': 'divide', 'of': ['total', 'how_many'],
+                   'decimal_places': 2}  # fmt: skip
+        report = self.payments({**self.COUNT, 'id': 'how_many'}, self.TOTAL, average)
+        self.assertEqual(self.draw([report]), [])
+        self.assertCountEqual(
+            self.rows(report), [['Acme', '2', '£35.00', '£17.50'], ['Birch Ltd', '1', '£99.00', '£99.00']]
+        )
+        # Stored as the table editor does: the same field twice, the name as its id, a total under the money.
+        stored = TableReport.objects.get(pk=report.pk).table_fields
+        self.assertEqual([c['field'] for c in stored][1:3], ['currency_amount', 'currency_amount'])
+        self.assertEqual(decode_attribute(split_attr(stored[2])['annotation_column_id']), 'total')
+        self.assertEqual(split_attr(stored[2])['show_totals'], '1')
+        # Read back, each by the name a plan gives it, and given again as read nothing changes.
+        read = existing.read(self.user, report.pk)['columns']
+        self.assertEqual([c['column'] for c in read][1:3], ['currency_amount#how_many', 'currency_amount#total'])
+        self.build({'report_id': report.pk, 'columns': read})
+        self.assertEqual(TableReport.objects.get(pk=report.pk).table_fields, stored)
+
+    def test_adding_a_column_never_replaces_one(self):
+        report = self.payments(self.COUNT)
+        summed = {**self.TOTAL, 'column': 'currency_amount'}
+        received = {**self.COUNT, 'filters': [RECEIVED]}
+        for added, what in ((summed, 'sum_by'), (received, 'filters')):
+            error = self.errors(self.change(report, added))[0]
+            self.assertIn(f'would replace its {what}. To add another beside it, give it as "currency_amount#', error)
+        self.build(self.change(report, self.TOTAL))
+        self.assertEqual(
+            {name: c.get('sum_by') for name, c in self.columns(report).items()},
+            {'company__name': None, 'currency_amount': 'count', 'currency_amount#total': 'sum'},
+        )
+        self.assertEqual(self.draw([report]), [])
+        self.assertIn(['Acme', '2', '£35.00'], self.rows(report))
+        # Its title and look are changed as they were, and what it adds up when that is what is asked for.
+        self.build(self.change(report, {'column': 'currency_amount', 'title': 'How many', 'align': 'left'}))
+        self.build(self.change(report, {**self.TOTAL, 'sum_by': 'max', 'change': True}))
+        columns = self.columns(report)
+        self.assertEqual(
+            (columns['currency_amount']['title'], columns['currency_amount']['sum_by']), ('How many', 'count')
+        )
+        self.assertEqual(columns['currency_amount#total']['sum_by'], 'max')
+        self.build({'report_id': report.pk, 'remove_columns': ['currency_amount']})
+        self.assertEqual(self.columns(report)['currency_amount']['sum_by'], 'max')
+
+    def test_a_field_shown_twice_is_named_to_be_changed(self):
+        report = self.payments({**self.COUNT, 'id': 'how_many'}, self.TOTAL)
+        names = 'It shows that field as "currency_amount#how_many", "currency_amount#total": say which.'
+        self.assertIn(names, self.errors({'report_id': report.pk, 'remove_columns': ['currency_amount']})[0])
+        self.assertIn(names, self.errors(self.change(report, self.COUNT))[0])
+
+    def test_columns_the_editor_made_without_an_id(self):
+        report = self.payments(self.COUNT)
+        typed = TableReport.objects.get(pk=report.pk)
+        typed.table_fields.append({'field': 'currency_amount', 'title': 'Paid', 'data_attr': 'annotations_type-1'})
+        typed.save()
+        self.assertEqual(list(self.columns(report))[1:], ['currency_amount', 'currency_amount#3'])
+        self.build(self.change(report, {'column': 'currency_amount#3', 'title': 'Taken'}))
+        typed.refresh_from_db()
+        self.assertEqual([c['title'] for c in typed.table_fields[1:]], ['Payments', 'Taken'])
+        self.assertNotIn('annotation_column_id', split_attr(typed.table_fields[2]))
+        self.assertEqual(self.draw([report]), [])
+
+    def test_it_is_sorted_by_the_last_of_them(self):
+        report = self.payments(self.COUNT, self.TOTAL, order_by='currency_amount#total', descending=True)
+        self.assertEqual(TableReport.objects.get(pk=report.pk).order_by_field, 'currency_amount')
+        self.assertEqual(existing.read(self.user, report.pk)['order_by'], 'currency_amount#total')
+        self.assertEqual(self.sorted_by(report), [2, 'desc'])
+        with self.assertRaises(plan.PlanErrors) as raised:
+            self.payments(self.COUNT, self.TOTAL, order_by='currency_amount')
+        self.assertIn('is sorted by the last of them, "currency_amount#total"', raised.exception.errors[0])
+        # Adding one must not change what a table is sorted by without saying so.
+        report = self.payments(self.COUNT, order_by='currency_amount', descending=True)
+        error = self.errors(self.change(report, self.TOTAL))[0]
+        self.assertIn('is sorted by "currency_amount", and this would sort it by "currency_amount#total"', error)
+        self.build(self.change(report, {**self.TOTAL, 'after_column': 'company__name'}))
+        self.assertEqual([c['title'] for c in TableReport.objects.get(pk=report.pk).table_fields][2], 'Payments')
+        self.assertEqual(self.sorted_by(report), [2, 'desc'])
+
+    def test_each_way_of_adding_up_money_can_be_sorted_by(self):
+        """A count of a money column went by the field's name, which no column had: sorted by it, the table failed.
+        With a sum beside it, it was the sum the table was sorted by."""
+        for ways, place in ((('count',), 1), (('sum',), 1), (('count', 'sum'), 2), (('sum', 'count'), 2),
+                            (('sum', 'average'), 2)):  # fmt: skip
+            with self.subTest(ways=ways):
+                report = self.payments(self.COUNT)
+                typed = TableReport.objects.get(pk=report.pk)
+                typed.table_fields = [typed.table_fields[0]] + [
+                    {'field': 'currency_amount', 'title': way, 'data_attr': f'annotations_type-{common.SUM_BY[way]}'}
+                    for way in ways
+                ]
+                typed.order_by_field, typed.order_by_ascending = 'currency_amount', False
+                typed.save()
+                self.assertEqual(self.sorted_by(report), [place, 'desc'])
+
+    def test_mistakes_are_explained(self):
+        def errors(*columns):
+            return '\n'.join(self.errors(table(report_type='payment', columns=['company__name', *columns])))
+
+        self.assertIn(
+            'name it: "currency_amount#<name>"', errors(self.COUNT, {**self.TOTAL, 'column': 'currency_amount'})
+        )
+        self.assertIn('needs a sum_by', errors(self.COUNT, {'column': 'currency_amount#total', 'title': 'Paid'}))
+        self.assertIn('its id is the name after #, "total"', errors(self.COUNT, {**self.TOTAL, 'id': 'other'}))
+        for name in ('2', 'a b', 'quantity'):
+            self.assertIn(
+                'starting with a letter', errors(self.COUNT, {**self.TOTAL, 'column': f'currency_amount#{name}'})
+            )
+        self.assertIn('two columns are named "total"', errors({**self.COUNT, 'id': 'total'}, self.TOTAL))
+        # Only a number column can be added up two ways.
+        self.assertIn('is not a column of this report type', errors({'column': 'company__name#two', 'title': 'Who'}))
 
 
 class MathsColumnTests(AssistantTestBase):

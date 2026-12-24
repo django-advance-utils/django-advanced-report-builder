@@ -7,7 +7,7 @@ import re
 
 from django.db import transaction
 
-from advanced_report_builder.ai.catalogue import MATHS_ID, MATHS_PREFIX
+from advanced_report_builder.ai.catalogue import MATHS_ID, MATHS_PREFIX, REPEAT
 from advanced_report_builder.ai.common import (
     _COLUMN,
     ALIGNS,
@@ -134,8 +134,10 @@ def resolve_column_changes(report, stored_fields, catalogue, resolved, where, er
         if resolved['columns'] is not None and table:
             options = {column: merge_attributes(stored.get(column, ''), resolved['column_options'].get(column))
                        for column, _ in resolved['columns']}  # fmt: skip
+            shown = [column for column, _ in resolved['columns']]
             _check_grouping(resolved['columns'], options, catalogue, where, errors)
-            _check_maths([column for column, _ in resolved['columns']], options, catalogue, where, errors)
+            _check_repeats(shown, options, stored, catalogue, where, errors)
+            _check_maths(shown, options, catalogue, where, errors)
         elif table:
             options = {column: merge_attributes(attributes, resolved['column_options'].get(column))
                        for column, attributes in stored.items()}  # fmt: skip
@@ -147,7 +149,9 @@ def resolve_column_changes(report, stored_fields, catalogue, resolved, where, er
     having = [field['field'] for field in stored_fields or []]
     for column in removed:
         if column not in having:
-            errors.append(f'{where}: remove_columns: the {noun} has no column "{column}".')
+            errors.append(
+                f'{where}: remove_columns: the {noun} has no column "{column}".{_named(column, having, catalogue)}'
+            )
         else:
             resolved['remove_columns'].append(column)
     left = [column for column in having if column not in resolved['remove_columns']]
@@ -168,6 +172,21 @@ def resolve_column_changes(report, stored_fields, catalogue, resolved, where, er
             )
             continue
         changed = column in left
+        if changed and not (isinstance(entry, dict) and entry.get('change') is True):
+            # One that combines several records' values stores how the same way, but it adds up no rows.
+            many = catalogue.column_kind(column).startswith('many_')
+            differs = [] if many else _counts_differently(stored[column], resolved['column_options'].get(column))
+            if differs:
+                beside = (
+                    f' To add another beside it, give it as "{catalogue.field_of(column)}{REPEAT}<name>".'
+                    if catalogue.column_kind(column) in ('number', 'currency') and not catalogue.is_worked_out(column)
+                    else ''
+                )
+                errors.append(
+                    f'{where}: add_columns "{column}": the table has that column already, and this would replace its '
+                    f'{" and ".join(differs)}.{beside} To change the one it has, give change: true.'
+                )
+                continue
         resolved['add_columns'].append(
             {'column': column, 'title': title, 'after': after, 'first': first, 'changed': changed}
         )
@@ -181,10 +200,69 @@ def resolve_column_changes(report, stored_fields, catalogue, resolved, where, er
         options = {column: merge_attributes(stored.get(column, ''), resolved['column_options'].get(column))
                    for column in left}  # fmt: skip
         _check_grouping([(column, '') for column in left], options, catalogue, where, errors)
+        _check_repeats(left, options, stored, catalogue, where, errors)
         _check_maths(left, options, catalogue, where, errors)
 
 
-#: The options a column entry may give besides its id and title.
+def _named(column, columns, catalogue):
+    """What to say of a field given by itself, when the table has it only in columns with names of their own."""
+    names = [f'"{name}"' for name in columns if REPEAT in name and catalogue.field_of(name) == column]
+    return f' It shows that field as {", ".join(names)}: say which.' if names and column not in columns else ''
+
+
+def _counts_differently(stored, given):
+    """What the options ``given`` would replace of how a stored column counts, adds up or groups its rows, in the
+    plan's words: asked to add a column, a change of that would lose the one there."""
+    had, new = _pairs(stored), _pairs(given or '')
+    if 'annotations_type' not in had and 'annotations_value' not in had:
+        return []
+    differs = [
+        word
+        for key, word in (('annotations_type', 'sum_by'), ('annotations_value', 'group_by'),
+                          ('annotation_column_id', 'id'))
+        if key in new and key in had and new[key] != had[key]
+    ]  # fmt: skip
+    # Taking a filter or a split off is asked for by name ([] or ""); giving one makes it a column of something else.
+    for key, word in (('filter', 'filters'), ('multiple_column_field', 'split_by')):
+        if new.get(key, REMOVE) != REMOVE and new[key] != had.get(key):
+            differs.append(word)
+    return differs
+
+
+def _check_repeats(columns, options, stored, catalogue, where, errors):
+    """Each column that is another of a field the table shows adds it up its own way, under a name of its own."""
+    for column in columns:
+        if REPEAT not in column:
+            if column not in stored and (named := _named(column, list(stored), catalogue)):
+                errors.append(f'{where}: "{column}":{named}')
+            continue
+        name = column.partition(REPEAT)[2]
+        if column not in stored and not (MATHS_ID.match(name) and catalogue.is_free_id(name)):
+            errors.append(
+                f'{where}: "{column}": the name after {REPEAT} is letters, digits and _, starting with a letter, and '
+                'not a field of the report type.'
+            )
+        elif 'annotations_type' not in _pairs(options.get(column, '')):
+            errors.append(f'{where}: "{column}" needs a sum_by: it is another column of that field, added up.')
+
+
+def _sorted_by(field, columns):
+    """The column a table ordered by ``field`` is sorted on: the last that shows it."""
+    return next((c for c in reversed(columns) if c == field or c.partition(REPEAT)[0] == field), field)
+
+
+def _order_by(order_by, columns, catalogue, where, errors):
+    """The field stored to sort a table by the column ``order_by``, which must be the last to show that field."""
+    if not order_by:
+        return None
+    field = catalogue.field_of(order_by) if catalogue.is_repeat(order_by) else order_by
+    last = _sorted_by(field, columns)
+    if field in catalogue.columns and last != order_by:
+        errors.append(
+            f'{where}: a table with several columns of a field is sorted by the last of them, "{last}", not '
+            f'"{order_by}": put the one to sort by last, or give order_by "{last}".'
+        )
+    return field
 
 
 def _column_options(entries, catalogue, where, errors):
@@ -214,7 +292,10 @@ def _column_options(entries, catalogue, where, errors):
             continue  # Reported by _columns.
         here = f'{where} column "{column}"'
         if column in options:
-            errors.append(f'{here}: give each column with options once.')
+            errors.append(
+                f'{here}: give each column with options once. For another column of the same field, name it: '
+                f'"{catalogue.field_of(column)}{REPEAT}<name>".'
+            )
             continue
         kind = catalogue.column_kind(column)
         # total false on a column that can't have one is no mistake: there is none to take off.
@@ -321,7 +402,7 @@ def _column_options(entries, catalogue, where, errors):
             attributes.append(f'currency_prefix_type-{kind_of_prefix}')
             if kind_of_prefix == 2:
                 attributes.append(f'currency_prefix-{encode_attribute(prefix)}')
-        if not _maths_options(given, off, kind, catalogue, here, errors, attributes):
+        if not _maths_options(column, given, off, kind, catalogue, here, errors, attributes):
             continue
         if 'filters' in given:
             many = kind.startswith('many_')
@@ -340,11 +421,17 @@ def _column_options(entries, catalogue, where, errors):
     return options
 
 
-def _maths_options(given, off, kind, catalogue, here, errors, attributes):
+def _maths_options(column, given, off, kind, catalogue, here, errors, attributes):
     """A column's id, split and maths settings added to ``attributes``; False, with the problem added, if any is
     wrong. Whether a maths column's operands are columns of the table is checked with all its columns
     (``_check_maths``)."""
-    if 'id' in given:
+    own_name = '' if kind == 'maths' else _own_name(column)
+    if own_name and given.get('id', own_name) != own_name:
+        errors.append(f'{here}: its id is the name after {REPEAT}, "{own_name}"; leave id out.')
+        return False
+    if own_name:
+        attributes.append(f'annotation_column_id-{encode_attribute(own_name)}')
+    elif 'id' in given:
         name = str(given['id'])
         if not MATHS_ID.match(name) or not catalogue.is_free_id(name):
             errors.append(
@@ -389,10 +476,19 @@ def _maths_options(given, off, kind, catalogue, here, errors, attributes):
     return True
 
 
+def _own_name(column):
+    """The name a plan gave another column of a field (``amount#total``), or '': one the table editor made without
+    an id goes by its place, which is not a name to store."""
+    name = column.partition(REPEAT)[2]
+    return name if MATHS_ID.match(name) else ''
+
+
 def keyed(columns):
     """Stored columns with each maths column under its plan name (``maths:<id>``) and its sum in ``rb_field``:
-    two maths columns of the same sum are both stored as that sum."""
+    two maths columns of the same sum are both stored as that sum. A field added up in more than one column goes by
+    ``<field>#<id>`` in each -- the first without an id by the field alone, any other by its place."""
     result = []
+    summed = [c.get('field') for c in columns or [] if 'annotations_type' in _pairs(c.get('data_attr', ''))]
     for index, column in enumerate(columns or []):
         if column.get('field') in MATHS_FIELDS:
             pairs = _pairs(column.get('data_attr', ''))
@@ -402,12 +498,21 @@ def keyed(columns):
                 'field': f'{MATHS_PREFIX}{name}',
                 'data_attr': merge_attributes(column.get('data_attr', ''), f'rb_field-{column["field"]}'),
             }
+        elif summed.count(column.get('field')) > 1:
+            pairs = _pairs(column.get('data_attr', ''))
+            if pairs.get('annotation_column_id'):
+                name = decode_attribute(pairs['annotation_column_id'])
+            else:
+                name = str(index + 1) if any(c['field'] == column['field'] for c in result) else ''
+            if name:
+                column = {**column, 'field': f'{column["field"]}{REPEAT}{name}'}
         result.append(column)
     return result
 
 
 def unkeyed(columns):
-    """Columns as the table editor stores them: each maths column as its sum, named by its column id."""
+    """Columns as the table editor stores them: each maths column as its sum, named by its column id, and another
+    column of a field as that field."""
     result = []
     for column in columns:
         if column['field'].startswith(MATHS_PREFIX):
@@ -418,6 +523,8 @@ def unkeyed(columns):
             pairs.setdefault('alignment', '2')
             pairs.setdefault('decimal_places', '2' if field == 'rb_percentage' else '0')
             column = {**column, 'field': field, 'data_attr': '-'.join(f'{k}-{v}' for k, v in pairs.items())}
+        elif REPEAT in column['field']:
+            column = {**column, 'field': column['field'].partition(REPEAT)[0]}
         result.append(column)
     return result
 
@@ -467,7 +574,11 @@ def with_currency_totals(column_options, entries, catalogue, existing=None):
     existing = existing or {}
     for entry in entries or ():
         column = entry if isinstance(entry, str) else entry.get('column', '') if isinstance(entry, dict) else ''
-        if column in existing or not catalogue.is_column(column) or catalogue.column_kind(column) != 'currency':
+        if (
+            column in existing
+            or not catalogue.is_column(column, maths=True)
+            or catalogue.column_kind(column) != 'currency'
+        ):
             continue
         if isinstance(entry, dict) and entry.get('total') is False:
             continue
@@ -525,6 +636,29 @@ def new_columns(spec):
     )
 
 
+def _after(spec, stored):
+    """The columns a change leaves, in order, from ``stored`` ones (or their names): those the plan gives as
+    ``{'field', 'title', 'given': True}``."""
+    stored = [column if isinstance(column, dict) else {'field': column} for column in stored]
+    if spec['columns'] is not None:
+        return [{'field': field, 'title': title, 'given': True} for field, title in spec['columns']]
+    columns = [column for column in stored if column['field'] not in (spec.get('remove_columns') or ())]
+    for added in spec.get('add_columns') or ():
+        column = {'field': added['column'], 'title': added['title'], 'given': True}
+        if added['changed']:
+            index = next(i for i, c in enumerate(columns) if c['field'] == added['column'])
+            if not (added['after'] or added.get('first')):
+                columns[index] = column
+                continue
+            columns.pop(index)
+        if added.get('first'):
+            at = 0
+        else:
+            at = next((i + 1 for i, c in enumerate(columns) if c['field'] == added['after']), len(columns))
+        columns.insert(at, column)
+    return columns
+
+
 def changed_columns(spec, stored):
     """Columns after a change: the plan's whole list if it gave one -- each keeping what it had, with the options
     given merged in -- else the ones there are, less those taken out, with those added: a new one after its
@@ -538,21 +672,12 @@ def changed_columns(spec, stored):
 
     if spec['columns'] is not None:
         return unkeyed([kept(field, title) for field, title in spec['columns']])
-    columns = [column for column in stored if column['field'] not in spec.get('remove_columns', ())]
-    for added in spec.get('add_columns', ()):
-        column = kept(added['column'], added['title'], named=True)
-        if added['changed']:
-            index = next(i for i, c in enumerate(columns) if c['field'] == added['column'])
-            if not (added['after'] or added.get('first')):
-                columns[index] = column
-                continue
-            columns.pop(index)
-        if added.get('first'):
-            at = 0
-        else:
-            at = next((i + 1 for i, c in enumerate(columns) if c['field'] == added['after']), len(columns))
-        columns.insert(at, column)
-    return unkeyed(columns)
+    return unkeyed(
+        [
+            kept(column['field'], column['title'], named=True) if column.get('given') else column
+            for column in _after(spec, stored)
+        ]
+    )
 
 
 def has_column_changes(spec):
@@ -676,7 +801,8 @@ COLUMN_CHANGES_SCHEMA = {
         'description': (
             'changing a report (report_id): columns to add after those it has, each straight after its after_column '
             'if it gives one, or first. A column it already has is changed where it is instead -- its title and the '
-            'options given, merged with those it has -- or moved, given after_column or first.'
+            'options given, merged with those it has -- or moved, given after_column or first; what it adds up is '
+            'changed only with change: true. Another column of a field it has: "<column id>#<name>".'
         ),
     },
     'remove_columns': {
@@ -734,7 +860,10 @@ class TableKind(ReportKind):
                 'column.'
             ),
         },
-        'order_by': {'type': ['string', 'null'], 'description': 'a column the rows are sorted by.'},
+        'order_by': {
+            'type': ['string', 'null'],
+            'description': 'a column the rows are sorted by; of several columns of one field, the last.',
+        },
         'descending': {'type': 'boolean', 'description': 'order_by highest first.'},
         'pivots': {'type': 'array', 'items': {'type': 'string'}, 'description': 'pivots from search_report_type.'},
         'collapsed_pivots': {
@@ -778,15 +907,18 @@ class TableKind(ReportKind):
                 column = resolved['link']
                 resolved['columns'].insert(0, (column, default_title(catalogue.link_fields[column])))
         _check_grouping(resolved['columns'], resolved['column_options'], catalogue, where, errors)
-        _check_maths([c for c, _ in resolved['columns']], resolved['column_options'], catalogue, where, errors)
+        shown = [column for column, _ in resolved['columns']]
+        _check_repeats(shown, resolved['column_options'], {}, catalogue, where, errors)
+        _check_maths(shown, resolved['column_options'], catalogue, where, errors)
         _check_split_columns(resolved['column_options'], resolved['query'], catalogue, where, errors)
         resolved['pivots'] = _checked(report.get('pivots') or [], catalogue.pivots, 'pivot', where, errors)
         for pivot in resolved['pivots']:
             _check_pivot_size(catalogue, pivot, resolved['query'], where, errors)
         resolved['collapsed_pivots'] = _collapsed(report, resolved['pivots'], where, errors)
         resolved['order_by'] = self.field(
-            report.get('order_by'), catalogue.columns, 'order_by', 'a column', catalogue, where, errors
-        )
+            _order_by(report.get('order_by'), shown, catalogue, where, errors),
+            catalogue.columns, 'order_by', 'a column', catalogue, where, errors,
+        )  # fmt: skip
         resolved['descending'] = bool(report.get('descending'))
 
     def resolve_own_change(self, report, existing, resolved, catalogue, where, errors):
@@ -805,8 +937,18 @@ class TableKind(ReportKind):
         resolved['collapsed_pivots'] = _collapsed(report, pivots_after, where, errors)
         # UNCHANGED when not given; None when given as null, which removes the ordering.
         order_by = report.get('order_by', UNCHANGED)
+        had = [column['field'] for column in keyed(existing.tablereport.table_fields)]
+        after = [column['field'] for column in _after(resolved, had)]
         if order_by is not UNCHANGED:
+            order_by = _order_by(order_by, after, catalogue, where, errors)
             self.field(order_by, catalogue.columns, 'order_by', 'a column', catalogue, where, errors)
+        elif field := existing.tablereport.order_by_field:
+            was, now = _sorted_by(field, had), _sorted_by(field, after)
+            if was != now and was in after:
+                errors.append(
+                    f'{where}: the table is sorted by "{was}", and this would sort it by "{now}" instead, as the last '
+                    f'column of that field: put "{now}" before it, or give order_by "{now}".'
+                )
         resolved['order_by'] = order_by
         resolved['descending'] = report.get('descending')
 
@@ -843,10 +985,10 @@ class TableKind(ReportKind):
 
     def read(self, report, typed):
         return {
-            'columns': [read_column(field) for field in typed.table_fields or []],
+            'columns': [read_column(field) for field in keyed(typed.table_fields)],
             'pivots': [p['field'] for p in typed.pivot_fields or []],
             'collapsed_pivots': [p['field'] for p in typed.pivot_fields or [] if split_attr(p).get('collapsed') == '1'],
-            'order_by': typed.order_by_field,
+            'order_by': _sorted_by(typed.order_by_field, [c['field'] for c in keyed(typed.table_fields)]),
             'descending': not typed.order_by_ascending,
             'page_length': typed.page_length,
         }
