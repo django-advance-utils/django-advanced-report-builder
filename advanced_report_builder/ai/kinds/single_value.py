@@ -472,6 +472,33 @@ def _tile_part(item, value, catalogue, where, errors):
     return {'extra_query': _query(catalogue, filters, f'{where} part_filters', errors) if filters else None}
 
 
+def _has_part(query):
+    return bool(query and query.get('rules'))
+
+
+def _check_parts(typed, part_query, tiles, entries, added, where, errors):
+    """Every tile a change leaves is a share of something: without a part it shows 100%. One that had no part
+    before, in a report that was percent_of_count already, is as its editor left it, and does not stop other changes."""
+    was_share = VALUE_NAMES.get(typed.single_value_type) == 'percent_of_count'
+    deleted = {entry['name'] for entry in entries if entry['delete']}
+    queries = list(typed.reportquery_set.order_by('order', 'pk'))
+    missing = []
+    for query in queries:
+        if query.name in deleted:
+            continue
+        part = tiles.get(query.pk, {}).get('extra_query', query.extra_query if part_query is UNCHANGED else part_query)
+        if not _has_part(part) and (not was_share or _has_part(query.extra_query)):
+            missing.append(query.name)
+    # A new tile takes the report's part, or the first tile's.
+    shared = part_query if part_query is not UNCHANGED else (queries[0].extra_query if queries else None)
+    missing += [tile['label'] for tile in added if not _has_part(tile.get('extra_query', shared))]
+    if missing:
+        errors.append(
+            f'{where}: percent_of_count needs part_filters: which records it is the share of. There are none for '
+            f'{", ".join(missing)}. Give them for the report, or for each tile.'
+        )
+
+
 def _resolve_tile(item, stored, catalogue, where, errors):
     """A new tile's target and colour, and its own part of a percentage."""
     value = VALUE_NAMES[stored['single_value_type']]
@@ -610,6 +637,8 @@ class TilesKind(BreakdownColumns, ReportKind):
         settings = _resolve_settings(report, settings_of(typed), catalogue, has_breakdown, where, errors)
         part_query, denominator_query = _resolve_parts(report, settings, catalogue, where, errors, new=False)
         tiles, entries, added = _resolve_tile_changes(report.get('items'), existing, settings, catalogue, where, errors)
+        if VALUE_NAMES[settings['single_value_type']] == 'percent_of_count':
+            _check_parts(typed, part_query, tiles, entries, added, where, errors)
         query_changes = None
         if entries or report.get('reorder'):
             labels = [tile['label'] for tile in added]
