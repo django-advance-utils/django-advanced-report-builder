@@ -37,13 +37,31 @@ for name, display, text in (
             entries.pk = None
             entries.save()
     print('SLUG', name, report.slug)
+
+# Contracts, from one date to another: three days in the middle of this month, one day, and an end before its start.
+from datetime import date
+from report_builder_examples.models import Contract
+middle = date.today().replace(day=10)
+for number, (name, last) in enumerate((('Entry three days', 12), ('Entry one day', 10), ('Entry backwards', 8))):
+    CalendarReport.objects.filter(name=name).delete()
+    Contract.objects.create(company=company, notes=name, amount=987654300 + number, start_date=middle,
+                            end_date=middle.replace(day=last))
+    report = CalendarReport.objects.create(name=name, height=700)
+    CalendarReportDataSet.objects.create(
+        calendar_report=report, name='S', report_type=ReportType.objects.get(name='Contract'),
+        start_date_field='start_date', end_date_type=1, end_date_field='end_date', display_type=3,
+        heading_field='currency_amount', query_data={'condition': 'AND', 'valid': True, 'rules': [
+            {'id': 'currency_amount', 'field': 'amount', 'type': 'integer', 'input': 'text', 'operator': 'equal',
+             'value': 987654300 + number}]})
+    print('SLUG', name, report.slug)
 """
 
 # Everything as it was: other tests count the companies and reports.
 TEARDOWN = """
 from advanced_report_builder.models import CalendarReport
-from report_builder_examples.models import Company
-CalendarReport.objects.filter(name__in=['Entry both', 'Entry text only', 'Entry many', 'Entry lines']).delete()
+from report_builder_examples.models import Company, Contract
+CalendarReport.objects.filter(name__startswith='Entry ').delete()
+Contract.objects.filter(notes__startswith='Entry ').delete()
 Company.objects.filter(pk={pk!r}).update(name={name!r}, created={created!r})
 """
 
@@ -113,3 +131,16 @@ def test_a_day_with_many_tall_entries_leads_to_them_all(authenticated_page, cale
     more.scroll_into_view_if_needed()
     more.click()
     assert authenticated_page.locator('.fc-more-popover .fc-event').count() == 5
+
+
+@pytest.mark.parametrize('view', ['dayGridMonth', 'year'])
+@pytest.mark.parametrize(
+    ('name', 'days'),
+    # An end with a time (Entry both: an hour from midday) is when it ends; a date with none is its last day.
+    [('Entry three days', 3), ('Entry one day', 1), ('Entry backwards', 1), ('Entry both', 1)],
+)
+def test_an_entry_is_shown_up_to_and_including_its_end_date(authenticated_page, calendars, name, days, view):
+    entry(authenticated_page, calendars[name], view)
+    # In a piece for each week (or month, in a year) it's in, each as wide as its days.
+    pieces = authenticated_page.locator('.fc-event-container:has(.fc-event)')
+    assert sum(pieces.evaluate_all('cells => cells.map(cell => cell.colSpan)')) == days

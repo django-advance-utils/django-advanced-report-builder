@@ -21,6 +21,13 @@ $.each(table.data, function( index, card ) {
         if (!start_date || !end_date || isNaN(Date.parse(start_date)) || isNaN(Date.parse(end_date))) {
             return true; // continue
         }
+        // FullCalendar ends an entry before its end, which for a date with no time would leave its last day off: it
+        // ends as the next day starts.
+        if (/^\d{4}-\d{2}-\d{2}$/.test(end_date)) {
+            var day_after = new Date(end_date + 'T00:00:00Z');
+            day_after.setUTCDate(day_after.getUTCDate() + 1);
+            end_date = day_after.toISOString().slice(0, 10);
+        }
 
         var link = '';
         if(link_index >= 0) {
