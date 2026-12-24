@@ -857,6 +857,30 @@ class SingleValueTests(AssistantTestBase):
             ),
         )
 
+    def test_a_change_to_a_share_needs_a_part_for_every_tile(self):
+        two = [{'label': 'All'}, {'label': 'Acme'}]
+        report = self.build(tiles(items=two))['reports'][0]
+        change = {'report_id': report.pk, 'value': 'percent_of_count'}
+        missing = 'There are none for '
+        self.assertIn(f'{missing}All, Acme.', self.errors(change)[0])
+        one = {'label': 'All', 'part_filters': [RECEIVED]}
+        self.assertIn(f'{missing}Acme.', self.errors({**change, 'items': [one]})[0])
+        self.assertIn(f'{missing}All, Acme.', self.errors({**change, 'part_filters': []})[0])
+        # The tile without one goes, or every tile takes the report's.
+        self.resolve({**change, 'items': [one, {'label': 'Acme', 'delete': True}]})
+        self.build({**change, 'part_filters': [RECEIVED]})
+        self.assertTrue(all(q.extra_query['rules'] for q in report.reportquery_set.all()))
+        # It has them now: other changes need not give them, a new tile takes them, and they cannot be taken away.
+        self.build({'report_id': report.pk, 'decimal_places': 1, 'items': [{'label': 'New', 'new': True}]})
+        self.assertTrue(all(q.extra_query['rules'] for q in report.reportquery_set.all()))
+        self.assertIn(f'{missing}All, Acme, New.', self.errors({'report_id': report.pk, 'part_filters': []})[0])
+
+    def test_a_share_saved_without_a_part_can_still_be_changed(self):
+        report = self.build(tiles(value='percent_of_count', part_filters=[RECEIVED]))['reports'][0]
+        report.reportquery_set.update(extra_query=None)
+        self.build({'report_id': report.pk, 'colour': '#336699'})
+        self.assertEqual(SingleValueReport.objects.get(pk=report.pk).tile_colour, '336699')
+
     def test_a_share_of_the_records_and_an_average_over_time(self):
         made = self.build(
             tiles('Received', value='percent_of_count', part_filters=[RECEIVED], decimal_places=1),
