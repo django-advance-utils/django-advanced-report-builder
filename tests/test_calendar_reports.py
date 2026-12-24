@@ -59,6 +59,23 @@ for number, (name, end) in enumerate((
             {'id': 'currency_amount', 'field': 'amount', 'type': 'integer', 'input': 'text', 'operator': 'equal',
              'value': 987654300 + number}]})
     print('SLUG', name, report.slug)
+
+# Two contracts, one of them with no start date, their ends worked out from their starts.
+for start in (middle, None):
+    Contract.objects.create(company=company, notes='Entry no start', amount=987654390, start_date=start)
+for name, ends in (
+    ('Entry no start, set time', {'end_date_type': 3, 'end_duration': 3600}),
+    ('Entry no start, time from a field', {'end_date_type': 2, 'end_duration_field': 'temperature'}),
+):
+    CalendarReport.objects.filter(name=name).delete()
+    report = CalendarReport.objects.create(name=name, height=700)
+    CalendarReportDataSet.objects.create(
+        calendar_report=report, name='S', report_type=ReportType.objects.get(name='Contract'),
+        start_date_field='start_date', display_type=3, heading_field='currency_amount', **ends,
+        query_data={'condition': 'AND', 'valid': True, 'rules': [
+            {'id': 'currency_amount', 'field': 'amount', 'type': 'integer', 'input': 'text', 'operator': 'equal',
+             'value': 987654390}]})
+    print('SLUG', name, report.slug)
 """
 
 # Everything as it was: other tests count the companies and reports.
@@ -200,3 +217,18 @@ def test_a_year_is_laid_out_the_same_in_every_time_zone(authenticated_page, cale
         "rows => rows.map(row => !!row.querySelector('.fc-event'))"
     )
     assert rows.index(True) == date.today().month - 1 and sum(rows) == 1
+
+
+@pytest.mark.parametrize('name', ['Entry no start, set time', 'Entry no start, time from a field'])
+def test_a_record_with_no_start_date_is_left_off(authenticated_page, calendars, name):
+    page = authenticated_page
+    errors = []
+    page.on('pageerror', lambda error: errors.append(str(error)))
+    page.goto(f'{BASE_URL}/report/{calendars[name]}/')
+    page.wait_for_load_state('networkidle')
+    assert 'unsupported operand' not in page.locator('body').inner_text()
+    # The other record is still there, on its own day.
+    entry(page, calendars[name])
+    assert page.locator('.fc-event').count() == 1
+    assert drawn(page) == [date.today().replace(day=10).isoweekday() % 7, 1]
+    assert errors == []
