@@ -115,7 +115,8 @@ Displays data on a calendar powered by FullCalendar.
 
 ### Configuration
 
-- **Data sets** -- each data set maps a query to calendar events with start date, end date or duration
+- **Data sets** -- each data set maps a query to calendar events with start date, end date or duration. An end date
+  with no time is the entry's last day, so the entry is shown up to and including it
 - **Descriptions** -- event type definitions for display formatting
 - **Height** -- calendar height in pixels
 

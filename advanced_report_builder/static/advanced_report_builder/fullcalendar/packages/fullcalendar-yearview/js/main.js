@@ -1914,10 +1914,12 @@ var DayTable_DayTable = /** @class */ (function () {
     };
     DayTable.prototype.sliceRange = function (range) {
         var segs = [];
+        // Changed from the original: range.end is the day after the last, so the original drew every entry a day long.
+        var lastDay = Object(core_["addDays"])(range.end, -1);
         var firstMonthStart = external_moment_default()(range.start).startOf('month');
         var currentMonthStart = external_moment_default()(range.start).startOf('month');
         var currentMonthEnd = external_moment_default()(range.start).endOf('month');
-        var lastMonthStart = external_moment_default()(range.end).startOf('month');
+        var lastMonthStart = external_moment_default()(lastDay).startOf('month');
         if (lastMonthStart.year() > currentMonthStart.year()) {
             lastMonthStart = currentMonthStart.clone().month(11).startOf('month');
         }
@@ -1925,7 +1927,7 @@ var DayTable_DayTable = /** @class */ (function () {
             segs.push({
                 row: currentMonthStart.month(),
                 firstCol: (currentMonthStart.isAfter(range.start)) ? 0 : range.start.getDate() - 1,
-                lastCol: (currentMonthEnd.isBefore(range.end)) ? currentMonthEnd.date() - 1 : range.end.getDate() - 1,
+                lastCol: (currentMonthEnd.isBefore(lastDay)) ? currentMonthEnd.date() - 1 : lastDay.getDate() - 1,
                 isStart: currentMonthStart.isSame(firstMonthStart),
                 isEnd: currentMonthStart.isSame(lastMonthStart)
             });

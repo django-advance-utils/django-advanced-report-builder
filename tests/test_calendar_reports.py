@@ -1,6 +1,7 @@
 """A calendar's entries as the page shows them: their text is HTML, with links of its own, in every view."""
 
 import subprocess
+from datetime import date, timedelta
 
 import pytest
 from conftest import BASE_URL, _get_compose_cmd
@@ -37,13 +38,35 @@ for name, display, text in (
             entries.pk = None
             entries.save()
     print('SLUG', name, report.slug)
+
+# Contracts, from one date to another: three days in the middle of this month, one day, an end before its start,
+# and the last date there is, as some have for no end.
+from datetime import date
+from report_builder_examples.models import Contract
+middle = date.today().replace(day=10)
+for number, (name, end) in enumerate((
+    ('Entry three days', middle.replace(day=12)), ('Entry one day', middle),
+    ('Entry backwards', middle.replace(day=8)), ('Entry no end', date.max),
+)):
+    CalendarReport.objects.filter(name=name).delete()
+    Contract.objects.create(company=company, notes=name, amount=987654300 + number, start_date=middle,
+                            end_date=end)
+    report = CalendarReport.objects.create(name=name, height=700)
+    CalendarReportDataSet.objects.create(
+        calendar_report=report, name='S', report_type=ReportType.objects.get(name='Contract'),
+        start_date_field='start_date', end_date_type=1, end_date_field='end_date', display_type=3,
+        heading_field='currency_amount', query_data={'condition': 'AND', 'valid': True, 'rules': [
+            {'id': 'currency_amount', 'field': 'amount', 'type': 'integer', 'input': 'text', 'operator': 'equal',
+             'value': 987654300 + number}]})
+    print('SLUG', name, report.slug)
 """
 
 # Everything as it was: other tests count the companies and reports.
 TEARDOWN = """
 from advanced_report_builder.models import CalendarReport
-from report_builder_examples.models import Company
-CalendarReport.objects.filter(name__in=['Entry both', 'Entry text only', 'Entry many', 'Entry lines']).delete()
+from report_builder_examples.models import Company, Contract
+CalendarReport.objects.filter(name__startswith='Entry ').delete()
+Contract.objects.filter(notes__startswith='Entry ').delete()
 Company.objects.filter(pk={pk!r}).update(name={name!r}, created={created!r})
 """
 
@@ -113,3 +136,36 @@ def test_a_day_with_many_tall_entries_leads_to_them_all(authenticated_page, cale
     more.scroll_into_view_if_needed()
     more.click()
     assert authenticated_page.locator('.fc-more-popover .fc-event').count() == 5
+
+
+def drawn(page):
+    """The first column an entry is drawn in, and how many days it's drawn over: in a piece for each week (or month, in
+    a year) it's in, each as wide as its days."""
+    return page.locator('.fc-event-container:has(.fc-event)').evaluate_all(
+        """cells => [
+            [...cells[0].parentNode.children].slice(0, cells[0].cellIndex).reduce((sum, cell) => sum + cell.colSpan, 0),
+            cells.reduce((sum, cell) => sum + cell.colSpan, 0),
+        ]"""
+    )
+
+
+@pytest.mark.parametrize('view', ['dayGridMonth', 'year'])
+@pytest.mark.parametrize(
+    ('name', 'days'), [('Entry three days', 3), ('Entry one day', 1), ('Entry backwards', 1), ('Entry no end', None)]
+)
+def test_an_entry_is_shown_up_to_and_including_its_end_date(authenticated_page, calendars, name, days, view):
+    entry(authenticated_page, calendars[name], view)
+    start = date.today().replace(day=10)
+    first = start.replace(day=1)
+    if view == 'year':
+        column, last = 9, date(start.year, 12, 31)
+    else:  # six weeks, from the Sunday the 1st is in the week of
+        column = start.isoweekday() % 7
+        last = first + timedelta(days=41 - first.isoweekday() % 7)
+    assert drawn(authenticated_page) == [column, days or (last - start).days + 1]
+
+
+@pytest.mark.parametrize('view', ['dayGridMonth', 'year'])
+def test_an_entry_of_an_hour_is_shown_on_its_own_day(authenticated_page, calendars, view):
+    entry(authenticated_page, calendars['Entry both'], view)
+    assert drawn(authenticated_page)[1] == 1
