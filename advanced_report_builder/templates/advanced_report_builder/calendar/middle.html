@@ -26,7 +26,10 @@ $.each(table.data, function( index, card ) {
         if (/^\d{4}-\d{2}-\d{2}$/.test(end_date)) {
             var day_after = new Date(end_date + 'T00:00:00Z');
             day_after.setUTCDate(day_after.getUTCDate() + 1);
-            end_date = day_after.toISOString().slice(0, 10);
+            // (31/12/9999, as some have for no end, has no next day that can be written: it stays as it is.)
+            if (day_after.getUTCFullYear() < 10000) {
+                end_date = day_after.toISOString().slice(0, 10);
+            }
         }
 
         var link = '';
