@@ -40,6 +40,15 @@ MAX_PIVOT_VALUES = 30
 MAX_SERIES = 16
 
 
+#: Said wherever a plan can give a share of records. Told only that a part is needed, the model gave one that every
+#: record matches, and the tile showed 100%.
+ASK_WHICH_PART = (
+    'If the person has not said which, ask them and submit no plan until they answer, even if they said to just do '
+    'it: never choose for them, or give a filter that every record matches.'
+)
+PART_NEEDED = f'percent_of_count needs part_filters: which records it is the share of. {ASK_WHICH_PART}'
+
+
 MAX_TILES = 24
 
 
