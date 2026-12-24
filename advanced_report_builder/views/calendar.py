@@ -148,6 +148,8 @@ class CalendarView(DataMergeUtils, ReportBase, FilterQueryMixin, TemplateView):
 
                 def row_result(self, data, _page_result):
                     start_date = data.get(self.model_path + start_field_col_field)
+                    if start_date is None:
+                        return ''  # no start, so no end: the page leaves the entry off
                     end_duration = data.get(self.model_path + end_duration_col_field)
                     if end_duration is None or end_duration <= 0:
                         end_duration = 3600
@@ -171,6 +173,8 @@ class CalendarView(DataMergeUtils, ReportBase, FilterQueryMixin, TemplateView):
             class FixedDurationEndDateColumn(DateColumn):
                 def row_result(self, data, _page_result):
                     start_date = data.get(self.model_path + start_field_col_field)
+                    if start_date is None:
+                        return ''  # no start, so no end: the page leaves the entry off
                     end_duration = calendar_report_data_set.end_duration
                     if end_duration is None:
                         end_duration = 3600
