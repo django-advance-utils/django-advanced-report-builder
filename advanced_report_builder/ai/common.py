@@ -4,6 +4,7 @@ items, and the small checks each kind's own resolving uses."""
 import re
 
 from advanced_report_builder.ai.catalogue import CatalogueError, ReportTypeCatalogue
+from advanced_report_builder.ai.host import get_host
 from advanced_report_builder.ai.rules import _rules
 from advanced_report_builder.globals import DATE_FORMAT_TYPES, DATE_TIME_FORMAT_TYPES
 from advanced_report_builder.variable_date import VariableDate
@@ -374,18 +375,15 @@ def _columns(columns, catalogue, where, errors, maths=False):
 
 
 def _link(link, catalogue, where, errors):
-    """The link column a table, card or entry opens: the one given, else the record's own, else the nearest thing
-    it belongs to. None where the report type has no links at all."""
+    """The link column a table, card or entry opens: the one given, else the one the host chooses (the record's own,
+    else the nearest thing it belongs to). None where the report type has no links at all."""
     if link:
         if link in catalogue.link_fields:
             return link
         errors.append(f'{where}: link "{link}" is not a link_field of {catalogue.report_type.name}. Search for one.')
         return None
     links = [key for key in catalogue.link_fields if not key.endswith('_icon')]
-    if 'link' in links:
-        return 'link'
-    # The nearest: a row's company is a better link than its company's account manager.
-    return min(links, key=lambda key: (key.count('__'), len(key)), default=None)
+    return get_host().default_link(links) if links else None
 
 
 def _catalogue_for(slug, catalogues, where, errors):

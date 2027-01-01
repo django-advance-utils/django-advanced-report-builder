@@ -495,6 +495,11 @@ class ReportTypeCatalogue:
 
     def in_pence(self, filter_id):
         """Whether a filter's values are pence, of an amount reports show in pounds."""
+        definition = self._all_filters.get(filter_id)
+        if definition is None or definition.get('type') is None:
+            # Not an amount: a way of giving a date ("start_date__variable_date"), say, which is no column. Not left to
+            # the lookup below to refuse, as REPORT_BUILDER_UNOFFERED_FIELD_PATHS can let such a path through to it.
+            return False
         try:
             column = self._mixin.get_field_details(
                 base_model=self.model, field=filter_id, report_builder_class=self.builder_class

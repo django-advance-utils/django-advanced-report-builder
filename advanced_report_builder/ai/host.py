@@ -66,6 +66,15 @@ class ReportAssistantHost:
         """The month the financial year starts in, as the project's report pages read it."""
         return self.filter_query().get_financial_month()
 
+    # --- Links ----------------------------------------------------------------------------------------
+    def default_link(self, links):
+        """The link column a table, card or entry opens when the plan gives none: one of ``links``, the report type's
+        link fields (never empty). The record's own, else the nearest thing it belongs to: a row's company is a better
+        link than its company's account manager. Override it where rows are better opened by something further off."""
+        if 'link' in links:
+            return 'link'
+        return min(links, key=lambda key: (key.count('__'), len(key)))
+
     # --- Building -------------------------------------------------------------------------------------
     def carry_over(self, old_report, report):
         """Give ``report``, built to take ``old_report``'s place on a dashboard, what goes with that place: its tags

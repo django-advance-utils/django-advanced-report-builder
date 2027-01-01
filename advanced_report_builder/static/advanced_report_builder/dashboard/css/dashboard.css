@@ -33,6 +33,7 @@
     --arb-muted: #5d5866;
     --arb-accent: #62235f;
     --arb-track: #ece6ee;
+    --arb-grid-line: #ece9f1;
     --arb-radius: 14px;
 
     background-color: var(--arb-page);
