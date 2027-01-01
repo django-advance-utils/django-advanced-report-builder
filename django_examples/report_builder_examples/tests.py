@@ -18,6 +18,7 @@ from advanced_report_builder.field_access import (
     offered_field_paths,
 )
 from advanced_report_builder.globals import (
+    ANNOTATION_CHOICE_COUNT,
     REVERSE_FOREIGN_KEY_ANNOTATION_BOOLEAN_ARRAY,
     REVERSE_FOREIGN_KEY_ANNOTATION_BOOLEAN_XOR,
     REVERSE_FOREIGN_KEY_ANNOTATION_DATE_ARRAY,
@@ -402,3 +403,24 @@ class RelatedColumnSeriesTests(TestCase):
         self.assertEqual(series.field, 'company__contracts_0_0')
         found = Contract.objects.annotate(**series.annotations).values_list('notes', series.field)
         self.assertEqual(dict(found), {'A': 2, 'B': 0})
+
+    def test_a_related_field_is_counted(self):
+        company = Company.objects.create(name='Acme', importance=3)
+        for notes in ('A', 'B'):
+            Contract.objects.create(company=company, notes=notes, amount=1)
+        for only, count in ((None, 2), (Q(notes='A'), 1)):
+            with self.subTest(only=only):
+                fields = []
+                TableUtilsMixin().get_number_field(
+                    annotations_type=ANNOTATION_CHOICE_COUNT,
+                    append_annotation_query=False,
+                    index=0,
+                    table_field={'field': 'company__importance', 'title': 'Importance'},
+                    data_attr={},
+                    fields=fields,
+                    col_type_override=ColumnBase(column_name='company__importance', field='importance'),
+                    extra_filter=only,
+                )
+                (column,) = fields
+                found = Contract.objects.values('company').annotate(**column.annotations).values_list(column.field)
+                self.assertEqual(list(found), [(count,)])

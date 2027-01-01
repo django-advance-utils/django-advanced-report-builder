@@ -1283,6 +1283,16 @@ class SavedMoneyFilterTests(AssistantTestBase):
         filters = ReportTypeCatalogue('payment').search('date')['filters']
         self.assertIn('date__variable_date', [found['filter_id'] for found in filters])
 
+    @override_settings(REPORT_BUILDER_UNOFFERED_FIELD_PATHS=lambda model, path, kind: True)
+    def test_an_amount_no_longer_offered_is_still_in_pence(self):
+        catalogue = ReportTypeCatalogue('payment')
+        del catalogue._all_filters['currency_amount']
+        self.assertTrue(catalogue.in_pence('currency_amount'))
+        self.assertFalse(catalogue.in_pence('quantity'))
+        for way in ('variable_date', 'financial_variable_year', 'variable_day'):
+            catalogue._all_filters.pop(f'date__{way}', None)
+            self.assertFalse(catalogue.in_pence(f'date__{way}'))
+
     def test_only_an_amount_in_pence_has_a_unit(self):
         pence = 'pence (or cents): 5000 is 50.00'
         expected = {('currency_amount', 5000): pence, ('quantity', 5000): None}
