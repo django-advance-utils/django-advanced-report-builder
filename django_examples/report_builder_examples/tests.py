@@ -438,9 +438,7 @@ class AReportsModal(NotAReportModal):
     edits_reports = True
 
 
-@override_settings(
-    DJANGO_ADVANCED_PERMISSION_CHECK='report_builder_examples.test_dashboard_features.deny_edit_reports'
-)
+@override_settings(DJANGO_ADVANCED_PERMISSION_CHECK='report_builder_examples.test_dashboard_features.deny_edit_reports')
 class NotAReportsModalTests(SimpleTestCase):
     def test_a_modal_that_edits_something_else_does_not_ask_to_edit_reports(self):
         for modal, allowed in ((NotAReportModal, True), (AReportsModal, False)):
