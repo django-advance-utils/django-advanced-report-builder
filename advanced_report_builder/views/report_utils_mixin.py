@@ -134,7 +134,8 @@ class ReportUtilsMixin(ReportBuilderFieldUtils, FilterQueryMixin):
                         aggregate.default = Value(0)
                 field.annotations[new_field_name] = aggregate
                 field.column_name = new_field_name
-                field.field = new_field_name
+                # The name has a related column's path on it already, which setting its field adds.
+                field.field = new_field_name.removeprefix(field.model_path)
                 field_name = new_field_name
 
             if annotations_type == ANNOTATION_CHOICE_COUNT:

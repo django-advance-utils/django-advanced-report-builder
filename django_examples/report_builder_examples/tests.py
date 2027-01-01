@@ -4,9 +4,10 @@ from unittest import mock
 
 from django.apps import apps
 from django.db import models
-from django.db.models import F, Q
+from django.db.models import Count, F, Q
 from django.test import SimpleTestCase, TestCase
 from django.utils.safestring import SafeData
+from django_datatables.columns import ColumnBase
 from django_datatables.datatables import DatatableTable
 
 from advanced_report_builder.columns import ReverseForeignKeyStrColumn, prefixed_condition
@@ -374,3 +375,30 @@ class ReportTypeIconTests(SimpleTestCase):
 
         self.assertIsInstance(icon, SafeData)
         self.assertEqual(Report.report_type_icon, icon)
+
+
+class RelatedColumnSeriesTests(TestCase):
+    """A chart's series, or a column with its own filter, on a related column worked out by the database."""
+
+    def test_its_field_is_the_name_its_value_goes_by(self):
+        company = Company.objects.create(name='Acme')
+        for name, amount in (('A', 100), ('B', 50)):
+            Contract.objects.create(company=company, notes=name, amount=amount)
+        column = ColumnBase(
+            column_name='contracts', model_path='company__', annotations={'contracts': Count('contract')}
+        )
+        fields = []
+        TableUtilsMixin().get_number_field(
+            annotations_type=0,
+            append_annotation_query=True,
+            index='0_0',
+            table_field={'field': 'company__contracts', 'title': 'Contracts'},
+            data_attr={},
+            fields=fields,
+            col_type_override=column,
+            extra_filter=Q(notes='A'),
+        )
+        (series,) = fields
+        self.assertEqual(series.field, 'company__contracts_0_0')
+        found = Contract.objects.annotate(**series.annotations).values_list('notes', series.field)
+        self.assertEqual(dict(found), {'A': 2, 'B': 0})
