@@ -5,12 +5,14 @@ from unittest import mock
 from django.apps import apps
 from django.db import models
 from django.db.models import Count, F, Q
-from django.test import SimpleTestCase, TestCase
+from django.test import RequestFactory, SimpleTestCase, TestCase, override_settings
 from django.utils.safestring import SafeData
 from django_datatables.columns import ColumnBase
 from django_datatables.datatables import DatatableTable
+from django_modals.modals import Modal
 
 from advanced_report_builder.columns import ReverseForeignKeyStrColumn, prefixed_condition
+from advanced_report_builder.duplicate import DuplicateReport
 from advanced_report_builder.exceptions import ReportError
 from advanced_report_builder.field_access import (
     check_filter_path,
@@ -25,8 +27,9 @@ from advanced_report_builder.globals import (
     REVERSE_FOREIGN_KEY_ANNOTATION_DATE_MAX,
     REVERSE_FOREIGN_KEY_ANNOTATION_DATE_MIN,
 )
-from advanced_report_builder.models import Report
+from advanced_report_builder.models import Report, SingleValueReport
 from advanced_report_builder.report_builder import ReportBuilderFields
+from advanced_report_builder.signals import report_duplicated
 from advanced_report_builder.utils import encode_attribute
 from advanced_report_builder.views.datatables.modal import TableFieldModal
 from advanced_report_builder.views.datatables.utils import TableUtilsMixin
@@ -424,3 +427,39 @@ class RelatedColumnSeriesTests(TestCase):
                 (column,) = fields
                 found = Contract.objects.values('company').annotate(**column.annotations).values_list(column.field)
                 self.assertEqual(list(found), [(count,)])
+
+
+class NotAReportModal(QueryBuilderModalBaseMixin, Modal):
+    permission_name = 'report_builder_examples:not_a_report'
+    edits_reports = False
+
+
+class AReportsModal(NotAReportModal):
+    edits_reports = True
+
+
+@override_settings(
+    DJANGO_ADVANCED_PERMISSION_CHECK='report_builder_examples.test_dashboard_features.deny_edit_reports'
+)
+class NotAReportsModalTests(SimpleTestCase):
+    def test_a_modal_that_edits_something_else_does_not_ask_to_edit_reports(self):
+        for modal, allowed in ((NotAReportModal, True), (AReportsModal, False)):
+            with self.subTest(modal=modal.__name__):
+                view = modal()
+                view.request = RequestFactory().get('/')
+                self.assertEqual(bool(view.modal_permission()), allowed)
+                self.assertEqual(bool(modal.view_permission(view.request, None)), allowed)
+
+
+class ReportDuplicatedTests(TestCase):
+    def test_a_copy_is_announced_with_its_original(self):
+        heard = []
+
+        def hear(sender, report, new_report, **_kwargs):
+            heard.append((sender, report.pk, new_report.pk))
+
+        report_duplicated.connect(hear)
+        self.addCleanup(report_duplicated.disconnect, hear)
+        report = SingleValueReport.objects.create(name='Doors', single_value_type=1)
+        copy = DuplicateReport().duplicate(report=Report.objects.get(pk=report.pk))
+        self.assertEqual(heard, [(SingleValueReport, report.pk, copy.pk)])

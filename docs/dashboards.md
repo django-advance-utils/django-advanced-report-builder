@@ -126,6 +126,9 @@ The copy isn't shared: it's this dashboard's own, as a report made from the dash
 an unmoved report does. It's offered to whoever may open `advanced_report_builder:duplicate_report_modal`, so not to
 someone refused `edit_reports`.
 
+Anything your app keeps of its own about a report, such as who may see it, isn't copied. Connect to
+`advanced_report_builder.signals.report_duplicated` (`report`, `new_report`), sent for every copy, to copy it.
+
 ## Who may edit reports
 
 Every editor asks your `DJANGO_ADVANCED_PERMISSION_CHECK` (a django_modals setting: a function
@@ -159,6 +162,9 @@ def check(request, kind, name, obj=None):
         return request.user.has_perm('myapp.edit_reports')
     return True
 ```
+
+A modal of your own built on `QueryBuilderModalBase` asks it too. If it doesn't edit reports, set
+`edits_reports = False` on it.
 
 The quick edits on a dashboard don't ask it, so they stay open:
 - the dashboard's own settings;
