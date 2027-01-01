@@ -106,6 +106,13 @@ class StaffOnlyPage(ReportAssistantHost):
         return '/admin/'
 
 
+class LinksToTheCategory(ReportAssistantHost):
+    """A host whose rows are best opened by something further off than the nearest link."""
+
+    def default_link(self, links):
+        return next((link for link in links if 'collink_2' in link), None) or super().default_link(links)
+
+
 class AssistantTestBase(TestCase):
     @classmethod
     def setUpTestData(cls):
@@ -412,6 +419,15 @@ class BuildAndDrawTests(AssistantTestBase):
         self.assertTrue(DashboardReport.objects.get(report=bar).show_versions)
         self.assertIn(builder.marker('test'), Report.objects.get(pk=reports[0].pk).notes)
         self.assertEqual(self.draw(reports), [])
+
+    @override_settings(
+        ADVANCED_REPORT_BUILDER_AI_HOST='report_builder_examples.test_report_assistant.LinksToTheCategory'
+    )
+    def test_the_host_chooses_the_link_a_plan_leaves_out(self):
+        reset_host()
+        self.assertEqual(self.resolve(table())['reports'][0]['columns'][0][0], 'collink_2')
+        given = self.resolve(table(link='collink_1'))['reports'][0]
+        self.assertEqual(given['columns'][0][0], 'collink_1')
 
     def test_a_table_links_to_its_record(self):
         spec = self.resolve(table())['reports'][0]
@@ -1255,6 +1271,27 @@ class SavedMoneyFilterTests(AssistantTestBase):
 
         look(existing.read(self.user, report.pk))
         return found
+
+    @override_settings(REPORT_BUILDER_UNOFFERED_FIELD_PATHS=lambda model, path, kind: True)
+    def test_a_relative_date_is_read_where_the_host_lets_unoffered_paths_through(self):
+        """A filter's id for a way of giving a date is no column, whatever the host says of paths it doesn't offer."""
+        recent = {'filter_id': 'date__variable_date', 'operator': 'equal', 'value': 'Last 28 days'}
+        report = self.build(tiles(filters=[recent], items=[{'label': 'Big', 'filters': [self.BIG]}]))['reports'][0]
+        units = self.units(report)
+        self.assertEqual(units['currency_amount', 5000], 'pence (or cents): 5000 is 50.00')
+        self.assertEqual([unit for (filter_id, _), unit in units.items() if 'date' in filter_id], [None])
+        filters = ReportTypeCatalogue('payment').search('date')['filters']
+        self.assertIn('date__variable_date', [found['filter_id'] for found in filters])
+
+    @override_settings(REPORT_BUILDER_UNOFFERED_FIELD_PATHS=lambda model, path, kind: True)
+    def test_an_amount_no_longer_offered_is_still_in_pence(self):
+        catalogue = ReportTypeCatalogue('payment')
+        del catalogue._all_filters['currency_amount']
+        self.assertTrue(catalogue.in_pence('currency_amount'))
+        self.assertFalse(catalogue.in_pence('quantity'))
+        for way in ('variable_date', 'financial_variable_year', 'variable_day'):
+            catalogue._all_filters.pop(f'date__{way}', None)
+            self.assertFalse(catalogue.in_pence(f'date__{way}'))
 
     def test_only_an_amount_in_pence_has_a_unit(self):
         pence = 'pence (or cents): 5000 is 50.00'

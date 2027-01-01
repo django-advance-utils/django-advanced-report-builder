@@ -450,6 +450,7 @@ its own:
 | `visible_reports(user)`, `visible_dashboards(user)` | Every report and dashboard. Override these to apply your permissions. |
 | `queryset(model)` | The model's rows, narrowed by `ADVANCED_REPORT_BUILDER_RESTRICT_QUERYSET` when that is set. |
 | `filter_query_class`, `financial_month()` | `FilterQueryMixin`, which reads `FINANCIAL_YEAR_START_MONTH`. |
+| `default_link(links)` | The link column used when a plan gives none: the record's own (`link`), else the nearest thing it belongs to. |
 | `carry_over(old_report, report)` | A report built to replace another takes its tags. Carry your own permissions over here too. |
 | `snapshot`, `fingerprint`, `restore` | A copy of the report's own rows, queries and options, put back as they were. |
 | `custom_views()` | The `ADVANCED_REPORT_BUILDER_AI_CUSTOM_VIEWS` setting: the custom views a plan may build on. |

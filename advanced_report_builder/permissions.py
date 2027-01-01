@@ -21,16 +21,19 @@ def may_edit_reports(request):
 
 
 class EditReportsPermissionMixin:
-    """For a modal that makes or changes a report: refused, and not offered, to someone who may not edit reports."""
+    """For a modal that makes or changes a report: refused, and not offered, to someone who may not edit reports.
+
+    The fields and filters of QueryBuilderModalBase suit more than reports: one of an app's own that edits something
+    else sets ``edits_reports = False``, and asks only about itself."""
 
     edits_reports = True
 
     @classmethod
     def view_permission(cls, request, menu_item):
-        return may_edit_reports(request) and super().view_permission(request, menu_item)
+        return (not cls.edits_reports or may_edit_reports(request)) and super().view_permission(request, menu_item)
 
     def modal_permission(self):
-        return may_edit_reports(self.request) and super().modal_permission()
+        return (not self.edits_reports or may_edit_reports(self.request)) and super().modal_permission()
 
 
 def modal_permitted(request, url_name):

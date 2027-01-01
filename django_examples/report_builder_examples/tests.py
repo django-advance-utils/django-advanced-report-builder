@@ -4,12 +4,15 @@ from unittest import mock
 
 from django.apps import apps
 from django.db import models
-from django.db.models import F, Q
-from django.test import SimpleTestCase, TestCase
+from django.db.models import Count, F, Q
+from django.test import RequestFactory, SimpleTestCase, TestCase, override_settings
 from django.utils.safestring import SafeData
+from django_datatables.columns import ColumnBase
 from django_datatables.datatables import DatatableTable
+from django_modals.modals import Modal
 
 from advanced_report_builder.columns import ReverseForeignKeyStrColumn, prefixed_condition
+from advanced_report_builder.duplicate import DuplicateReport
 from advanced_report_builder.exceptions import ReportError
 from advanced_report_builder.field_access import (
     check_filter_path,
@@ -17,14 +20,16 @@ from advanced_report_builder.field_access import (
     offered_field_paths,
 )
 from advanced_report_builder.globals import (
+    ANNOTATION_CHOICE_COUNT,
     REVERSE_FOREIGN_KEY_ANNOTATION_BOOLEAN_ARRAY,
     REVERSE_FOREIGN_KEY_ANNOTATION_BOOLEAN_XOR,
     REVERSE_FOREIGN_KEY_ANNOTATION_DATE_ARRAY,
     REVERSE_FOREIGN_KEY_ANNOTATION_DATE_MAX,
     REVERSE_FOREIGN_KEY_ANNOTATION_DATE_MIN,
 )
-from advanced_report_builder.models import Report
+from advanced_report_builder.models import Report, SingleValueReport
 from advanced_report_builder.report_builder import ReportBuilderFields
+from advanced_report_builder.signals import report_duplicated
 from advanced_report_builder.utils import encode_attribute
 from advanced_report_builder.views.datatables.modal import TableFieldModal
 from advanced_report_builder.views.datatables.utils import TableUtilsMixin
@@ -374,3 +379,85 @@ class ReportTypeIconTests(SimpleTestCase):
 
         self.assertIsInstance(icon, SafeData)
         self.assertEqual(Report.report_type_icon, icon)
+
+
+class RelatedColumnSeriesTests(TestCase):
+    """A chart's series, or a column with its own filter, on a related column worked out by the database."""
+
+    def test_its_field_is_the_name_its_value_goes_by(self):
+        company = Company.objects.create(name='Acme')
+        for name, amount in (('A', 100), ('B', 50)):
+            Contract.objects.create(company=company, notes=name, amount=amount)
+        column = ColumnBase(
+            column_name='contracts', model_path='company__', annotations={'contracts': Count('contract')}
+        )
+        fields = []
+        TableUtilsMixin().get_number_field(
+            annotations_type=0,
+            append_annotation_query=True,
+            index='0_0',
+            table_field={'field': 'company__contracts', 'title': 'Contracts'},
+            data_attr={},
+            fields=fields,
+            col_type_override=column,
+            extra_filter=Q(notes='A'),
+        )
+        (series,) = fields
+        self.assertEqual(series.field, 'company__contracts_0_0')
+        found = Contract.objects.annotate(**series.annotations).values_list('notes', series.field)
+        self.assertEqual(dict(found), {'A': 2, 'B': 0})
+
+    def test_a_related_field_is_counted(self):
+        company = Company.objects.create(name='Acme', importance=3)
+        for notes in ('A', 'B'):
+            Contract.objects.create(company=company, notes=notes, amount=1)
+        for only, count in ((None, 2), (Q(notes='A'), 1)):
+            with self.subTest(only=only):
+                fields = []
+                TableUtilsMixin().get_number_field(
+                    annotations_type=ANNOTATION_CHOICE_COUNT,
+                    append_annotation_query=False,
+                    index=0,
+                    table_field={'field': 'company__importance', 'title': 'Importance'},
+                    data_attr={},
+                    fields=fields,
+                    col_type_override=ColumnBase(column_name='company__importance', field='importance'),
+                    extra_filter=only,
+                )
+                (column,) = fields
+                found = Contract.objects.values('company').annotate(**column.annotations).values_list(column.field)
+                self.assertEqual(list(found), [(count,)])
+
+
+class NotAReportModal(QueryBuilderModalBaseMixin, Modal):
+    permission_name = 'report_builder_examples:not_a_report'
+    edits_reports = False
+
+
+class AReportsModal(NotAReportModal):
+    edits_reports = True
+
+
+@override_settings(DJANGO_ADVANCED_PERMISSION_CHECK='report_builder_examples.test_dashboard_features.deny_edit_reports')
+class NotAReportsModalTests(SimpleTestCase):
+    def test_a_modal_that_edits_something_else_does_not_ask_to_edit_reports(self):
+        for modal, allowed in ((NotAReportModal, True), (AReportsModal, False)):
+            with self.subTest(modal=modal.__name__):
+                view = modal()
+                view.request = RequestFactory().get('/')
+                self.assertEqual(bool(view.modal_permission()), allowed)
+                self.assertEqual(bool(modal.view_permission(view.request, None)), allowed)
+
+
+class ReportDuplicatedTests(TestCase):
+    def test_a_copy_is_announced_with_its_original(self):
+        heard = []
+
+        def hear(sender, report, new_report, **_kwargs):
+            heard.append((sender, report.pk, new_report.pk))
+
+        report_duplicated.connect(hear)
+        self.addCleanup(report_duplicated.disconnect, hear)
+        report = SingleValueReport.objects.create(name='Doors', single_value_type=1)
+        copy = DuplicateReport().duplicate(report=Report.objects.get(pk=report.pk))
+        self.assertEqual(heard, [(SingleValueReport, report.pk, copy.pk)])

@@ -134,7 +134,8 @@ class ReportUtilsMixin(ReportBuilderFieldUtils, FilterQueryMixin):
                         aggregate.default = Value(0)
                 field.annotations[new_field_name] = aggregate
                 field.column_name = new_field_name
-                field.field = new_field_name
+                # The name has a related column's path on it already, which setting its field adds.
+                field.field = new_field_name.removeprefix(field.model_path)
                 field_name = new_field_name
 
             if annotations_type == ANNOTATION_CHOICE_COUNT:
@@ -173,7 +174,10 @@ class ReportUtilsMixin(ReportBuilderFieldUtils, FilterQueryMixin):
                     number_function_kwargs['aggregations'] = {new_field_name: function}
                     number_function_kwargs['annotations'] = []
 
-                number_function_kwargs.update({'field': new_field_name, 'column_name': new_field_name})
+                # The name has a related column's path in it, and the function reads the whole path: none to add.
+                number_function_kwargs.update(
+                    {'field': new_field_name, 'column_name': new_field_name, 'model_path': ''}
+                )
                 field = self.number_field(**number_function_kwargs)
             else:
                 css_class = field.column_defs.get('className')

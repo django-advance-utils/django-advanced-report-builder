@@ -81,6 +81,16 @@ MATHS_PREFIX = 'maths:'
 REPEAT = '#'
 #: How the query builder names a filter that compares one field with another.
 COMPARISON = '__field_vs_field'
+#: How a filter's id ends where it is no column: a way of giving a date, or a comparison with another field.
+NOT_A_COLUMN = (
+    '__variable_date',
+    '__variable_year',
+    '__financial_variable_year',
+    '__variable_month',
+    '__variable_quarter',
+    '__variable_day',
+    COMPARISON,
+)
 MATHS_ID = re.compile(r'^[A-Za-z][A-Za-z0-9_]{0,39}$')
 
 
@@ -495,6 +505,11 @@ class ReportTypeCatalogue:
 
     def in_pence(self, filter_id):
         """Whether a filter's values are pence, of an amount reports show in pounds."""
+        definition = self._all_filters.get(filter_id)
+        if filter_id.endswith(NOT_A_COLUMN) or (definition and definition.get('type') is None):
+            # Not left to the lookup below to refuse: REPORT_BUILDER_UNOFFERED_FIELD_PATHS can let it through to it. Nor
+            # is one not offered taken for one of these: a saved filter may be on an amount that is offered no more.
+            return False
         try:
             column = self._mixin.get_field_details(
                 base_model=self.model, field=filter_id, report_builder_class=self.builder_class

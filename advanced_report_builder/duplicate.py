@@ -14,6 +14,7 @@ from advanced_report_builder.models import (
     SingleValueReport,
     TableReport,
 )
+from advanced_report_builder.signals import report_duplicated
 
 
 class DuplicateReport:
@@ -56,6 +57,7 @@ class DuplicateReport:
             self._duplicate_queries(report=report, new_report=new_report)
         self._duplicate_report_tags(report=report, new_report=new_report)
         self._duplicate_report_options(report=report, new_report=new_report)
+        report_duplicated.send(sender=type(report), report=report, new_report=new_report)
         return new_report
 
     @staticmethod
